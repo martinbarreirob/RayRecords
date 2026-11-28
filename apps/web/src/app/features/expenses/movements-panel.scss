@@ -1,5 +1,66 @@
+@use '../../core/ui/breakpoints' as bp;
+@use '../../core/ui/fit-viewport';
+
+/*
+ * The figures fold behind the "Resumen" button where height is scarce (a phone, or a short window):
+ * folded, their row collapses to nothing (no motion with reduced motion) and the table gets the room.
+ */
+@mixin fold-figures {
+  .figures-wrap {
+    display: grid;
+    grid-template-rows: 0fr;
+    visibility: hidden;
+    transition:
+      grid-template-rows 0.25s ease,
+      margin-bottom 0.25s ease,
+      visibility 0s linear 0.25s;
+
+    &.open {
+      grid-template-rows: 1fr;
+      margin-bottom: var(--space-3);
+      visibility: visible;
+      transition-delay: 0s;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      transition: none;
+    }
+  }
+
+  .fig-toggle {
+    display: inline-flex;
+    flex: none;
+    min-height: var(--touch-target);
+    padding-inline: var(--space-3);
+
+    &[aria-expanded='true'] {
+      border-color: var(--accent);
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
+  }
+
+  .figures {
+    min-height: 0;
+    overflow: hidden;
+    margin-bottom: 0;
+  }
+}
+
 :host {
   display: block;
+}
+
+/*
+ * Desktop: the screen is exactly what is left of the window under the header, so the filters, the
+ * figures, the table and its page buttons are all in view and the page does not scroll. The table
+ * card takes the room that is left and its page size follows it (see "fit" in the panel); only a
+ * window too short for a page of MIN_PAGE_SIZE rows makes the page scroll again.
+ */
+@include bp.from(tablet) {
+  :host {
+    @include fit-viewport.screen(0px, $in-page: true);
+  }
 }
 
 .negative {
@@ -45,6 +106,7 @@
 
 .side {
   grid-area: side;
+  align-self: start;
   position: sticky;
   top: var(--space-3);
   display: flex;
@@ -58,13 +120,35 @@
   min-width: 0;
 }
 
-/*
- * The summary never grows past the window (less the page header): when the categories do not fit,
- * their list scrolls inside its card, so the shortcuts at the foot are always in view.
- */
-@media (width > 767px) {
+/* Desktop: the layout fills the screen; the table card is the part that takes the spare height. */
+@include bp.from(tablet) {
+  .layout {
+    flex: 1 1 0;
+    grid-template-rows: minmax(0, 1fr);
+    min-height: 0;
+  }
+
+  .main {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+
+  .table-card {
+    flex: 1 1 0;
+  }
+
+  .pager {
+    flex: none;
+  }
+
+  /*
+   * The summary never grows past the window (less the page header): when the categories do not
+   * fit, their list scrolls inside its card, so the shortcuts at the foot are always in view.
+   */
   .side {
-    max-height: calc(100dvh - 12rem);
+    /* Never taller than the screen: the categories scroll inside their card. */
+    max-height: 100%;
   }
 
   .cats {
@@ -132,6 +216,11 @@
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: var(--space-3);
   margin-bottom: var(--space-4);
+}
+
+/* With room to spare the three cards always show; the button that folds them is hidden. */
+.fig-toggle {
+  display: none;
 }
 
 .fig {
@@ -304,7 +393,7 @@
   margin-bottom: var(--space-3);
 }
 
-@media (width > 767px) {
+@include bp.from(tablet) {
   .main-title.is-all {
     position: absolute;
     width: 1px;
@@ -386,14 +475,25 @@
 }
 
 /* Narrow desktop: the summary column gets a little thinner. */
-@media (width <= 1023px) {
+@include bp.below(laptop) {
   .layout {
     grid-template-columns: minmax(0, 1fr) 260px;
   }
 }
 
+/* A short desktop window (a laptop): the same fold, the layout stays as it is. */
+@include bp.from(tablet) {
+  @include bp.short(860px) {
+    @include fold-figures;
+
+    .fig-toggle {
+      min-height: var(--control-height);
+    }
+  }
+}
+
 /* Mobile: one column; the totals, then the categories as a row that scrolls sideways. */
-@media (width <= 767px) {
+@include bp.below(tablet) {
   .topline {
     align-items: stretch;
     gap: var(--space-2);
@@ -419,9 +519,18 @@
     order: -2;
   }
 
-  /* The figures come right under the filters: the balance big, what went out and in beside it. */
-  .figures {
+  /*
+   * The figures come right under the filters once the "Resumen" button opens them: the balance
+   * big, what went out and in beside it. Folded, their row collapses to nothing (no motion with
+   * reduced motion).
+   */
+  .figures-wrap {
     order: -1;
+  }
+
+  @include fold-figures;
+
+  .figures {
     grid-template-columns: minmax(0, 1fr) auto;
     grid-template-areas:
       'balance expenses'
@@ -429,7 +538,6 @@
     align-items: center;
     column-gap: var(--space-4);
     row-gap: 0;
-    margin-bottom: var(--space-3);
     padding: 0 var(--space-1);
   }
 

@@ -46,6 +46,10 @@ export type SkeletonView = 'movements' | 'review' | 'import' | 'rules';
       border-radius: var(--radius-control);
     }
 
+    .topline .fig-btn {
+      display: none;
+    }
+
     .layout {
       display: grid;
       grid-template-columns: minmax(0, 1fr) 300px;
@@ -420,14 +424,15 @@ export type SkeletonView = 'movements' | 'review' | 'import' | 'rules';
         order: -2;
       }
 
+      /* The figures are folded behind the "Resumen" button on a phone. */
       .figures {
-        order: -1;
-        grid-template-columns: 1fr;
-        margin-bottom: var(--space-3);
+        display: none;
       }
 
-      .fig:nth-child(n + 2) {
-        display: none;
+      .topline .fig-btn {
+        display: block;
+        width: 104px;
+        height: var(--touch-target);
       }
 
       .side {
@@ -480,6 +485,7 @@ export type SkeletonView = 'movements' | 'review' | 'import' | 'rules';
                 <span class="skeleton" style="width: 200px"></span>
                 <span class="skeleton" style="width: 180px"></span>
                 <span class="skeleton" style="flex: 1 1 200px"></span>
+                <span class="skeleton fig-btn"></span>
               </div>
               <div class="figures">
                 @for (item of figures; track $index) {

@@ -179,6 +179,29 @@ describe('MovementsPanel', () => {
     expect(el(fixture).querySelector('.side .figures')).toBeNull();
   });
 
+  it('folds the figures behind a "Resumen" button that discloses them', async () => {
+    const { fixture } = setup();
+    await settle(fixture);
+    const root = el(fixture);
+    const toggle = root.querySelector<HTMLButtonElement>('.topline .fig-toggle')!;
+    const wrap = root.querySelector('.figures-wrap')!;
+    expect(text(toggle)).toBe('Resumen');
+    expect(toggle.getAttribute('aria-controls')).toBe(wrap.id);
+    expect(wrap.querySelector('.figures')).not.toBeNull();
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(wrap.classList.contains('open')).toBe(false);
+
+    toggle.click();
+    await settle(fixture);
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    expect(wrap.classList.contains('open')).toBe(true);
+
+    toggle.click();
+    await settle(fixture);
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(wrap.classList.contains('open')).toBe(false);
+  });
+
   it('heads each day with its date and what it added up to when grouped by date', async () => {
     const { fixture } = setup(items, true);
     await settle(fixture);

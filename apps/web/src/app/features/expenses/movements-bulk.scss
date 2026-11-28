@@ -1,6 +1,15 @@
+@use '../../core/ui/breakpoints' as bp;
+
 /* Floating bar for bulk actions */
 .bulk-spacer {
   height: 72px;
+}
+
+/* The screen fits the window on a desktop: the bar floats over it and needs no room of its own. */
+@include bp.from(tablet) {
+  .bulk-spacer {
+    display: none;
+  }
 }
 
 .bulk {

@@ -57,8 +57,9 @@ import {
   type SectionFilter,
 } from './movements-logic';
 import { Icon } from '../../core/ui/icon';
+import { FitViewport } from '../../core/ui/fit-viewport';
 import { injectIsPhone } from '../../core/ui/viewport';
-import { DEFAULT_PAGE_SIZE, fitPageSize } from '../../core/ui/page-size';
+import { DEFAULT_PAGE_SIZE, MIN_PAGE_SIZE, fitPageSize } from '../../core/ui/page-size';
 import { AllCategoryStore } from '../categories/all-category';
 import { CategoryBadge } from '../categories/category-badge';
 import { CategoryLabel } from '../categories/category-label';
@@ -84,35 +85,10 @@ interface SectionCard {
 
 /** Used until a real row can be measured. */
 const ROW_FALLBACK = 45;
-/** Height of the page buttons until they can be measured. */
-const PAGER_FALLBACK = 52;
-/** Slack under the table (card border, gaps) so the page does not scroll by a few pixels. */
-const FIT_MARGIN = 8;
 /** Height of a day heading until one can be measured. */
 const DAY_FALLBACK = 36;
 /** The border of the table card, top and bottom. */
 const CARD_BORDER = 2;
-
-/** The closest ancestor that scrolls: the page does not scroll with the window but inside it. */
-function scrollParent(element: HTMLElement): HTMLElement {
-  for (let node = element.parentElement; node; node = node.parentElement) {
-    if (/(auto|scroll)/.test(getComputedStyle(node).overflowY)) return node;
-  }
-  return document.documentElement;
-}
-
-/** Padding, border and margin that the ancestors of `element` (up to `limit`) leave under it. */
-function spaceBelow(element: HTMLElement, limit: HTMLElement): number {
-  let total = parseFloat(getComputedStyle(element).marginBottom) || 0;
-  for (let node = element.parentElement; node && node !== limit; node = node.parentElement) {
-    const style = getComputedStyle(node);
-    total +=
-      (parseFloat(style.paddingBottom) || 0) +
-      (parseFloat(style.borderBottomWidth) || 0) +
-      (parseFloat(style.marginBottom) || 0);
-  }
-  return total + (parseFloat(getComputedStyle(limit).paddingBottom) || 0);
-}
 
 @Component({
   selector: 'app-movements-panel',
@@ -129,6 +105,8 @@ function spaceBelow(element: HTMLElement, limit: HTMLElement): number {
     PeriodPicker,
   ],
   styleUrls: ['./movements-panel.scss', './movements-table.scss', './movements-bulk.scss'],
+  // On a desktop the screen takes what is left of the window, so the paginator never scrolls away.
+  hostDirectives: [FitViewport],
   host: { '[class.day-feed]': 'dayFeed()', '(document:keydown.escape)': 'onEscape($event)' },
   template: `
     <div class="layout">
@@ -272,6 +250,16 @@ function spaceBelow(element: HTMLElement, limit: HTMLElement): number {
           >
             <app-icon name="adjustments-horizontal" />
           </button>
+          <button
+            type="button"
+            class="btn fig-toggle"
+            aria-controls="mv-figures"
+            [attr.aria-expanded]="figuresOpen()"
+            (click)="figuresOpen.set(!figuresOpen())"
+          >
+            <app-icon name="wallet" />
+            <span>Resumen</span>
+          </button>
           <div id="mv-options" class="options" [class.open]="options()">
             <p-select
               class="sort-select"
@@ -286,36 +274,41 @@ function spaceBelow(element: HTMLElement, limit: HTMLElement): number {
           </div>
         </div>
 
-        <!-- The figures of the period: the balance, and what went out and came in. -->
-        <section
-          class="figures"
-          aria-label="Totales del periodo"
-          aria-live="polite"
-          [attr.aria-busy]="pending()"
-        >
-          @if (pending()) {
-            <div class="skel-in figures-ghost" aria-hidden="true">
-              @for (row of ghostFigures; track $index) {
-                <span class="skeleton ghost-figure"></span>
-              }
-            </div>
-          } @else {
-            <div class="card fig fig-balance">
-              <span class="fig-label">Balance</span>
-              <span class="fig-value num" [class.negative]="totals().balanceCents < 0">
-                {{ money(totals().balanceCents) }}
-              </span>
-            </div>
-            <div class="card fig fig-expenses">
-              <span class="fig-label">Gastos</span>
-              <span class="fig-value num">{{ money(totals().expensesCents) }}</span>
-            </div>
-            <div class="card fig fig-income">
-              <span class="fig-label">Ingresos</span>
-              <span class="fig-value num positive">{{ money(totals().incomeCents) }}</span>
-            </div>
-          }
-        </section>
+        <!--
+          The figures of the period: the balance, and what went out and came in. Where height
+          is scarce (a phone, a short window) they are folded away behind the "Resumen" button.
+        -->
+        <div id="mv-figures" class="figures-wrap" [class.open]="figuresOpen()">
+          <section
+            class="figures"
+            aria-label="Totales del periodo"
+            aria-live="polite"
+            [attr.aria-busy]="pending()"
+          >
+            @if (pending()) {
+              <div class="skel-in figures-ghost" aria-hidden="true">
+                @for (row of ghostFigures; track $index) {
+                  <span class="skeleton ghost-figure"></span>
+                }
+              </div>
+            } @else {
+              <div class="card fig fig-balance">
+                <span class="fig-label">Balance</span>
+                <span class="fig-value num" [class.negative]="totals().balanceCents < 0">
+                  {{ money(totals().balanceCents) }}
+                </span>
+              </div>
+              <div class="card fig fig-expenses">
+                <span class="fig-label">Gastos</span>
+                <span class="fig-value num">{{ money(totals().expensesCents) }}</span>
+              </div>
+              <div class="card fig fig-income">
+                <span class="fig-label">Ingresos</span>
+                <span class="fig-value num positive">{{ money(totals().incomeCents) }}</span>
+              </div>
+            }
+          </section>
+        </div>
 
         <!-- With a category chosen, its name and how many movements it holds; else only read aloud. -->
         <h2 class="main-title" [class.is-all]="section() === 'all'">
@@ -335,7 +328,7 @@ function spaceBelow(element: HTMLElement, limit: HTMLElement): number {
         <div
           #card
           class="table-card"
-          [style.min-height.px]="tableHeight()"
+          [style.min-height.px]="tableMinHeight()"
           [class.is-refreshing]="loading() && visible().length > 0"
           [attr.aria-busy]="loading()"
         >
@@ -527,7 +520,7 @@ function spaceBelow(element: HTMLElement, limit: HTMLElement): number {
           </p-table>
         </div>
 
-        <div #pager class="pager">
+        <div class="pager">
           <p-paginator
             [first]="first()"
             [rows]="pageSize()"
@@ -623,12 +616,13 @@ export class MovementsPanel {
   protected readonly sortField = signal<string>('date');
   protected readonly sortOrder = signal<1 | -1>(-1);
   protected readonly pageSize = signal(DEFAULT_PAGE_SIZE);
-  /** Height of a full page of the table; `null` where the page just scrolls (a phone). */
-  protected readonly tableHeight = signal<number | null>(null);
+  /** Where the figures fold (a phone, a short window) they stay folded away until asked for. */
+  protected readonly figuresOpen = signal(false);
+  /** Least height of the table card (a page of `MIN_PAGE_SIZE` rows); `null` on a phone, where the page scrolls. */
+  protected readonly tableMinHeight = signal<number | null>(null);
   private footHeight = 0;
   private rowHeight = ROW_FALLBACK;
   private readonly card = viewChild<ElementRef<HTMLElement>>('card');
-  private readonly pager = viewChild<ElementRef<HTMLElement>>('pager');
   protected readonly first = signal(0);
 
   // Data
@@ -810,23 +804,27 @@ export class MovementsPanel {
 
   constructor() {
     const destroyRef = inject(DestroyRef);
-    // The page size follows the window: as many rows as fit below the top of the table.
+    // The page size follows the room the card gets: it fills the screen (see the styles), so the
+    // rows that fit are measured from the card itself, whatever changes its height.
     afterNextRender(() => {
+      const card = this.card()?.nativeElement;
+      if (!card || typeof ResizeObserver === 'undefined') return;
       // One measurement per frame while the window is being dragged, not one per resize event.
       let frame = 0;
-      const onResize = (): void => {
+      const observer = new ResizeObserver(() => {
         cancelAnimationFrame(frame);
         frame = requestAnimationFrame(() => this.fit());
-      };
-      window.addEventListener('resize', onResize);
+      });
+      observer.observe(card);
       destroyRef.onDestroy(() => {
         cancelAnimationFrame(frame);
-        window.removeEventListener('resize', onResize);
+        observer.disconnect();
       });
     });
     effect(() => {
       this.visible();
       this.dayFeed();
+      this.phone();
       // The figures above the table take their final height when the first load ends.
       this.pending();
       untracked(() => queueMicrotask(() => this.fit()));
@@ -956,44 +954,30 @@ export class MovementsPanel {
   }
 
   /**
-   * Sets the rows per page to as many as fit between the top of the table and the bottom of the
-   * screen (room kept for the header and the page buttons), never under `MIN_PAGE_SIZE`. On a phone
+   * Sets the rows per page to as many as fit in the table card, never under `MIN_PAGE_SIZE` (the
+   * card is never shorter than that, and the page scrolls instead). On a desktop the card takes
+   * what the screen leaves (see the styles), so the page buttons under it stay in view. On a phone
    * the page scrolls, so it is left at the default.
    */
   private fit(): void {
     const card = this.card()?.nativeElement;
     if (!card) return;
     if (this.phone()) {
-      this.tableHeight.set(null);
+      this.tableMinHeight.set(null);
       return;
     }
-    const scroller = scrollParent(card);
-    const top = card.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
     const header = card.querySelector('.p-datatable-thead')?.getBoundingClientRect().height ?? 0;
     // Like the totals row, the height of a row is remembered for when there is no row to measure.
     const rowNow = card.querySelector('tr.mv-row')?.getBoundingClientRect().height;
     if (rowNow) this.rowHeight = rowNow;
     const row = this.rowHeight + this.dayExtra(card);
-    const pager = this.pager()?.nativeElement;
-    const pagerHeight = pager?.getBoundingClientRect().height || PAGER_FALLBACK;
     // The totals row only exists with movements: its height is remembered for the empty states.
     const footNow = card.querySelector('.p-datatable-tfoot')?.getBoundingClientRect().height;
     if (footNow) this.footHeight = footNow;
     const foot = this.footHeight;
-    // Whatever the containers between the pager and the scrolling area add under it.
-    const below = pager ? spaceBelow(pager, scroller) : 0;
-    const available =
-      scroller.clientHeight -
-      (top + scroller.scrollTop) -
-      header -
-      foot -
-      pagerHeight -
-      below -
-      FIT_MARGIN;
-    const size = fitPageSize(available, row);
-    // The table always takes the room of a full page (its rows, the header, the totals and the
-    // border), so with fewer rows the rest stays blank and the page buttons never move.
-    this.tableHeight.set(Math.round(header + size * row + foot + CARD_BORDER));
+    // clientHeight leaves out the border of the card.
+    const size = fitPageSize(card.clientHeight - header - foot, row);
+    this.tableMinHeight.set(Math.round(header + MIN_PAGE_SIZE * row + foot + CARD_BORDER));
     if (size === this.pageSize()) return;
     this.pageSize.set(size);
     this.first.update((first) => Math.floor(first / size) * size);
