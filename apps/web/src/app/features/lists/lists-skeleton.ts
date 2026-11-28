@@ -1,7 +1,8 @@
 import { Component, input } from '@angular/core';
+import { AUTO_LARGE, TILE_ROW } from './tile-layout';
 
-/** Shape of the content being awaited: list grid, items table or Kanban board. */
-export type ListsSkeletonVariant = 'grid' | 'table' | 'board';
+/** Shape of the content being awaited: lists mosaic, archived grid, items table or Kanban board. */
+export type ListsSkeletonVariant = 'mosaic' | 'grid' | 'table' | 'board';
 
 /**
  * Loading skeleton of the lists screens. It mirrors the measures of the real content (cards, table
@@ -12,6 +13,9 @@ export type ListsSkeletonVariant = 'grid' | 'table' | 'board';
 @Component({
   selector: 'app-lists-skeleton',
   styles: `
+    @use '../../core/ui/breakpoints' as bp;
+    @use './mosaic-grid';
+
     :host {
       display: block;
       opacity: 0;
@@ -47,7 +51,28 @@ export type ListsSkeletonVariant = 'grid' | 'table' | 'board';
       width: 76px;
     }
 
-    /* Lists grid: same columns, gap and card as the lists screen. */
+    /* Lists mosaic: the grid of the real one, with its big tiles first. */
+    .mosaic {
+      @include mosaic-grid.grid;
+    }
+
+    .mosaic .grid-card {
+      min-height: 0;
+      border-radius: var(--radius-container);
+    }
+
+    .mosaic .big {
+      grid-column: span 2;
+      grid-row: span 2;
+    }
+
+    @include bp.below(tablet) {
+      .mosaic .big {
+        grid-column: span 1;
+      }
+    }
+
+    /* Archived lists grid: same columns, gap and card as the real one. */
     .grid {
       display: grid;
       grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
@@ -212,7 +237,7 @@ export type ListsSkeletonVariant = 'grid' | 'table' | 'board';
       height: 18px;
     }
 
-    @media (width <= 767px) {
+    @include bp.below(tablet) {
       .grid {
         grid-template-columns: 1fr;
       }
@@ -236,6 +261,18 @@ export type ListsSkeletonVariant = 'grid' | 'table' | 'board';
     <span class="sr-only" role="status">{{ message() }}</span>
 
     @switch (variant()) {
+      @case ('mosaic') {
+        <div class="mosaic" aria-hidden="true" [style.--tile-row]="tileRow">
+          @for (n of cards; track n) {
+            <div class="card grid-card" [class.big]="n < bigTiles">
+              <span class="skeleton title"></span>
+              <div class="foot">
+                <span class="skeleton line"></span>
+              </div>
+            </div>
+          }
+        </div>
+      }
       @case ('grid') {
         <div class="grid" aria-hidden="true">
           @for (n of cards; track n) {
@@ -318,6 +355,9 @@ export class ListsSkeleton {
   readonly message = input('Cargando…');
 
   protected readonly cards = [0, 1, 2, 3, 4, 5];
+  /** The measures of the real mosaic, so nothing jumps when the lists arrive. */
+  protected readonly tileRow = `${TILE_ROW}px`;
+  protected readonly bigTiles = AUTO_LARGE;
   protected readonly titleWidths = [48, 62, 40, 55, 70, 45];
   /** Ghost cards per column (2 to 4). */
   protected readonly columnCards = [3, 2, 4];

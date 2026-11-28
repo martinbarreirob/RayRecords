@@ -4,8 +4,11 @@ import {
   columnDeleteBlock,
   columnsToDrafts,
   fieldsToDrafts,
+  deleteWarning,
   isConfigurable,
+  listIcon,
   settingsProblem,
+  settingsSections,
 } from './settings-logic';
 import { buildColumns, buildFieldDefs, kindLabel, nextKind } from './create-logic';
 
@@ -101,5 +104,37 @@ describe('settings-logic', () => {
     expect(settingsProblem('x', [{ label: ' ' }], 'field')).not.toBeNull();
     expect(settingsProblem('x', [{ label: 'a' }, { label: 'A' }], 'field')).not.toBeNull();
     expect(settingsProblem('x', [{ label: 'a' }, { label: 'A' }], 'column')).toBeNull();
+  });
+
+  it('the menu has Columns only for boards and tables, and the danger zone last', () => {
+    const ids = (list: Parameters<typeof settingsSections>[0]) =>
+      settingsSections(list).map((s) => s.id);
+    expect(ids({ fieldDefs: [] })).toEqual(['general', 'danger']);
+    expect(ids({ fieldDefs: defs })).toEqual(['general', 'columns', 'danger']);
+    expect(ids({ fieldDefs: [], board: { columns: [] } })).toEqual([
+      'general',
+      'columns',
+      'danger',
+    ]);
+    expect(settingsSections({ fieldDefs: [] }).at(-1)!.danger).toBe(true);
+  });
+
+  it('a list without columns only needs a name', () => {
+    expect(settingsProblem('x', [], 'none')).toBeNull();
+    expect(settingsProblem(' ', [], 'none')).not.toBeNull();
+  });
+
+  it('the delete warning says how many items go with the list', () => {
+    expect(deleteWarning(0)).toContain('no tiene elementos');
+    expect(deleteWarning(1)).toContain('1 elemento,');
+    expect(deleteWarning(12)).toContain('12 elementos');
+    expect(deleteWarning(null)).toContain('todos sus elementos');
+  });
+
+  it('only icons the set really has are drawn', () => {
+    expect(listIcon('star')).toBe('star');
+    expect(listIcon('kanban')).toBeNull();
+    expect(listIcon('')).toBeNull();
+    expect(listIcon(undefined)).toBeNull();
   });
 });

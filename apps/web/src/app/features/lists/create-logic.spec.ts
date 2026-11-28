@@ -4,7 +4,6 @@ import {
   boardList,
   cleanOptions,
   keyFromLabel,
-  listTypeLabel,
   moveItem,
   nextColor,
   kindLabel,
@@ -149,14 +148,5 @@ describe('create-logic', () => {
 
   it('simpleList has no fields', () => {
     expect(simpleList('Compra', '').fieldDefs).toEqual([]);
-  });
-
-  it('listTypeLabel tells a kanban, a table and a simple list apart', () => {
-    expect(listTypeLabel({ kind: 'board', board: { columns: [1, 2, 3] }, fieldDefs: [] })).toBe(
-      'Kanban · 3 columnas',
-    );
-    expect(listTypeLabel({ kind: 'free', fieldDefs: [1, 2] })).toBe('Tabla · 2 columnas');
-    expect(listTypeLabel({ kind: 'free', fieldDefs: [] })).toBe('Lista simple');
-    expect(listTypeLabel({ kind: 'media', fieldDefs: [1] })).toBe('Colección');
   });
 });

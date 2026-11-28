@@ -32,6 +32,8 @@ import {
 } from './board-logic';
 import { formatField } from './field-format';
 import { Icon } from '../../core/ui/icon';
+import { FitViewport } from '../../core/ui/fit-viewport';
+import { ScrollFade } from '../../core/ui/scroll-fade';
 import { PriorityIcon } from './priority-icon';
 import { StatusIcon, columnIcon } from './status-icon';
 import { LEGACY_PRIORITY_KEY, priorityOf, type Priority } from './priority-logic';
@@ -66,8 +68,21 @@ function extras(defs: readonly FieldDef[], extra: Extra): string {
  */
 @Component({
   selector: 'app-list-board',
-  imports: [Icon, PriorityIcon, StatusIcon, CdkScrollable, CdkDrag, CdkDropList, CdkDropListGroup],
+  imports: [
+    Icon,
+    PriorityIcon,
+    StatusIcon,
+    ScrollFade,
+    CdkScrollable,
+    CdkDrag,
+    CdkDropList,
+    CdkDropListGroup,
+  ],
+  hostDirectives: [FitViewport],
   styles: `
+    @use '../../core/ui/breakpoints' as bp;
+    @use '../../core/ui/fit-viewport';
+
     :host {
       display: block;
     }
@@ -393,13 +408,65 @@ function extras(defs: readonly FieldDef[], extra: Extra): string {
       margin-left: auto;
     }
 
-    @media (width <= 767px), (pointer: coarse) {
+    /*
+     * Laptops and desktops: the board is exactly as tall as the window under the header. The columns
+     * fill it and only the list of cards scrolls inside each one, so the column header, the add button
+     * and the shortcut bar are always in view. Smaller windows (see the minimum) scroll the page again.
+     */
+    @include bp.from(tablet) {
+      :host {
+        @include fit-viewport.screen(520px, 0px, $in-page: true);
+      }
+
+      .board {
+        flex: 1 1 0;
+        align-items: stretch;
+        min-height: 0;
+        padding-bottom: var(--space-3);
+      }
+
+      .column {
+        min-height: 0;
+      }
+
+      .lane {
+        flex: 1 1 0;
+        min-height: 0;
+      }
+
+      .cards,
+      .board.dragging .cards {
+        @include fit-viewport.scroll-region;
+        min-height: 48px;
+        padding: 2px;
+        /* Keeps a card that is scrolled into view clear of the fading edges. */
+        scroll-padding-block: 32px;
+      }
+
+      .board.dragging .column {
+        min-height: 0;
+      }
+
+      .col-head,
+      .add-card,
+      .add-form {
+        flex: none;
+      }
+
+      .hints {
+        flex: none;
+        margin: 0;
+        padding-bottom: var(--space-4);
+      }
+    }
+
+    @media (width < 768px), (pointer: coarse) {
       .hints {
         display: none;
       }
     }
 
-    @media (width <= 767px) {
+    @include bp.below(tablet) {
       .board {
         gap: var(--space-3);
         scroll-padding-inline: 2px;
@@ -462,6 +529,7 @@ function extras(defs: readonly FieldDef[], extra: Extra): string {
           <div class="lane">
             <ul
               class="cards"
+              appScrollFade
               cdkDropList
               [cdkDropListData]="column.key"
               [cdkDropListDisabled]="dragOff()"

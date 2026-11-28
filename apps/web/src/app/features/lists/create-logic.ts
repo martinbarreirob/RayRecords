@@ -247,16 +247,3 @@ export function simpleList(name: string, alias: string): CreateList {
     fieldDefs: [],
   };
 }
-
-/** What a list is called on the lists screen. */
-export function listTypeLabel(list: {
-  kind: string;
-  board?: { columns: readonly unknown[] } | undefined;
-  fieldDefs: readonly unknown[];
-}): string {
-  if (list.board) return `Kanban · ${list.board.columns.length} columnas`;
-  if (list.kind === 'free') {
-    return list.fieldDefs.length > 0 ? `Tabla · ${list.fieldDefs.length} columnas` : 'Lista simple';
-  }
-  return { media: 'Colección', shopping: 'Compras' }[list.kind] ?? 'Lista';
-}

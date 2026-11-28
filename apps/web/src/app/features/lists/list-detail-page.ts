@@ -9,7 +9,7 @@ import {
   viewChild,
 } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { RouterLink } from '@angular/router';
+import { Router, RouterLink } from '@angular/router';
 import type { Item, List } from '@rayrecords/shared';
 import { ConfirmationService } from 'primeng/api';
 import { ConfirmDialogModule } from 'primeng/confirmdialog';
@@ -27,7 +27,7 @@ import { ListSettings } from './list-settings';
 import { ListTable } from './list-table';
 import { ListsSkeleton } from './lists-skeleton';
 import { ListsStore } from './lists.store';
-import { isConfigurable } from './settings-logic';
+import { listIcon } from './settings-logic';
 
 @Component({
   selector: 'app-list-detail-page',
@@ -78,6 +78,12 @@ import { isConfigurable } from './settings-logic';
     h1 {
       overflow-wrap: anywhere;
       font-size: var(--text-xl);
+    }
+
+    .list-icon {
+      margin-right: var(--space-1);
+      color: var(--muted);
+      vertical-align: -2px;
     }
 
     .head-tools {
@@ -183,24 +189,27 @@ import { isConfigurable } from './settings-logic';
         <header class="head">
           <div class="title">
             <span class="crumb"><a routerLink="/listas">Listas</a> /</span>
-            <h1>{{ list.name }}</h1>
+            <h1>
+              @if (iconOf(list); as icon) {
+                <app-icon class="list-icon" [name]="icon" />
+              }
+              {{ list.name }}
+            </h1>
             @if (visible()) {
               <span class="summary">{{ summary() }}</span>
             }
           </div>
 
           <div class="head-tools">
-            @if (configurable()) {
-              <button
-                type="button"
-                class="btn"
-                aria-label="Configurar la lista"
-                (click)="settingsOpen.set(true)"
-              >
-                <app-icon name="settings" />
-                <span class="cfg-text">Configurar</span>
-              </button>
-            }
+            <button
+              type="button"
+              class="btn"
+              aria-label="Configurar la lista"
+              (click)="settingsOpen.set(true)"
+            >
+              <app-icon name="settings" />
+              <span class="cfg-text">Configurar</span>
+            </button>
             <app-add-button
               label="Nuevo elemento"
               [iconOnMobile]="true"
@@ -306,6 +315,8 @@ import { isConfigurable } from './settings-logic';
           [open]="settingsOpen()"
           (closed)="settingsOpen.set(false)"
           (saved)="settingsOpen.set(false)"
+          (archived)="leave()"
+          (removed)="leave()"
         />
 
         <app-item-dialog
@@ -335,6 +346,7 @@ export class ListDetailPage {
   private readonly api = inject(ApiClient);
   private readonly bus = inject(RefreshBus);
   private readonly confirmation = inject(ConfirmationService);
+  private readonly router = inject(Router);
   protected readonly store = inject(ListsStore);
 
   /** `:slug` route parameter (arrives via `withComponentInputBinding`). */
@@ -350,11 +362,6 @@ export class ListDetailPage {
   /** The dialog is open to create an element (Alt N). */
   protected readonly creating = signal(false);
   protected readonly settingsOpen = signal(false);
-  /** Boards and tables (also the old media and shopping presets) have settings; simple lists do not. */
-  protected readonly configurable = computed(() => {
-    const list = this.list();
-    return !!list && isConfigurable(list);
-  });
   /** The card open in the side panel of a board. */
   protected readonly sidebarId = signal<string | null>(null);
   protected readonly sidebarItem = computed(
@@ -394,6 +401,14 @@ export class ListDetailPage {
       this.bus.version();
       if (list) untracked(() => this.load(list));
     });
+  }
+
+  protected readonly iconOf = (list: List) => listIcon(list.icon);
+
+  /** The list was archived or deleted from its settings: back to the lists. */
+  protected leave(): void {
+    this.settingsOpen.set(false);
+    void this.router.navigate(['/listas']);
   }
 
   private load(list: List): void {

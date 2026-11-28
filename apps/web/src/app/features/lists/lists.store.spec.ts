@@ -1,38 +1,59 @@
 import { TestBed } from '@angular/core/testing';
-import type { List, UpdateList } from '@rayrecords/shared';
-import { Subject, of, throwError, type Observable } from 'rxjs';
+import type { List, ListsLayout, UpdateList } from '@rayrecords/shared';
+import { of } from 'rxjs';
 import { ApiClient } from '../../core/api/api-client';
 import { ListsStore } from './lists.store';
 
 const id = (n: number) => n.toString(16).padStart(24, '0');
-const stamp = '2026-11-04T09:00:00.000Z';
 
-function list(n: number, name: string, order: number): List {
+function list(n: number, name: string, updatedAt: string, archived = false): List {
   return {
     id: id(n),
     name,
     slug: name.toLowerCase(),
     kind: 'free',
     fieldDefs: [],
-    order,
-    archived: false,
-    createdAt: stamp,
-    updatedAt: stamp,
+    order: n * 1000,
+    archived,
+    createdAt: '2026-11-01T09:00:00.000Z',
+    updatedAt,
   };
 }
 
-describe('ListsStore: reorder', () => {
-  let calls: { id: string; input: UpdateList }[];
-  let respond: (listId: string, input: UpdateList) => Observable<List>;
+const films = list(1, 'Películas', '2026-11-01T10:00:00.000Z');
+const shows = list(2, 'Series', '2026-11-03T10:00:00.000Z');
+const shop = list(3, 'Compras', '2026-11-02T10:00:00.000Z');
+const old = list(4, 'Antigua', '2026-10-01T10:00:00.000Z', true);
 
-  function setup(initial: List[]): ListsStore {
-    calls = [];
-    respond = (listId, input) => of({ ...initial.find((l) => l.id === listId)!, ...input } as List);
+describe('ListsStore', () => {
+  let patches: { id: string; input: UpdateList }[];
+  let deleted: string[];
+  let layouts: ListsLayout[];
+  let clock: string;
+
+  function setup(active: List[], archived: List[] = []): ListsStore {
+    patches = [];
+    deleted = [];
+    layouts = [];
+    clock = '2026-11-10T10:00:00.000Z';
     const api = {
-      lists: () => of(initial),
+      lists: () => of(active),
+      archivedLists: () => of(archived),
+      items: (listId: string) => of(listId === shows.id ? [{}, {}] : []),
       updateList: (listId: string, input: UpdateList) => {
-        calls.push({ id: listId, input });
-        return respond(listId, input);
+        patches.push({ id: listId, input });
+        const base = [...active, ...archived].find((l) => l.id === listId)!;
+        return of({ ...base, ...input, updatedAt: clock } as List);
+      },
+      createList: () => of(list(9, 'Nueva', '2026-11-09T10:00:00.000Z')),
+      deleteList: (listId: string) => {
+        deleted.push(listId);
+        return of(undefined);
+      },
+      listsLayout: () => of({ tiles: [{ id: shows.id, w: 2, h: 1 }] }),
+      saveListsLayout: (layout: ListsLayout) => {
+        layouts.push(layout);
+        return of(layout);
       },
     };
     TestBed.configureTestingModule({
@@ -43,117 +64,88 @@ describe('ListsStore: reorder', () => {
     return store;
   }
 
-  const names = (store: ListsStore) => store.lists()!.map((l) => l.name);
+  const names = (lists: List[] | null) => lists!.map((l) => l.name);
 
-  const films = list(1, 'Películas', 1000);
-  const shows = list(2, 'Series', 2000);
-  const shop = list(3, 'Compras', 3000);
-
-  it('on load it leaves the lists sorted by order', () => {
-    const store = setup([shop, films, shows]);
-    expect(names(store)).toEqual(['Películas', 'Series', 'Compras']);
-  });
-
-  it('changes the order at once and saves only the order of the moved list', () => {
+  it('only fetches the arrangement of the lists screen when asked, and keeps what is saved', () => {
     const store = setup([films, shows, shop]);
-    const pending = new Subject<List>();
-    respond = () => pending;
+    expect(store.layout()).toBeNull();
+    store.loadLayout();
+    expect(store.layout()).toEqual([{ id: shows.id, w: 2, h: 1 }]);
 
-    let done = false;
-    store.reorder(films.id, 2).subscribe({ complete: () => (done = true) });
-
-    // Optimistic: already in place even though the API has not responded.
-    expect(names(store)).toEqual(['Series', 'Compras', 'Películas']);
-    expect(store.lists()!.at(-1)!.order).toBe(4000);
-    expect(calls).toEqual([{ id: films.id, input: { order: 4000 } }]);
-    expect(done).toBe(false);
-
-    pending.next({ ...films, order: 4000 });
-    pending.complete();
-    expect(done).toBe(true);
-    expect(names(store)).toEqual(['Series', 'Compras', 'Películas']);
+    const next = [{ id: films.id, w: 1 as const, h: 2 as const }];
+    store.saveLayout(next);
+    expect(store.layout()).toEqual(next);
+    expect(layouts).toEqual([{ tiles: next }]);
   });
 
-  it('if the API fails, it puts the list back and propagates the error', () => {
+  it('loads the lists with the most recently edited first', () => {
     const store = setup([films, shows, shop]);
-    const failure = new Error('network down');
-    respond = () => throwError(() => failure);
-
-    let received: unknown;
-    store.reorder(shop.id, 0).subscribe({ error: (e: unknown) => (received = e) });
-
-    expect(received).toBe(failure);
-    expect(names(store)).toEqual(['Películas', 'Series', 'Compras']);
-    expect(store.lists()!.map((l) => l.order)).toEqual([1000, 2000, 3000]);
+    expect(names(store.lists())).toEqual(['Series', 'Compras', 'Películas']);
   });
 
-  it('with no gap it renumbers: several requests and, if one fails, all orders are restored', () => {
-    const tight = [list(1, 'A', 1000), list(2, 'B', 2000), list(3, 'C', 2000), list(4, 'D', 5000)];
-    const store = setup(tight);
-    respond = (listId) =>
-      listId === tight[3]!.id ? throwError(() => new Error('failed')) : of(tight[0]!);
-
-    let failed = false;
-    // D between B and C, which are adjacent (same order): no gap, so everything is renumbered.
-    store.reorder(tight[3]!.id, 2).subscribe({ error: () => (failed = true) });
-
-    expect(calls.map((c) => [c.id, c.input.order])).toEqual([
-      [id(4), 3000],
-      [id(3), 4000],
-    ]);
-    expect(failed).toBe(true);
-    expect(store.lists()!.map((l) => [l.name, l.order])).toEqual([
-      ['A', 1000],
-      ['B', 2000],
-      ['C', 2000],
-      ['D', 5000],
-    ]);
-  });
-
-  it('with no gap and on success, it leaves the orders renumbered', () => {
-    const tight = [list(1, 'A', 1000), list(2, 'B', 2000), list(3, 'C', 2000), list(4, 'D', 5000)];
-    const store = setup(tight);
-
-    store.reorder(tight[3]!.id, 2).subscribe();
-
-    expect(store.lists()!.map((l) => [l.name, l.order])).toEqual([
-      ['A', 1000],
-      ['B', 2000],
-      ['D', 3000],
-      ['C', 4000],
-    ]);
-  });
-
-  it('the rollback only touches the lists of its own request', () => {
+  it('a list that is saved becomes the most recently edited', () => {
     const store = setup([films, shows, shop]);
-    const first = new Subject<List>();
-    respond = (listId) => (listId === films.id ? first : of(shop));
-
-    store.reorder(films.id, 1).subscribe({ error: () => undefined }); // Series, Películas, Compras
-    store.reorder(shop.id, 0).subscribe(); // Compras, Series, Películas
-    expect(names(store)).toEqual(['Compras', 'Series', 'Películas']);
-
-    first.error(new Error('failed'));
-    // Películas goes back to its original order (1000); Compras keeps its own.
-    expect(names(store)).toEqual(['Compras', 'Películas', 'Series']);
-    expect(calls.map((c) => c.id)).toEqual([films.id, shop.id]);
+    store.update(films, { name: 'Cine' }).subscribe();
+    expect(names(store.lists())).toEqual(['Cine', 'Series', 'Compras']);
+    expect(patches).toEqual([{ id: films.id, input: { name: 'Cine' } }]);
   });
 
-  it('does nothing and does not call the API if the list does not move or does not exist', () => {
-    const store = setup([films, shows, shop]);
-    let completed = 0;
-    store.reorder(shows.id, 1).subscribe({ complete: () => completed++ });
-    store.reorder(id(99), 0).subscribe({ complete: () => completed++ });
-    expect(completed).toBe(2);
-    expect(calls).toEqual([]);
-    expect(names(store)).toEqual(['Películas', 'Series', 'Compras']);
+  it('a new list goes first', () => {
+    const store = setup([films, shows]);
+    store.create({ name: 'Nueva', kind: 'free', fieldDefs: [] }).subscribe();
+    expect(names(store.lists())).toEqual(['Nueva', 'Series', 'Películas']);
   });
 
-  it('archived lists (outside the store) do not alter the order', () => {
-    // The API only returns active ones; an archived one with an intermediate order does not take part.
-    const store = setup([films, shop]);
-    store.reorder(shop.id, 0).subscribe();
-    expect(names(store)).toEqual(['Compras', 'Películas']);
-    expect(calls).toEqual([{ id: shop.id, input: { order: 0 } }]);
+  it('archive takes the list out of the active ones and into the archived view when loaded', () => {
+    const store = setup([films, shows], [old]);
+    store.loadArchived();
+    store.archive(shows).subscribe();
+    expect(names(store.lists())).toEqual(['Películas']);
+    expect(names(store.archived())).toEqual(['Series', 'Antigua']);
+    expect(patches).toEqual([{ id: shows.id, input: { archived: true } }]);
+  });
+
+  it('archive before the archived view was loaded leaves it unloaded', () => {
+    const store = setup([films, shows]);
+    store.archive(shows).subscribe();
+    expect(store.archived()).toBeNull();
+  });
+
+  it('unarchive brings the list back as the most recently edited', () => {
+    const store = setup([films, shows], [old]);
+    store.loadArchived();
+    store.unarchive(old).subscribe();
+    expect(names(store.lists())).toEqual(['Antigua', 'Series', 'Películas']);
+    expect(store.archived()).toEqual([]);
+    expect(patches).toEqual([{ id: old.id, input: { archived: false } }]);
+  });
+
+  it('remove deletes an active or an archived list and forgets its count', () => {
+    const store = setup([films, shows], [old]);
+    store.loadArchived();
+    store.loadCounts();
+    expect(store.counts()[shows.id]).toBe(2);
+
+    store.remove(shows).subscribe();
+    store.remove(old).subscribe();
+    expect(deleted).toEqual([shows.id, old.id]);
+    expect(names(store.lists())).toEqual(['Películas']);
+    expect(store.archived()).toEqual([]);
+    expect(store.counts()[shows.id]).toBeUndefined();
+    expect(store.items()[shows.id]).toBeUndefined();
+  });
+
+  it('keeps the items of each list for the previews, next to the counts', () => {
+    const store = setup([films, shows]);
+    store.loadCounts();
+    expect(store.items()[shows.id]).toHaveLength(2);
+    expect(store.items()[shows.id]).toHaveLength(store.counts()[shows.id]!);
+  });
+
+  it('counts include the archived lists once they are loaded', () => {
+    const store = setup([films], [old]);
+    store.loadArchived();
+    store.loadCounts();
+    expect(Object.keys(store.counts()).sort()).toEqual([films.id, old.id].sort());
   });
 });

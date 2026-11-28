@@ -2,14 +2,17 @@ import { Injectable, computed, effect, inject, signal } from '@angular/core';
 import {
   DEFAULT_LIST_ALIASES,
   type CreateList,
+  type Item,
   type List,
+  type ListTile,
   type UpdateList,
 } from '@rayrecords/shared';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import type { Observable } from 'rxjs';
-import { EMPTY, catchError, defer, forkJoin, map, of, tap, throwError } from 'rxjs';
+import { EMPTY, Subject, catchError, concatMap, forkJoin, map, of, tap } from 'rxjs';
 import { ApiClient } from '../../core/api/api-client';
 import { RefreshBus } from '../../core/refresh';
-import { planReorder, sortByOrder } from './lists-logic';
+import { sortByRecent } from './lists-logic';
 
 /**
  * State of the lists, shared by the lists screen and the palette capture
@@ -22,9 +25,26 @@ export class ListsStore {
 
   /** `null` while loading or if the API failed. */
   readonly lists = signal<List[] | null>(null);
+  /** Archived lists; `null` until the archived view asks for them. */
+  readonly archived = signal<List[] | null>(null);
   readonly failed = signal(false);
-  /** Item count per list (id → total); filled by `loadCounts()`. */
-  readonly counts = signal<Record<string, number>>({});
+  /** Items per list (id → items), filled by `loadCounts()`: the tiles preview them. */
+  readonly items = signal<Record<string, Item[]>>({});
+  /** Item count per list (id → total). */
+  readonly counts = computed(() =>
+    Object.fromEntries(Object.entries(this.items()).map(([id, items]) => [id, items.length])),
+  );
+  /** The `updatedAt` each list had when its items were asked for. */
+  private readonly fetched = new Map<string, string>();
+
+  /**
+   * The arrangement of the lists screen the user saved (empty: none, the screen lays the lists out
+   * by itself); `null` until `loadLayout()` answers.
+   */
+  readonly layout = signal<ListTile[] | null>(null);
+  /** Why the last save of the arrangement failed; `null` once one goes through. */
+  readonly layoutError = signal<unknown>(null);
+  private readonly layoutSaves = new Subject<ListTile[]>();
 
   /** Capture aliases of the lists; those of the presets while there is no data. */
   readonly aliases = computed(
@@ -34,6 +54,21 @@ export class ListsStore {
   );
 
   constructor() {
+    // One save at a time, in the order they were asked for: the last arrangement is the last written.
+    this.layoutSaves
+      .pipe(
+        concatMap((tiles) =>
+          this.api.saveListsLayout({ tiles }).pipe(
+            tap(() => this.layoutError.set(null)),
+            catchError((error: unknown) => {
+              this.layoutError.set(error);
+              return EMPTY;
+            }),
+          ),
+        ),
+        takeUntilDestroyed(),
+      )
+      .subscribe();
     // Initial load and reload each time something changes data (e.g. a capture).
     effect(() => {
       this.bus.version();
@@ -44,85 +79,122 @@ export class ListsStore {
   load(): void {
     this.failed.set(false);
     this.api.lists().subscribe({
-      next: (lists) => this.lists.set(sortByOrder(lists)),
+      next: (lists) => this.lists.set(sortByRecent(lists)),
+      error: () => this.failed.set(true),
+    });
+    // The archived ones are only fetched once the screen has asked for them.
+    if (this.archived() !== null) this.loadArchived();
+  }
+
+  /** Fetches the arrangement of the lists screen; without it the automatic one is used. */
+  loadLayout(): void {
+    this.api.listsLayout().subscribe({
+      next: (layout) => this.layout.set(layout.tiles),
+      error: () => this.layout.update((current) => current ?? []),
+    });
+  }
+
+  /** Saves the arrangement; the screen already shows it, so it is kept before the API answers. */
+  saveLayout(tiles: ListTile[]): void {
+    this.layout.set(tiles);
+    this.layoutSaves.next(tiles);
+  }
+
+  /** Fetches the archived lists (the lists screen's archived view). */
+  loadArchived(): void {
+    this.api.archivedLists().subscribe({
+      next: (lists) => this.archived.set(sortByRecent(lists)),
       error: () => this.failed.set(true),
     });
   }
 
-  /** Counts the items of each list (one request per list: there are few and it is a single user). */
+  /**
+   * Loads the items of each list, archived ones included (one request per list: there are few).
+   * A list is only asked again when it changed: editing any of its items bumps its `updatedAt`, so
+   * a refresh that touched one list costs one request, not one per list.
+   */
   loadCounts(): void {
-    const lists = this.lists();
-    if (!lists?.length) {
-      this.counts.set({});
-      return;
-    }
+    const lists = [...(this.lists() ?? []), ...(this.archived() ?? [])];
+    const known = new Set(lists.map((list) => list.id));
+    for (const id of this.fetched.keys()) if (!known.has(id)) this.fetched.delete(id);
+    this.items.update((all) => {
+      const kept = Object.entries(all).filter(([id]) => known.has(id));
+      return kept.length === Object.keys(all).length ? all : Object.fromEntries(kept);
+    });
+
+    const stale = lists.filter((list) => this.fetched.get(list.id) !== list.updatedAt);
+    if (!stale.length) return;
+    for (const list of stale) this.fetched.set(list.id, list.updatedAt);
     forkJoin(
-      lists.map((list) =>
-        this.api.items(list.id).pipe(
-          map((items) => [list.id, items.length] as const),
-          catchError(() => of([list.id, 0] as const)),
+      stale.map(({ id, updatedAt }) =>
+        this.api.items(id).pipe(
+          catchError(() => {
+            // Asked again on the next refresh.
+            this.fetched.delete(id);
+            return of([] as Item[]);
+          }),
+          map((items) => ({ id, updatedAt, items })),
         ),
       ),
-    ).subscribe((entries) => this.counts.set(Object.fromEntries(entries)));
+    ).subscribe((loaded) => {
+      // An answer for a version of the list that has changed since is dropped: a newer one is coming.
+      const fresh = loaded.filter(
+        ({ id, updatedAt }) => known.has(id) && (this.fetched.get(id) ?? updatedAt) === updatedAt,
+      );
+      this.items.update((all) => ({
+        ...all,
+        ...Object.fromEntries(fresh.map(({ id, items }) => [id, items])),
+      }));
+    });
   }
 
   create(input: CreateList): Observable<List> {
     return this.api
       .createList(input)
-      .pipe(tap((list) => this.lists.update((lists) => [...(lists ?? []), list])));
+      .pipe(tap((list) => this.lists.update((lists) => sortByRecent([...(lists ?? []), list]))));
   }
 
+  /** Saves changes to the list; it becomes the most recently edited. */
   update(list: List, input: UpdateList): Observable<List> {
     return this.api
       .updateList(list.id, input)
       .pipe(
         tap((saved) =>
-          this.lists.update((lists) => lists?.map((l) => (l.id === saved.id ? saved : l)) ?? null),
+          this.lists.update(
+            (lists) => lists && sortByRecent(lists.map((l) => (l.id === saved.id ? saved : l))),
+          ),
         ),
       );
   }
 
   archive(list: List): Observable<List> {
-    return this.api
-      .updateList(list.id, { archived: true })
-      .pipe(
-        tap(() => this.lists.update((lists) => lists?.filter((l) => l.id !== list.id) ?? null)),
-      );
+    return this.api.updateList(list.id, { archived: true }).pipe(
+      tap((saved) => {
+        this.lists.update((lists) => lists?.filter((l) => l.id !== list.id) ?? null);
+        this.archived.update((all) => all && sortByRecent([...all, saved]));
+      }),
+    );
   }
 
-  /**
-   * Moves list `id` to position `toIndex` (the one it will have at the end). It is optimistic: the order
-   * changes on subscribe and, if the API fails, the touched lists are put back and the error reaches
-   * the subscriber. Only the `order` that changes is saved (one list; several if renumbering).
-   */
-  reorder(id: string, toIndex: number): Observable<void> {
-    return defer(() => {
-      const current = this.lists();
-      const plan = current ? planReorder(current, id, toIndex) : null;
-      if (!current || !plan) return EMPTY;
-
-      const previous = plan.patches.map((patch) => ({
-        id: patch.id,
-        order: current.find((l) => l.id === patch.id)!.order,
-      }));
-      this.setOrders(plan.patches);
-      return forkJoin(plan.patches.map((p) => this.api.updateList(p.id, { order: p.order }))).pipe(
-        map(() => undefined),
-        catchError((error: unknown) => {
-          this.setOrders(previous);
-          return throwError(() => error);
-        }),
-      );
-    });
+  /** Brings an archived list back to the active ones. */
+  unarchive(list: List): Observable<List> {
+    return this.api.updateList(list.id, { archived: false }).pipe(
+      tap((saved) => {
+        this.archived.update((all) => all?.filter((l) => l.id !== list.id) ?? null);
+        this.lists.update((lists) => sortByRecent([...(lists ?? []), saved]));
+      }),
+    );
   }
 
-  /** Applies loose orders and re-sorts, touching only those lists. */
-  private setOrders(orders: readonly { id: string; order: number }[]): void {
-    const byId = new Map(orders.map((o) => [o.id, o.order]));
-    this.lists.update(
-      (lists) =>
-        lists &&
-        sortByOrder(lists.map((l) => (byId.has(l.id) ? { ...l, order: byId.get(l.id)! } : l))),
+  /** Deletes the list with its items, archived or not. */
+  remove(list: List): Observable<void> {
+    return this.api.deleteList(list.id).pipe(
+      tap(() => {
+        this.lists.update((lists) => lists?.filter((l) => l.id !== list.id) ?? null);
+        this.archived.update((all) => all?.filter((l) => l.id !== list.id) ?? null);
+        this.fetched.delete(list.id);
+        this.items.update(({ [list.id]: _gone, ...rest }) => rest);
+      }),
     );
   }
 }

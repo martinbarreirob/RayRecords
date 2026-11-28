@@ -76,6 +76,27 @@ If a screen needs a piece that will be reused on another, add it here (and to th
 - **Page scroll**: the two header rows never scroll. The shell is as tall as the window and only its `<main>` scrolls, so the scrollbar starts under the header; the window itself never scrolls (`window.scrollY` is always 0: use `pageScrollTop()` from `core/ui/page-scroll.ts`). `position: sticky` offsets inside a screen are measured from the top of `<main>`, not of the window. Changing screen puts the scroll back at the top.
 - **Header**: the content aligns with the page width; brand on the left, navigation centered, actions on the right. On mobile, two rows with swipeable navigation.
 
+## Responsive standard
+
+Every screen is designed for four window sizes, named once in `apps/web/src/app/core/ui/_breakpoints.scss` (and `breakpoints.ts` for code that asks the window). Never write a literal `@media (width ...)` in a component: use the mixins.
+
+| Name      | Width       | What changes                                                                                              |
+| --------- | ----------- | --------------------------------------------------------------------------------------------------------- |
+| `phone`   | < 768 px    | One column, 44 px touch targets, the page scrolls; secondary blocks fold behind a button.                 |
+| `tablet`  | 768 – 1023  | Areas stack (a grid over its detail) and the screen fits the window.                                      |
+| `laptop`  | 1024 – 1439 | The full layout with the sides at their base width.                                                       |
+| `desktop` | >= 1440     | The same layout; the page column widens (`--page-max`: 1360 px, 1600 px from 1920) and the sides may too. |
+
+Height counts as much as width. A window of 760 px or less is `short` (`bp.short`): blocks that are not the content of the screen fold or shrink instead of pushing the page down.
+
+Rules:
+
+- **Fit the window, scroll inside.** A screen that is one big surface (calendar, board, expenses, sales) takes exactly the window under the header with `appFitViewport` and `fit-viewport.screen($min-height)`; the part that grows (a list, a column of cards) scrolls in its own box with `fit-viewport.scroll-region`, and the actions stay visible. The page itself scrolls only below the screen's `$min-height`, which must be what the content really needs (a calendar can shrink its weeks to ~50 px each, so its minimum is ~460 px), not a comfortable size.
+- **Contents give way before the page does.** Chips are clipped, rows per page are recalculated, sections fold behind a button; the full information is always one click away (the day panel lists everything).
+- **A card that shows a list has a minimum height of two items** and may grow up to the screen, never past it.
+- **A whole cell is the click target.** If a cell is selectable, anything that overlays it (chips, dots, outlines) has `pointer-events: none` and only its own controls re-enable it.
+- Test every screen at 1366×768, 1440×800, 1920×1080, 1024×768 (tablet) and 375 px, with the browser at 100 % and at 125 % zoom.
+
 ## Component structure and styles
 
 - Semantic HTML template: `button` for actions, `a` for navigation, a `label` linked to every control, a single `h1` per screen. No clickable `div`s.
@@ -106,3 +127,4 @@ If a screen needs a piece that will be reused on another, add it here (and to th
 - **Container radius**: the big containers of Notes (canvas and frame) and Lists (cards and tables) share `--radius-container` (14 px), so changing tab never makes their corners jump; the note cards inside keep `--radius-md`.
 - **Expenses grouping**: movements start grouped by description. A group is a plain row (no background) whose first cell holds the open/close indicator, with its movement count and no date; the whole row opens it. Its movements hang under it with their date in a cell that spans the date and description columns (the description only shows if it is written differently) and their amount and their own category, always, so each movement of a place can be moved on its own (its pencil, or the selection for several). Every place is a group, a single movement included. The "Agrupar" button next to the filter cross-fades between its two icons (`list` and `stack-2`) when toggled.
 - **Receipts**: a ticket prints as a receipt sized to a thermal roll (80 mm by default, 58 mm optional): plain black on white in a monospace font, the shop texts above (only the filled ones), one block per line with its quantity, unit price and total, then the total and the unit count. It is drawn from the `Receipt` model in `shared`, so any other printer would draw from the same data. "Editar ticket" (toolbar of Tickets) opens a dialog with a preview made from a sample ticket: the logo (an image scaled to 384 px wide and turned grey, kept as a PNG data URL), the title, the address and shop data, the tax id, the closing line and the roll width, all kept in the browser. In Ventas the footer button "Imprimir ticket" creates the ticket, prints it and empties the cart, staying on the sale with a notice that links to the ticket; if creating it fails nothing prints and the cart stays.
+- **Lists mosaic**: the lists screen is a grid of 4 columns (2 on a tablet, 1 on a phone) and rows of a fixed height (`TILE_ROW`, 176 px). Each list is a tile of 1 x 1, 2 x 1, 1 x 2 or 2 x 2 cells (half the grid at most) and each kind of list (plain, table, board) has a preview for each size, showing whole lines only: what does not fit is left out, never cut. The arrangement is just the ordered tiles with their size (`tile-layout.ts`); the grid packs them into the first gap each fits, so moving or resizing one makes the rest flow. "Editar distribución" (laptop and up) turns the tiles into things to arrange: a tile is dragged to another place (it lifts and follows the pointer, a dashed slot marks where it will land), its corner resizes it, the arrows move the focused tile and Shift + arrows resize it; the rest glide to their new place (`GLIDE_MS`). Every change is saved on the account (`PUT /api/lists/layout`); "Restablecer" forgets it and the lists go back to most recently edited first with the first two big. Lists the arrangement does not know (new ones) go last as small tiles. The drag itself (`core/ui/pointer-drag.ts`: document listeners, Escape cancels, the click-or-drag threshold) is shared with the notes canvas.

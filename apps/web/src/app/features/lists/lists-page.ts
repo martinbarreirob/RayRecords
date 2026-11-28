@@ -1,55 +1,27 @@
-import {
-  CdkDrag,
-  CdkDragHandle,
-  CdkDragPlaceholder,
-  CdkDragPreview,
-  CdkDropList,
-  type CdkDragDrop,
-} from '@angular/cdk/drag-drop';
-import {
-  Component,
-  ElementRef,
-  Injector,
-  afterNextRender,
-  effect,
-  inject,
-  signal,
-  untracked,
-} from '@angular/core';
-import { Router, RouterLink } from '@angular/router';
-import { EVENTS_LIST_NAME, EVENTS_LIST_SLUG, type List } from '@rayrecords/shared';
+import { Component, computed, effect, inject, signal, untracked } from '@angular/core';
+import { Router } from '@angular/router';
+import { EVENTS_LIST_SLUG, type CalendarEvent, type List, type ListTile } from '@rayrecords/shared';
 import { ConfirmationService } from 'primeng/api';
-import { ConfirmDialogModule } from 'primeng/confirmdialog';
+import { ConfirmDialog } from 'primeng/confirmdialog';
 import { ApiClient } from '../../core/api/api-client';
 import { apiErrorMessage } from '../../core/api/errors';
 import { RefreshBus } from '../../core/refresh';
 import { AddButton } from '../../core/ui/add-button';
 import { PageHeader } from '../../core/ui/page-header';
 import { formatNoteDate } from '../notes/note-board.logic';
-import { eventsCountText } from './events-logic';
-import { listTypeLabel } from './create-logic';
 import { ListCreate } from './list-create';
-import { movedMessage, stepIndex } from './lists-logic';
+import { ListMosaic } from './list-mosaic';
+import { itemsCountText } from './lists-logic';
 import { ListsSkeleton } from './lists-skeleton';
+import { deleteWarning } from './settings-logic';
 import { ListsStore } from './lists.store';
+import { resolveTiles } from './tile-layout';
+import { tileIcon } from './tile-logic';
 import { Icon } from '../../core/ui/icon';
 
 @Component({
   selector: 'app-lists-page',
-  imports: [
-    Icon,
-    AddButton,
-    PageHeader,
-    RouterLink,
-    ConfirmDialogModule,
-    CdkDropList,
-    CdkDrag,
-    CdkDragHandle,
-    CdkDragPlaceholder,
-    CdkDragPreview,
-    ListsSkeleton,
-    ListCreate,
-  ],
+  imports: [Icon, AddButton, PageHeader, ConfirmDialog, ListsSkeleton, ListCreate, ListMosaic],
   providers: [ConfirmationService],
   styleUrl: './lists-page.scss',
   template: `
@@ -61,11 +33,45 @@ import { Icon } from '../../core/ui/icon';
           [titleLink]="true"
           (titlePressed)="creating.set(false)"
         />
-        <app-list-create (created)="onCreated($event)" (cancelled)="creating.set(false)" />
+        <!-- The form (and the column editor it brings) is downloaded when it is first opened. -->
+        @defer (when creating()) {
+          <app-list-create (created)="onCreated($event)" (cancelled)="creating.set(false)" />
+        }
       } @else {
         <app-page-header title="Listas" [eyebrow]="today">
-          <app-add-button label="Nueva lista" [iconOnMobile]="true" (pressed)="openCreate()" />
+          @if (arranging()) {
+            @if (store.layout()?.length) {
+              <button type="button" class="btn ghost" (click)="resetLayout()">Restablecer</button>
+            }
+            <button type="button" class="btn primary" (click)="arranging.set(false)">
+              <app-icon name="check" />
+              Hecho
+            </button>
+          } @else {
+            @if (!showArchived()) {
+              <button type="button" class="btn arrange" (click)="arranging.set(true)">
+                <app-icon name="layout-grid" />
+                Editar distribución
+              </button>
+            }
+            <button
+              type="button"
+              class="btn view-toggle"
+              [attr.aria-pressed]="showArchived()"
+              (click)="toggleArchived()"
+            >
+              {{ showArchived() ? 'Ver activas' : 'Archivadas' }}
+            </button>
+            <app-add-button label="Nueva lista" [iconOnMobile]="true" (pressed)="openCreate()" />
+          }
         </app-page-header>
+
+        @if (arranging()) {
+          <p class="arrange-hint">
+            Arrastra una tarjeta para cambiarla de sitio y tira de su esquina para cambiar su
+            tamaño. El resto se recoloca solo.
+          </p>
+        }
 
         @if (error(); as message) {
           <p class="alert create" role="alert">{{ message }}</p>
@@ -77,152 +83,126 @@ import { Icon } from '../../core/ui/icon';
             <button type="button" class="btn sm" (click)="store.load()">Reintentar</button>
           </p>
         } @else if (store.lists(); as lists) {
-          @if (lists.length === 0) {
-            <p class="empty">Todavía no hay listas. Crea la primera con «Nueva lista».</p>
-          }
-          <ul
-            class="grid"
-            cdkDropList
-            cdkDropListOrientation="mixed"
-            aria-label="Listas"
-            [cdkDropListDisabled]="dragOff()"
-            (cdkDropListDropped)="drop($event)"
-          >
-            <li class="card list-card locked">
-              <h2>
-                <a [routerLink]="['/listas', eventsSlug]">{{ eventsName }}</a>
-              </h2>
-              <div class="meta">
-                <span class="badge">Calendario</span>
-                <span class="locked-note">Bloqueada</span>
-              </div>
-              <div class="foot">
-                <span>{{ eventsCount() === null ? '' : countEvents(eventsCount()!) }}</span>
-              </div>
-            </li>
-            @for (
-              list of lists;
-              track list.id;
-              let i = $index;
-              let first = $first;
-              let last = $last
-            ) {
-              <li class="card list-card" cdkDrag [cdkDragData]="list" [cdkDragDisabled]="dragOff()">
-                <div *cdkDragPlaceholder class="slot" aria-hidden="true"></div>
-                <div *cdkDragPreview matchSize class="preview">
-                  <div class="preview-card">
-                    {{ list.name }}
-                    <small>{{ kindLabel(list) }}</small>
-                  </div>
-                </div>
-
-                <h2>
-                  <a [routerLink]="['/listas', list.slug]">{{ list.name }}</a>
-                </h2>
-
-                <div class="tools" role="group" [attr.aria-label]="'Orden de ' + list.name">
-                  @if (!dragOff()) {
-                    <button
-                      type="button"
-                      class="btn ghost sm icon tool handle"
-                      cdkDragHandle
-                      [attr.data-ctl]="list.id + ':handle'"
-                      [attr.aria-label]="'Reordenar ' + list.name"
-                      aria-keyshortcuts="ArrowUp ArrowDown ArrowLeft ArrowRight Home End"
-                      title="Arrastra, o usa las flechas con el asa enfocada"
-                      (keydown)="handleKey($event, list)"
-                    >
-                      <app-icon name="grip-vertical" />
-                    </button>
-                  }
-                  <button
-                    type="button"
-                    class="btn ghost sm icon tool"
-                    [attr.data-ctl]="list.id + ':before'"
-                    [attr.aria-label]="'Mover ' + list.name + ' antes'"
-                    [attr.aria-disabled]="first ? 'true' : null"
-                    title="Mover antes"
-                    (click)="moveBy(list, -1, 'before')"
-                  >
-                    <app-icon name="arrow-left" class="ico-h" />
-                    <app-icon name="arrow-up" class="ico-v" />
-                  </button>
-                  <button
-                    type="button"
-                    class="btn ghost sm icon tool"
-                    [attr.data-ctl]="list.id + ':after'"
-                    [attr.aria-label]="'Mover ' + list.name + ' después'"
-                    [attr.aria-disabled]="last ? 'true' : null"
-                    title="Mover después"
-                    (click)="moveBy(list, 1, 'after')"
-                  >
-                    <app-icon name="arrow-right" class="ico-h" />
-                    <app-icon name="arrow-down" class="ico-v" />
-                  </button>
-                </div>
-
-                <div class="meta">
-                  <span class="badge" [class.accent]="!!list.board">{{ kindLabel(list) }}</span>
-                  @if (list.captureAlias) {
-                    <span class="kbd">{{ list.captureAlias }}:</span>
-                  }
-                </div>
-                <div class="foot">
-                  <span>{{ countText(list) }}</span>
-                  <button
-                    type="button"
-                    class="btn ghost sm archive"
-                    [attr.aria-label]="'Archivar ' + list.name"
-                    (click)="archive(list)"
-                  >
-                    Archivar
-                  </button>
-                </div>
-              </li>
+          @if (showArchived()) {
+            @if (store.archived(); as archived) {
+              @if (archived.length === 0) {
+                <p class="empty">No hay listas archivadas.</p>
+              }
+              <ul class="grid" aria-label="Listas archivadas">
+                @for (list of archived; track list.id) {
+                  <li class="card list-card archived">
+                    <div class="name-row">
+                      <h2>
+                        <app-icon class="name-icon" [name]="iconOf(list)" />
+                        {{ list.name }}
+                      </h2>
+                      @if (list.captureAlias) {
+                        <span class="kbd">{{ list.captureAlias }}:</span>
+                      }
+                    </div>
+                    <div class="foot">
+                      <span>{{ countText(list) }}</span>
+                      <div class="foot-actions">
+                        <button
+                          type="button"
+                          class="btn ghost sm restore"
+                          [attr.aria-label]="'Recuperar ' + list.name"
+                          (click)="restore(list)"
+                        >
+                          Recuperar
+                        </button>
+                        <button
+                          type="button"
+                          class="btn ghost sm remove"
+                          [attr.aria-label]="'Eliminar ' + list.name"
+                          (click)="askRemove(list)"
+                        >
+                          Eliminar
+                        </button>
+                      </div>
+                    </div>
+                  </li>
+                }
+              </ul>
+            } @else {
+              <app-lists-skeleton variant="grid" message="Cargando listas archivadas…" />
             }
-          </ul>
-          <p class="sr-only" role="status" aria-live="polite">{{ announcement() }}</p>
+          } @else {
+            @if (lists.length === 0) {
+              <p class="empty">Todavía no hay listas. Crea la primera con «Nueva lista».</p>
+            }
+            @if (tiles(); as arrangement) {
+              <app-list-mosaic
+                [lists]="lists"
+                [items]="store.items()"
+                [events]="events()"
+                [tiles]="arrangement"
+                [editing]="arranging()"
+                (tilesChange)="saveLayout($event)"
+                (archive)="archive($event)"
+              />
+            } @else {
+              <app-lists-skeleton variant="mosaic" message="Cargando listas…" />
+            }
+          }
         } @else {
-          <app-lists-skeleton variant="grid" message="Cargando listas…" />
+          <app-lists-skeleton variant="mosaic" message="Cargando listas…" />
         }
       }
     </div>
 
-    <p-confirmdialog />
+    <!-- Only needed to archive or delete: it is downloaded right after the page is drawn. -->
+    @defer (on immediate) {
+      <p-confirmdialog />
+    }
   `,
 })
 export class ListsPage {
   protected readonly store = inject(ListsStore);
   private readonly api = inject(ApiClient);
   private readonly bus = inject(RefreshBus);
-  protected readonly eventsName = EVENTS_LIST_NAME;
-  protected readonly eventsSlug = EVENTS_LIST_SLUG;
-  protected readonly countEvents = eventsCountText;
-  /** How many events the calendar holds; `null` until known. */
-  protected readonly eventsCount = signal<number | null>(null);
+  /** The events the calendar holds; `null` until known. */
+  protected readonly events = signal<readonly CalendarEvent[] | null>(null);
   private readonly router = inject(Router);
   private readonly confirmation = inject(ConfirmationService);
-  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
-  private readonly injector = inject(Injector);
 
   protected readonly today = formatNoteDate(new Date());
   protected readonly creating = signal(false);
   protected readonly error = signal('');
-  /** Screen-reader text after moving a list (`aria-live` region). */
-  protected readonly announcement = signal('');
-  /** On mobile and touch screens dragging is disabled (it competes with scrolling): buttons remain. */
-  protected readonly dragOff = signal(false);
+  /** The archived lists are on screen instead of the active ones. */
+  protected readonly showArchived = signal(false);
+  protected readonly iconOf = tileIcon;
+  /** The tiles are being moved and resized. */
+  protected readonly arranging = signal(false);
+  /**
+   * The tiles of the mosaic, in order and with their size: the arrangement the user saved or, with
+   * none, the lists by themselves (most recently edited first, the first ones big). `null` until
+   * both the lists and the arrangement are known, so the mosaic never shows one and jumps to another.
+   */
+  protected readonly tiles = computed(() => {
+    const lists = this.store.lists();
+    const saved = this.store.layout();
+    if (!lists || !saved) return null;
+    return resolveTiles(
+      saved,
+      lists.map((list) => list.id),
+      EVENTS_LIST_SLUG,
+    );
+  });
 
   constructor() {
-    if (typeof matchMedia === 'function') {
-      const query = matchMedia('(max-width: 767px), (pointer: coarse)');
-      this.dragOff.set(query.matches);
-      query.addEventListener('change', (event) => this.dragOff.set(event.matches));
-    }
-
+    // The lists may have changed somewhere else since they were loaded: coming back asks again, and
+    // with them the items of the ones that changed.
+    if (this.store.lists() !== null) this.store.load();
+    this.store.loadLayout();
+    effect(() => {
+      const failure = this.store.layoutError();
+      if (failure) this.error.set(apiErrorMessage(failure));
+    });
     // Item count of each card: recalculated when the lists change.
     effect(() => {
       this.store.lists();
+      this.store.archived();
       untracked(() => this.store.loadCounts());
     });
     // The locked events list: its count follows the calendar.
@@ -230,8 +210,8 @@ export class ListsPage {
       this.bus.version();
       untracked(() =>
         this.api.events().subscribe({
-          next: (events) => this.eventsCount.set(events.length),
-          error: () => this.eventsCount.set(null),
+          next: (events) => this.events.set(events),
+          error: () => this.events.set(null),
         }),
       );
     });
@@ -247,94 +227,67 @@ export class ListsPage {
     void this.router.navigate(['/listas', list.slug]);
   }
 
-  protected kindLabel(list: List): string {
-    return listTypeLabel(list);
-  }
-
   protected countText(list: List): string {
     const count = this.store.counts()[list.id];
-    if (count === undefined) return '';
-    return `${count} ${count === 1 ? 'elemento' : 'elementos'}`;
+    return count === undefined ? '' : itemsCountText(count);
   }
 
-  /** Drop after a mouse drag: `currentIndex` is already the final position. */
-  protected drop(event: CdkDragDrop<List[], List[], List>): void {
-    if (event.previousIndex === event.currentIndex) return;
-    this.moveTo(event.item.data, event.currentIndex);
-  }
-
-  /** «Mover antes/después» buttons: one place; at the end it does not move and a message is announced. */
-  protected moveBy(list: List, step: -1 | 1, control: 'before' | 'after'): void {
-    const target = stepIndex(this.store.lists() ?? [], list.id, step);
-    if (target === null) {
-      this.announcement.set(`${list.name} ya es la ${step === -1 ? 'primera' : 'última'} lista`);
-      return;
-    }
-    this.moveTo(list, target, control);
-  }
-
-  /** Plain arrows with the handle focused (no Alt: Alt+arrows is navigation between sections). */
-  protected handleKey(event: KeyboardEvent, list: List): void {
-    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-    const lists = this.store.lists() ?? [];
-    const last = lists.length - 1;
-    const index = lists.findIndex((l) => l.id === list.id);
-    const target = {
-      ArrowUp: index - 1,
-      ArrowLeft: index - 1,
-      ArrowDown: index + 1,
-      ArrowRight: index + 1,
-      Home: 0,
-      End: last,
-    }[event.key];
-    if (target === undefined) return;
-    event.preventDefault();
-    if (target < 0 || target > last || target === index) {
-      this.announcement.set(`${list.name} ya es la ${index === 0 ? 'primera' : 'última'} lista`);
-      return;
-    }
-    this.moveTo(list, target, 'handle');
-  }
-
-  /**
-   * Moves the list to `to`. The order changes at once (optimistic); if the API fails, the store
-   * puts it back and the error is shown here. Focus follows the card (the DOM is rearranged).
-   */
-  private moveTo(list: List, to: number, control?: 'handle' | 'before' | 'after'): void {
+  protected toggleArchived(): void {
     this.error.set('');
-    this.store.reorder(list.id, to).subscribe({
-      error: (error: unknown) => {
-        this.error.set(apiErrorMessage(error));
-        this.announcement.set(`No se pudo mover ${list.name}`);
-      },
-    });
-    const lists = this.store.lists() ?? [];
-    const at = lists.findIndex((l) => l.id === list.id);
-    this.announcement.set(movedMessage(list.name, at, lists.length));
-    if (control) this.focusControl(list.id, control);
+    this.arranging.set(false);
+    const show = !this.showArchived();
+    this.showArchived.set(show);
+    if (show) this.store.loadArchived();
   }
 
-  private focusControl(id: string, control: string): void {
-    afterNextRender(
-      () =>
-        this.host.nativeElement
-          .querySelector<HTMLElement>(`[data-ctl="${id}:${control}"]`)
-          ?.focus(),
-      { injector: this.injector },
-    );
+  /** The arrangement changed: it is saved on the account. */
+  protected saveLayout(tiles: ListTile[]): void {
+    this.error.set('');
+    this.store.saveLayout(tiles);
+  }
+
+  /** Forgets the arrangement: the lists lay themselves out again, most recently edited first. */
+  protected resetLayout(): void {
+    this.saveLayout([]);
   }
 
   /** Archiving removes the list from the screen (and its alias from quick capture): confirmation is asked. */
   protected archive(list: List): void {
     this.confirmation.confirm({
       header: 'Archivar lista',
-      message: `¿Archivar «${list.name}»? Dejará de aparecer en las listas.`,
+      message: `¿Archivar «${list.name}»? Dejará de aparecer en las listas; podrás recuperarla desde «Archivadas».`,
       icon: 'pi pi-exclamation-triangle',
       acceptLabel: 'Archivar',
       rejectLabel: 'Cancelar',
       rejectButtonProps: { severity: 'secondary', outlined: true },
       accept: () =>
         this.store.archive(list).subscribe({
+          error: (error: unknown) => this.error.set(apiErrorMessage(error)),
+        }),
+    });
+  }
+
+  /** An archived list comes back to the active ones. */
+  protected restore(list: List): void {
+    this.error.set('');
+    this.store.unarchive(list).subscribe({
+      error: (error: unknown) => this.error.set(apiErrorMessage(error)),
+    });
+  }
+
+  /** Deleting is for good: the confirmation says how many items go with the list. */
+  protected askRemove(list: List): void {
+    const count = this.store.counts()[list.id];
+    this.confirmation.confirm({
+      header: 'Eliminar lista',
+      message: `¿Eliminar «${list.name}»? ${deleteWarning(count ?? null)}`,
+      icon: 'pi pi-exclamation-triangle',
+      acceptLabel: 'Eliminar',
+      rejectLabel: 'Cancelar',
+      acceptButtonProps: { severity: 'danger' },
+      rejectButtonProps: { severity: 'secondary', outlined: true },
+      accept: () =>
+        this.store.remove(list).subscribe({
           error: (error: unknown) => this.error.set(apiErrorMessage(error)),
         }),
     });
