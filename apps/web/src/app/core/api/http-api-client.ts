@@ -27,6 +27,7 @@ import type {
   ImportResult,
   Item,
   List,
+  ListsLayout,
   LoginInput,
   MonthlyCategoryTotal,
   CreateNoteCard,
@@ -93,6 +94,22 @@ export class HttpApiClient extends ApiClient {
 
   override updateList(id: string, input: UpdateList): Observable<List> {
     return this.http.patch<List>(`/api/lists/${id}`, input);
+  }
+
+  override archivedLists(): Observable<List[]> {
+    return this.http.get<List[]>('/api/lists', { params: { archived: 'true' } });
+  }
+
+  override deleteList(id: string): Observable<void> {
+    return this.http.delete<null>(`/api/lists/${id}`).pipe(map(() => undefined));
+  }
+
+  override listsLayout(): Observable<ListsLayout> {
+    return this.http.get<ListsLayout>('/api/lists/layout');
+  }
+
+  override saveListsLayout(layout: ListsLayout): Observable<ListsLayout> {
+    return this.http.put<ListsLayout>('/api/lists/layout', layout);
   }
 
   override items(listId: string, filters: ItemFilters = {}): Observable<Item[]> {

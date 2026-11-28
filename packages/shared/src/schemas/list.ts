@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { EVENTS_LIST_SLUG } from '../event-constants';
 import { BOARD_COLORS, COLUMN_ICONS, HEX_COLOR } from '../presets/list-presets';
 import { FieldKey, IsoDateTime, ObjectIdString } from './common';
 
@@ -80,3 +81,25 @@ export const UpdateListSchema = CreateListSchema.partial().extend({
   order: z.number().optional(),
 });
 export type UpdateList = z.infer<typeof UpdateListSchema>;
+
+/** How many grid cells a tile of the lists screen takes on one axis: one or two (half the grid). */
+export const TileSpan = z.union([z.literal(1), z.literal(2)]);
+export type TileSpan = z.infer<typeof TileSpan>;
+
+/**
+ * A tile of the lists screen: a list (its id) or the locked calendar list (its reserved slug),
+ * `w` columns wide and `h` rows tall.
+ */
+export const ListTileSchema = z.object({
+  id: z.union([ObjectIdString, z.literal(EVENTS_LIST_SLUG)]),
+  w: TileSpan,
+  h: TileSpan,
+});
+export type ListTile = z.infer<typeof ListTileSchema>;
+
+/**
+ * The arrangement of the lists screen, in reading order; the grid packs the tiles from it. Empty
+ * means the user has not arranged anything: the web lays the lists out by itself.
+ */
+export const ListsLayoutSchema = z.object({ tiles: z.array(ListTileSchema).max(300) });
+export type ListsLayout = z.infer<typeof ListsLayoutSchema>;

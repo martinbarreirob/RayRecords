@@ -25,6 +25,7 @@ import type {
   ImportResult,
   Item,
   List,
+  ListsLayout,
   LoginInput,
   MonthlyCategoryTotal,
   CreateNoteCard,
@@ -85,6 +86,13 @@ export abstract class ApiClient {
   abstract lists(): Observable<List[]>;
   abstract createList(input: CreateList): Observable<List>;
   abstract updateList(id: string, input: UpdateList): Observable<List>;
+  /** Archived lists, most recently edited first. */
+  abstract archivedLists(): Observable<List[]>;
+  /** Deletes the list with its items (and their history). */
+  abstract deleteList(id: string): Observable<void>;
+  /** Order and size of the tiles of the lists screen; empty until the user arranges them. */
+  abstract listsLayout(): Observable<ListsLayout>;
+  abstract saveListsLayout(layout: ListsLayout): Observable<ListsLayout>;
 
   abstract items(listId: string, filters?: ItemFilters): Observable<Item[]>;
   abstract createItem(input: CreateItem): Observable<Item>;

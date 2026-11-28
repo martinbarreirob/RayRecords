@@ -13,7 +13,14 @@ import { ApiError } from '../../http/errors';
 import { diffItem, recordHistory } from './history';
 import { toItem } from './mapper';
 import { orderBetween, renumber } from './ordering';
-import { assertValidExtra, createItem, groupFilter, nextOrder, resolveColumn } from './service';
+import {
+  assertValidExtra,
+  createItem,
+  groupFilter,
+  nextOrder,
+  resolveColumn,
+  touchList,
+} from './service';
 
 const IdParams = z.object({ id: ObjectIdString });
 
@@ -108,12 +115,15 @@ export const itemsRoutes: FastifyPluginAsyncZod = async (app) => {
         { returnDocument: 'after' },
       );
       const changes = diffItem(item, doc!);
-      await recordHistory(
-        c,
-        doc!,
-        column !== undefined && 'column' in changes ? 'moved' : 'updated',
-        changes,
-      );
+      await Promise.all([
+        recordHistory(
+          c,
+          doc!,
+          column !== undefined && 'column' in changes ? 'moved' : 'updated',
+          changes,
+        ),
+        touchList(c, item.listId, doc!.updatedAt),
+      ]);
       return toItem(doc!);
     },
   );
@@ -168,7 +178,10 @@ export const itemsRoutes: FastifyPluginAsyncZod = async (app) => {
         { returnDocument: 'after' },
       );
       // Only a change of column is recorded: reordering inside a column is not worth a line.
-      await recordHistory(c, doc!, 'moved', diffItem(item, doc!));
+      await Promise.all([
+        recordHistory(c, doc!, 'moved', diffItem(item, doc!)),
+        touchList(c, item.listId, doc!.updatedAt),
+      ]);
       return toItem(doc!);
     },
   );
@@ -178,9 +191,9 @@ export const itemsRoutes: FastifyPluginAsyncZod = async (app) => {
     { schema: { params: IdParams, response: { 204: z.null() } } },
     async (request, reply) => {
       const _id = new ObjectId(request.params.id);
-      const { deletedCount } = await c.items.deleteOne({ _id });
-      if (!deletedCount) throw new ApiError(404, 'not_found', 'El elemento no existe');
-      await c.itemHistory.deleteMany({ itemId: _id });
+      const removed = await c.items.findOneAndDelete({ _id });
+      if (!removed) throw new ApiError(404, 'not_found', 'El elemento no existe');
+      await Promise.all([c.itemHistory.deleteMany({ itemId: _id }), touchList(c, removed.listId)]);
       return reply.status(204).send(null);
     },
   );

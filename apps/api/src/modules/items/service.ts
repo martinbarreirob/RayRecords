@@ -7,6 +7,14 @@ import { validateExtra } from './extra';
 import { recordHistory } from './history';
 import { ORDER_STEP } from './ordering';
 
+/**
+ * Marks the list as edited: the lists screen orders by `updatedAt`, and "edited" includes any
+ * change to its items (create, edit, move, delete), not just to the list itself.
+ */
+export async function touchList(c: Collections, listId: ObjectId, at = new Date()): Promise<void> {
+  await c.lists.updateOne({ _id: listId }, { $set: { updatedAt: at } });
+}
+
 /** Filter for an item's column: boards use it; lists without a board have no column. */
 export function groupFilter(listId: ObjectId, column: string | undefined) {
   return { listId, column: column === undefined ? { $exists: false } : column };
@@ -66,6 +74,6 @@ export async function createItem(
     updatedAt: now,
   };
   await c.items.insertOne(doc);
-  await recordHistory(c, doc, 'created', {}, now);
+  await Promise.all([recordHistory(c, doc, 'created', {}, now), touchList(c, list._id, now)]);
   return doc;
 }

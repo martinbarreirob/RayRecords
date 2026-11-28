@@ -7,6 +7,7 @@ import type {
   DailyNote,
   Item,
   List,
+  ListTile,
   NoteCard,
   NoteGroup,
   Product,
@@ -125,6 +126,8 @@ export interface UserDoc {
   dataPrefix?: string;
   /** Missing until the user picks one: the light theme is used. */
   theme?: ThemePreference;
+  /** Arrangement of the lists screen; missing until the user arranges it. */
+  listsLayout?: ListTile[];
   createdAt: Date;
 }
 

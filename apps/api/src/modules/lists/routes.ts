@@ -1,6 +1,7 @@
 import {
   CreateListSchema,
   ListSchema,
+  ListsLayoutSchema,
   ObjectIdString,
   UpdateListSchema,
   EVENTS_LIST_SLUG,
@@ -55,9 +56,42 @@ export const listsRoutes: FastifyPluginAsyncZod = async (app) => {
     async (request) => {
       const docs = await c.lists
         .find({ archived: request.query.archived === 'true' })
-        .sort({ order: 1 })
+        // Most recently edited first (the list or any of its items); `order` only breaks ties.
+        .sort({ updatedAt: -1, order: 1 })
         .toArray();
       return docs.map(toList);
+    },
+  );
+
+  /**
+   * The arrangement of the lists screen (order and size of each tile). It is a preference of the
+   * user, kept on the account like the theme: saving it never counts as editing a list.
+   */
+  app.get(
+    '/lists/layout',
+    { schema: { response: { 200: ListsLayoutSchema } } },
+    async (request) => {
+      const user = await app.db.collections.users.findOne(
+        { _id: new ObjectId(request.user!.id) },
+        { projection: { listsLayout: 1 } },
+      );
+      return { tiles: user?.listsLayout ?? [] };
+    },
+  );
+
+  /** Replaces the whole arrangement; an empty one goes back to the automatic layout. */
+  app.put(
+    '/lists/layout',
+    { schema: { body: ListsLayoutSchema, response: { 200: ListsLayoutSchema } } },
+    async (request) => {
+      // A tile appears once: the first mention wins.
+      const seen = new Set<string>();
+      const tiles = request.body.tiles.filter((tile) => !seen.has(tile.id) && seen.add(tile.id));
+      await app.db.collections.users.updateOne(
+        { _id: new ObjectId(request.user!.id) },
+        { $set: { listsLayout: tiles } },
+      );
+      return { tiles };
     },
   );
 
@@ -137,6 +171,28 @@ export const listsRoutes: FastifyPluginAsyncZod = async (app) => {
       }
       if (!doc) throw new ApiError(404, 'not_found', 'La lista no existe');
       return toList(doc);
+    },
+  );
+
+  /** Removes the list for good with its items and their history. Archived lists can be removed too. */
+  app.delete(
+    '/lists/:id',
+    { schema: { params: IdParams, response: { 204: z.null() } } },
+    async (request, reply) => {
+      const _id = new ObjectId(request.params.id);
+      const list = await c.lists.findOne({ _id }, { projection: { _id: 1 } });
+      if (!list) throw new ApiError(404, 'not_found', 'La lista no existe');
+      await Promise.all([
+        c.itemHistory.deleteMany({ listId: _id }),
+        c.items.deleteMany({ listId: _id }),
+        // Its tile leaves the arrangement of the lists screen too.
+        app.db.collections.users.updateOne(
+          { _id: new ObjectId(request.user!.id) },
+          { $pull: { listsLayout: { id: request.params.id } } },
+        ),
+      ]);
+      await c.lists.deleteOne({ _id });
+      return reply.status(204).send(null);
     },
   );
 };

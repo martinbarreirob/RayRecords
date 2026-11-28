@@ -1,4 +1,5 @@
 import { LIST_PRESETS, type Item, type List } from '@rayrecords/shared';
+import { ObjectId } from 'mongodb';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createHarness, type Harness } from '../test/harness';
 
@@ -34,8 +35,10 @@ describe.skipIf(!h)('lists, items, notes, capture and calendar (integration)', (
     it('creates from a preset with slug and order, and lists them', async () => {
       expect(shopping).toMatchObject({ slug: 'compras', captureAlias: 'compra', archived: false });
       const lists = (await call('GET', '/lists')).body as List[];
-      expect(lists.map((l) => l.slug)).toEqual(['compras', 'proyecto', 'tareas']);
-      expect(lists[0]!.order).toBeLessThan(lists[1]!.order);
+      expect(lists.map((l) => l.slug).sort()).toEqual(['compras', 'proyecto', 'tareas']);
+      // Most recently edited first (creation order breaks ties inside the same millisecond).
+      const times = lists.map((l) => l.updatedAt);
+      expect(times).toEqual([...times].sort().reverse());
     });
 
     it('generates unique slugs for repeated names', async () => {
@@ -96,40 +99,146 @@ describe.skipIf(!h)('lists, items, notes, capture and calendar (integration)', (
       expect(renamed.body.fieldDefs).toHaveLength(1);
     });
 
-    it('PATCH of order reorders GET, persists, and leaves archived lists out', async () => {
+    it('lists come back most recently edited first, and item changes count as edits', async () => {
       const make = async (name: string) =>
         (await call('POST', '/lists', { name, kind: 'free' })).body as List;
-      const a = await make('Orden A');
-      const b = await make('Orden B');
-      const c = await make('Orden C');
+      const pause = () => new Promise((resolve) => setTimeout(resolve, 5));
+      const a = await make('Reciente A');
+      await pause();
+      const b = await make('Reciente B');
+      await pause();
+      const c = await make('Reciente C');
       const mine = new Set([a.id, b.id, c.id]);
       const names = async () =>
         ((await call('GET', '/lists')).body as List[])
           .filter((l) => mine.has(l.id))
           .map((l) => l.name);
-      expect(await names()).toEqual(['Orden A', 'Orden B', 'Orden C']);
+      expect(await names()).toEqual(['Reciente C', 'Reciente B', 'Reciente A']);
 
-      // C moves between A and B (midpoint) and the change only touches its order.
-      const middle = (a.order + b.order) / 2;
-      const moved = await call('PATCH', `/lists/${c.id}`, { order: middle });
+      // Editing the list itself moves it to the top.
+      await pause();
+      await call('PATCH', `/lists/${a.id}`, { name: 'Reciente A2' });
+      expect(await names()).toEqual(['Reciente A2', 'Reciente C', 'Reciente B']);
+
+      // Creating, editing, moving and deleting an item of a list also bump it.
+      await pause();
+      const item = (await call('POST', '/items', { listId: b.id, title: 'x' })).body as Item;
+      expect(await names()).toEqual(['Reciente B', 'Reciente A2', 'Reciente C']);
+      await pause();
+      await call('PATCH', `/items/${item.id}`, { title: 'y' });
+      await pause();
+      await call('PATCH', `/lists/${c.id}`, { name: 'Reciente C2' });
+      expect(await names()).toEqual(['Reciente C2', 'Reciente B', 'Reciente A2']);
+      await pause();
+      await call('PATCH', `/items/${item.id}`, { done: true });
+      expect(await names()).toEqual(['Reciente B', 'Reciente C2', 'Reciente A2']);
+      await pause();
+      await call('PATCH', `/lists/${a.id}`, { name: 'Reciente A3' });
+      await pause();
+      await call('DELETE', `/items/${item.id}`);
+      expect(await names()).toEqual(['Reciente B', 'Reciente A3', 'Reciente C2']);
+
+      // The manual `order` is still accepted but no longer drives the listing.
+      const moved = await call('PATCH', `/lists/${c.id}`, { order: a.order - 1000 });
       expect(moved.status).toBe(200);
-      expect(moved.body).toMatchObject({ id: c.id, order: middle, name: 'Orden C' });
-      expect(await names()).toEqual(['Orden A', 'Orden C', 'Orden B']);
-
-      // To the start (below the first), even with a negative value.
-      await call('PATCH', `/lists/${b.id}`, { order: a.order - 1000 });
-      expect(await names()).toEqual(['Orden B', 'Orden A', 'Orden C']);
-
-      // An archived list leaves the listing and keeps its order when restored.
-      await call('PATCH', `/lists/${a.id}`, { archived: true });
-      expect(await names()).toEqual(['Orden B', 'Orden C']);
-      const archived = (await call('GET', '/lists?archived=true')).body as List[];
-      expect(archived.find((l) => l.id === a.id)?.order).toBe(a.order);
-
-      // A non-numeric order is rejected and changes nothing.
+      expect(await names()).toEqual(['Reciente C2', 'Reciente B', 'Reciente A3']);
       const bad = await call('PATCH', `/lists/${b.id}`, { order: 'primero' });
       expect(bad.status).toBe(400);
-      expect(await names()).toEqual(['Orden B', 'Orden C']);
+    });
+
+    it('keeps the arrangement of the lists screen on the account, without touching the lists', async () => {
+      expect((await call('GET', '/lists/layout')).body).toEqual({ tiles: [] });
+      const before = (await call('GET', '/lists')).body as List[];
+      const [first, second] = before;
+      const tiles = [
+        { id: second!.id, w: 2, h: 1 },
+        { id: 'eventos', w: 1, h: 2 },
+        { id: first!.id, w: 2, h: 2 },
+        // A tile mentioned twice is kept once.
+        { id: second!.id, w: 1, h: 1 },
+      ];
+      const saved = await call('PUT', '/lists/layout', { tiles });
+      expect(saved.status).toBe(200);
+      expect(saved.body).toEqual({ tiles: tiles.slice(0, 3) });
+      expect((await call('GET', '/lists/layout')).body).toEqual({ tiles: tiles.slice(0, 3) });
+      // Arranging is not editing: the lists keep their dates.
+      expect((await call('GET', '/lists')).body).toEqual(before);
+
+      // A size beyond half the grid or an id that is not a list is rejected.
+      const tooBig = await call('PUT', '/lists/layout', { tiles: [{ id: first!.id, w: 3, h: 1 }] });
+      expect(tooBig.status).toBe(400);
+      const badId = await call('PUT', '/lists/layout', { tiles: [{ id: 'otra', w: 1, h: 1 }] });
+      expect(badId.status).toBe(400);
+
+      // Deleting a list takes its tile out of the arrangement.
+      const gone = (await call('POST', '/lists', { name: 'Con tarjeta', kind: 'free' }))
+        .body as List;
+      await call('PUT', '/lists/layout', {
+        tiles: [
+          { id: gone.id, w: 2, h: 2 },
+          { id: first!.id, w: 1, h: 1 },
+        ],
+      });
+      await call('DELETE', `/lists/${gone.id}`);
+      expect((await call('GET', '/lists/layout')).body).toEqual({
+        tiles: [{ id: first!.id, w: 1, h: 1 }],
+      });
+
+      // An empty arrangement goes back to the automatic one.
+      expect((await call('PUT', '/lists/layout', { tiles: [] })).body).toEqual({ tiles: [] });
+    });
+
+    it('archived lists can be unarchived', async () => {
+      const { body: list } = await call('POST', '/lists', {
+        name: 'Recuperable',
+        kind: 'free',
+        captureAlias: 'recu',
+      });
+      await call('PATCH', `/lists/${list.id}`, { archived: true });
+      // The alias is still reserved while archived.
+      const taken = await call('POST', '/lists', {
+        name: 'Otra',
+        kind: 'free',
+        captureAlias: 'recu',
+      });
+      expect(taken.status).toBe(409);
+      const back = await call('PATCH', `/lists/${list.id}`, { archived: false });
+      expect(back.status).toBe(200);
+      expect(back.body).toMatchObject({ archived: false, captureAlias: 'recu' });
+      const active = (await call('GET', '/lists')).body as List[];
+      expect(active.some((l) => l.id === list.id)).toBe(true);
+    });
+
+    it('DELETE removes the list with its items and their history, archived or not', async () => {
+      const { body: list } = await call('POST', '/lists', { name: 'Borrable', kind: 'free' });
+      const { body: other } = await call('POST', '/lists', { name: 'Se queda', kind: 'free' });
+      const make = async (listId: string, title: string) =>
+        (await call('POST', '/items', { listId, title })).body as Item;
+      const one = await make(list.id, 'uno');
+      await make(list.id, 'dos');
+      const kept = await make(other.id, 'tres');
+      await call('PATCH', `/items/${one.id}`, { title: 'uno bis' });
+
+      const { itemHistory } = h!.database.collections;
+      const listId = new ObjectId(list.id);
+      expect(await itemHistory.countDocuments({ listId })).toBeGreaterThan(0);
+
+      const removed = await call('DELETE', `/lists/${list.id}`);
+      expect(removed.status).toBe(204);
+      expect(await itemHistory.countDocuments({ listId })).toBe(0);
+      expect(await h!.database.collections.items.countDocuments({ listId })).toBe(0);
+      const active = (await call('GET', '/lists')).body as List[];
+      expect(active.some((l) => l.id === list.id)).toBe(false);
+      // Other lists keep their items.
+      const left = (await call('GET', `/lists/${other.id}/items`)).body as Item[];
+      expect(left.map((i) => i.id)).toEqual([kept.id]);
+
+      expect((await call('DELETE', `/lists/${list.id}`)).status).toBe(404);
+
+      // An archived list can be deleted as well, and the events list is not a real list.
+      await call('PATCH', `/lists/${other.id}`, { archived: true });
+      expect((await call('DELETE', `/lists/${other.id}`)).status).toBe(204);
+      expect((await call('DELETE', '/lists/eventos')).status).toBe(400);
     });
 
     it('PATCH of a missing list gives 404', async () => {
