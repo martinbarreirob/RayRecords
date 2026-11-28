@@ -1,6 +1,7 @@
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import type {
+  Business,
   AccountSummary,
   CalendarEntry,
   CalendarEvent,
@@ -82,6 +83,14 @@ export class HttpApiClient extends ApiClient {
 
   override updateMe(input: UpdateUser): Observable<User> {
     return this.http.patch<User>('/api/auth/me', input);
+  }
+
+  override business(): Observable<Business> {
+    return this.http.get<Business>('/api/business');
+  }
+
+  override saveBusiness(business: Business): Observable<Business> {
+    return this.http.put<Business>('/api/business', business);
   }
 
   override lists(): Observable<List[]> {

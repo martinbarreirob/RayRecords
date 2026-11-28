@@ -1,36 +1,31 @@
 import { Injectable, signal } from '@angular/core';
-import { EMPTY_SHOP, PAPER_WIDTHS, type PaperWidth, type ReceiptShop } from '@rayrecords/shared';
+import { PAPER_WIDTHS, type PaperWidth } from '@rayrecords/shared';
+import { DEFAULT_RECEIPT_TEXT, RECEIPT_TEXTS, type ReceiptText } from './receipt-html';
 
 export const PRINT_SETTINGS_KEY = 'rayrecords.print';
 
-/** What a printer of this device needs. It is kept in the browser: the printer is the device's. */
+/**
+ * What the printer of this device needs: the width of its roll and how thick the text must be for
+ * its head to print it dark enough. It is kept in the browser because
+ * the printer is the device's; the business that heads the receipts is on the account instead.
+ */
 export interface PrintSettings {
-  shop: ReceiptShop;
   width: PaperWidth;
+  text: ReceiptText;
 }
 
-export const DEFAULT_PRINT_SETTINGS: PrintSettings = {
-  shop: EMPTY_SHOP,
-  width: 80,
-};
+export const DEFAULT_PRINT_SETTINGS: PrintSettings = { width: 80, text: DEFAULT_RECEIPT_TEXT };
 
-/** A saved value read back as it is: anything unexpected falls to the default of its field. */
+/** A saved value read back as it is: anything unexpected falls to the default. */
 export function parsePrintSettings(raw: string | null): PrintSettings {
   if (!raw) return DEFAULT_PRINT_SETTINGS;
   try {
     const value = JSON.parse(raw) as Partial<Record<string, unknown>>;
-    const shop = (value['shop'] ?? {}) as Partial<Record<string, unknown>>;
-    const text = (field: unknown) => (typeof field === 'string' ? field : '');
     const width = PAPER_WIDTHS.find((option) => option === value['width']);
+    const text = RECEIPT_TEXTS.find((option) => option === value['text']);
     return {
-      shop: {
-        logo: text(shop['logo']),
-        name: text(shop['name']),
-        address: text(shop['address']),
-        taxId: text(shop['taxId']),
-        footer: text(shop['footer']),
-      },
       width: width ?? DEFAULT_PRINT_SETTINGS.width,
+      text: text ?? DEFAULT_PRINT_SETTINGS.text,
     };
   } catch {
     return DEFAULT_PRINT_SETTINGS;

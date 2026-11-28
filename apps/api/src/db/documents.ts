@@ -1,4 +1,4 @@
-import type { ObjectId } from 'mongodb';
+import type { Binary, ObjectId } from 'mongodb';
 import type {
   Account,
   CalendarEvent,
@@ -126,6 +126,17 @@ export interface UserDoc {
   dataPrefix?: string;
   /** Missing until the user picks one: the light theme is used. */
   theme?: ThemePreference;
+  /**
+   * The business that heads the receipts and brands the app. The logo is kept as the PNG bytes
+   * (a third smaller than its base64) and sent back as a data URL; missing until it is set.
+   */
+  business?: {
+    name: string;
+    address: string;
+    taxId: string;
+    footer: string;
+    logo?: Binary;
+  };
   /** Arrangement of the lists screen; missing until the user arranges it. */
   listsLayout?: ListTile[];
   createdAt: Date;

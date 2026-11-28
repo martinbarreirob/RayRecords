@@ -2,6 +2,7 @@ import { loadConfig } from '../config';
 import { connectDatabase } from '../db/client';
 import { ensureIndexes } from '../db/indexes';
 import { upsertUser } from '../modules/auth/users';
+import { demoBusiness } from '../seed/business';
 import { formatSeedCounts, seedData } from '../seed/data';
 
 /**
@@ -64,7 +65,13 @@ async function main() {
     const counts = await seedData(c);
 
     const user = await database.collections.users.findOne({ username: USERNAME });
-    if (user) await database.collections.sessions.deleteMany({ userId: user._id });
+    if (user) {
+      await database.collections.sessions.deleteMany({ userId: user._id });
+      await database.collections.users.updateOne(
+        { _id: user._id },
+        { $set: { business: demoBusiness() } },
+      );
+    }
 
     console.log(`Demo user "${USERNAME}" ready (data in ${PREFIX}* collections).`);
     console.log(formatSeedCounts(counts));

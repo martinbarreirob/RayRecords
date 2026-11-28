@@ -1,13 +1,14 @@
 import { ObjectId } from 'mongodb';
 import type { Collections } from '../db/client';
 import { hashPassword } from '../modules/auth/password';
+import { demoBusiness } from './business';
 
 /**
  * Development user created by the seeder. Only for _dev/_demo databases; override it with
  * SEED_USERNAME and SEED_PASSWORD.
  */
 const DEFAULT_USERNAME = 'demo';
-const DEFAULT_PASSWORD = 'abc123.';
+const DEFAULT_PASSWORD = 'demo';
 
 /**
  * The app is single-user: any existing user is replaced by the development one, so the credentials
@@ -22,6 +23,7 @@ export async function seedUser(c: Collections, env: NodeJS.ProcessEnv): Promise<
     _id: new ObjectId(),
     username,
     passwordHash: await hashPassword(password),
+    business: demoBusiness(),
     createdAt: new Date(),
   });
   return username;

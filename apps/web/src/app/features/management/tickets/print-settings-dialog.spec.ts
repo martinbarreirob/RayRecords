@@ -1,6 +1,8 @@
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
 import { ConfirmationService } from 'primeng/api';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { of } from 'rxjs';
+import { ApiClient } from '../../../core/api/api-client';
 import { PRINT_SETTINGS_KEY, PrintSettingsStore } from '../../../core/print/print-settings';
 import { providePrimeNgTheme } from '../../../core/theme/provide-primeng';
 import { PrintSettingsDialog } from './print-settings-dialog';
@@ -10,9 +12,22 @@ const LOGO = 'data:image/png;base64,iVBORw0KGgo=';
 describe('PrintSettingsDialog', () => {
   beforeEach(() => localStorage.clear());
 
-  function setup(saved?: Parameters<PrintSettingsStore['save']>[0]) {
-    TestBed.configureTestingModule({ providers: [providePrimeNgTheme(), ConfirmationService] });
-    if (saved) TestBed.inject(PrintSettingsStore).save(saved);
+  const empty = { logo: '', name: '', address: '', taxId: '', footer: '' };
+  const saveBusiness = vi.fn((business: typeof empty) => of(business));
+
+  function setup(saved?: { shop: typeof empty; width: 58 | 80 }) {
+    saveBusiness.mockClear();
+    TestBed.configureTestingModule({
+      providers: [
+        providePrimeNgTheme(),
+        ConfirmationService,
+        {
+          provide: ApiClient,
+          useValue: { business: () => of(saved?.shop ?? empty), saveBusiness },
+        },
+      ],
+    });
+    if (saved) TestBed.inject(PrintSettingsStore).save({ width: saved.width, text: 'bold' });
     const fixture = TestBed.createComponent(PrintSettingsDialog);
     fixture.componentRef.setInput('open', true);
     fixture.detectChanges();
@@ -68,11 +83,12 @@ describe('PrintSettingsDialog', () => {
     expect(previewDoc()).toContain('Vuelva pronto');
   });
 
-  it('saves into the browser and closes', async () => {
+  it('saves the business in the account and the roll and text in the browser, then closes', async () => {
     const { fixture, closed } = setup();
     await fixture.whenStable();
     type(fixture, 'name', 'Mi tienda');
     button('80 mm').click();
+    button('Consolas').click();
     // The confirmation has no host here: accept it as the dialog would.
     const confirm = vi
       .spyOn(TestBed.inject(ConfirmationService), 'confirm')
@@ -84,11 +100,24 @@ describe('PrintSettingsDialog', () => {
     fixture.detectChanges();
 
     expect(confirm).toHaveBeenCalledTimes(1);
-    expect(JSON.parse(localStorage.getItem(PRINT_SETTINGS_KEY)!)).toMatchObject({
-      shop: { name: 'Mi tienda' },
+    expect(saveBusiness).toHaveBeenCalledWith(expect.objectContaining({ name: 'Mi tienda' }));
+    expect(JSON.parse(localStorage.getItem(PRINT_SETTINGS_KEY)!)).toEqual({
       width: 80,
+      text: 'consolas',
     });
     expect(closed).toHaveBeenCalledTimes(1);
+  });
+
+  it('previews the text option chosen, bold by default', async () => {
+    const { fixture } = setup();
+    await fixture.whenStable();
+    expect(button('Negrita').getAttribute('aria-pressed')).toBe('true');
+    expect(previewDoc()).toContain('font: bold 12px');
+
+    button('Más grande').click();
+    fixture.detectChanges();
+    expect(button('Más grande').getAttribute('aria-pressed')).toBe('true');
+    expect(previewDoc()).toContain('font: 13px');
   });
 
   it('removes the logo', async () => {
@@ -108,7 +137,7 @@ describe('PrintSettingsDialog', () => {
     const confirm = vi.spyOn(TestBed.inject(ConfirmationService), 'confirm');
     button('Guardar').click();
     expect(confirm).toHaveBeenCalledTimes(1);
-    expect(localStorage.getItem(PRINT_SETTINGS_KEY)).toBeNull();
+    expect(saveBusiness).not.toHaveBeenCalled();
     expect(closed).not.toHaveBeenCalled();
   });
 
@@ -118,6 +147,6 @@ describe('PrintSettingsDialog', () => {
     type(fixture, 'name', 'Otro');
     button('Cancelar').click();
     expect(closed).toHaveBeenCalledTimes(1);
-    expect(localStorage.getItem(PRINT_SETTINGS_KEY)).toBeNull();
+    expect(saveBusiness).not.toHaveBeenCalled();
   });
 });

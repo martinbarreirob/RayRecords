@@ -21,7 +21,14 @@ describe('App', () => {
       imports: [App],
       providers: [
         provideRouter([]),
-        { provide: ApiClient, useValue: { lists: () => of([]), updateMe } },
+        {
+          provide: ApiClient,
+          useValue: {
+            lists: () => of([]),
+            updateMe,
+            business: () => of({ logo: '', name: '', address: '', taxId: '', footer: '' }),
+          },
+        },
       ],
     }).compileComponents();
   });

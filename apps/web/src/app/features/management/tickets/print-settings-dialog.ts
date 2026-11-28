@@ -21,8 +21,16 @@ import {
 import { ConfirmationService } from 'primeng/api';
 import { DialogModule } from 'primeng/dialog';
 import { imageToLogo } from '../../../core/print/logo';
+import { BusinessStore } from '../../../core/business/business.store';
+import { apiErrorMessage } from '../../../core/api/errors';
 import { PrintSettingsStore } from '../../../core/print/print-settings';
-import { receiptHtml } from '../../../core/print/receipt-html';
+import {
+  DEFAULT_RECEIPT_TEXT,
+  RECEIPT_TEXTS,
+  RECEIPT_TEXT_LABELS,
+  receiptHtml,
+  type ReceiptText,
+} from '../../../core/print/receipt-html';
 import { RECEIPT_FORMAT } from '../../../core/print/ticket-printer';
 
 /** What the preview shows the receipt with: made up, so editing never needs a real ticket. */
@@ -43,7 +51,8 @@ const PREVIEW_MM: Record<PaperWidth, number> = { 58: 56, 80: 80 };
 
 /**
  * The content of the receipts of this device: the logo, the title (name of the business), the
- * address, the tax id and the closing line, and the width of the roll. A preview shows the receipt
+ * address, the tax id and the closing line, the width of the roll and how the text is drawn (some
+ * heads print a thin font faded). A preview shows the receipt
  * as it will print. Saved in the browser.
  */
 @Component({
@@ -97,32 +106,13 @@ const PREVIEW_MM: Record<PaperWidth, number> = { 58: 56, 80: 80 };
       font-weight: 500;
     }
 
-    /* The roll as it leaves the machine: serrated cut at the top and at the bottom. */
+    /* The roll as a sheet lifted off the page: no outline, a soft layered shadow instead. */
     .paper {
       --paper: #fff;
-      --tooth: 10px;
-      display: flex;
-      flex-direction: column;
       max-width: 100%;
-      filter: drop-shadow(0 1px 3px rgb(0 0 0 / 0.25));
-    }
-
-    .paper::before,
-    .paper::after {
-      content: '';
-      flex: none;
-      height: calc(var(--tooth) * 0.6);
-    }
-
-    /* Teeth pointing up (top edge) and down (bottom edge), the paper's colour. */
-    .paper::before {
-      background: conic-gradient(from -45deg at bottom, #0000, var(--paper) 1deg 90deg, #0000 91deg)
-        calc(var(--tooth) / -2) 0 / var(--tooth) 100%;
-    }
-
-    .paper::after {
-      background: conic-gradient(from 135deg at top, #0000, var(--paper) 1deg 90deg, #0000 91deg)
-        calc(var(--tooth) / -2) 0 / var(--tooth) 100%;
+      overflow: hidden;
+      border-radius: var(--radius-sm);
+      box-shadow: var(--shadow-md);
     }
 
     /* As tall as the receipt, up to what the screen leaves; longer ones scroll inside. */
@@ -261,9 +251,27 @@ const PREVIEW_MM: Record<PaperWidth, number> = { 58: 56, 80: 80 };
               }
             </div>
           </div>
+          <div class="field">
+            <span id="print-text">Texto</span>
+            <div class="segmented" role="group" aria-labelledby="print-text">
+              @for (option of texts; track option) {
+                <button
+                  type="button"
+                  [attr.aria-pressed]="text() === option"
+                  (click)="text.set(option)"
+                >
+                  {{ textLabels[option] }}
+                </button>
+              }
+            </div>
+          </div>
+          @if (saveError(); as message) {
+            <p class="alert" role="alert">{{ message }}</p>
+          }
           <p class="hint">
-            Se guarda en este navegador. Elige la impresora térmica en el diálogo de impresión; para
-            que no aparezca cada vez, abre Chrome con el parámetro --kiosk-printing.
+            Los datos y el logo se guardan en tu cuenta y también encabezan la aplicación. El ancho
+            del papel y el texto son de este equipo. Para que no salga el diálogo de impresión, abre
+            Chrome con el parámetro --kiosk-printing.
           </p>
         </form>
 
@@ -284,7 +292,14 @@ const PREVIEW_MM: Record<PaperWidth, number> = { 58: 56, 80: 80 };
       <ng-template #footer>
         <div class="foot">
           <button type="button" class="btn" (click)="closed.emit()">Cancelar</button>
-          <button type="submit" form="print-settings-form" class="btn primary">Guardar</button>
+          <button
+            type="submit"
+            form="print-settings-form"
+            class="btn primary"
+            [disabled]="saving()"
+          >
+            Guardar
+          </button>
         </div>
       </ng-template>
     </p-dialog>
@@ -292,6 +307,7 @@ const PREVIEW_MM: Record<PaperWidth, number> = { 58: 56, 80: 80 };
 })
 export class PrintSettingsDialog {
   private readonly store = inject(PrintSettingsStore);
+  private readonly businessStore = inject(BusinessStore);
   private readonly confirmation = inject(ConfirmationService);
   private readonly sanitizer = inject(DomSanitizer);
 
@@ -301,7 +317,12 @@ export class PrintSettingsDialog {
   protected readonly widths = PAPER_WIDTHS;
   protected readonly draft = signal<ReceiptShop>(EMPTY_SHOP);
   protected readonly width = signal<PaperWidth>(80);
+  protected readonly texts = RECEIPT_TEXTS;
+  protected readonly textLabels = RECEIPT_TEXT_LABELS;
+  protected readonly text = signal<ReceiptText>(DEFAULT_RECEIPT_TEXT);
   protected readonly logoError = signal('');
+  protected readonly saveError = signal('');
+  protected readonly saving = signal(false);
   protected readonly previewWidth = computed(() => PREVIEW_MM[this.width()]);
   /** Height of the receipt's content, so the frame ends where the paper does. */
   protected readonly previewHeight = signal(420);
@@ -315,7 +336,9 @@ export class PrintSettingsDialog {
   /** The receipt as it would print with what is typed so far (trusted: it is built here, escaped). */
   protected readonly preview = computed(() =>
     this.sanitizer.bypassSecurityTrustHtml(
-      receiptHtml(buildReceipt(SAMPLE_TICKET, this.draft()), this.width(), RECEIPT_FORMAT),
+      receiptHtml(buildReceipt(SAMPLE_TICKET, this.draft()), this.width(), RECEIPT_FORMAT, {
+        text: this.text(),
+      }),
     ),
   );
 
@@ -324,10 +347,12 @@ export class PrintSettingsDialog {
     effect(() => {
       if (!this.open()) return;
       untracked(() => {
-        const { shop, width } = this.store.settings();
-        this.draft.set(shop);
-        this.width.set(width);
+        this.businessStore.load();
+        this.draft.set(this.businessStore.business());
+        this.width.set(this.store.settings().width);
+        this.text.set(this.store.settings().text);
         this.logoError.set('');
+        this.saveError.set('');
       });
     });
   }
@@ -360,8 +385,18 @@ export class PrintSettingsDialog {
       rejectLabel: 'Cancelar',
       rejectButtonProps: { severity: 'secondary', outlined: true },
       accept: () => {
-        this.store.save({ shop: this.draft(), width: this.width() });
-        this.closed.emit();
+        this.saving.set(true);
+        this.businessStore.save(this.draft()).subscribe({
+          next: () => {
+            this.store.save({ width: this.width(), text: this.text() });
+            this.saving.set(false);
+            this.closed.emit();
+          },
+          error: (error: unknown) => {
+            this.saveError.set(apiErrorMessage(error));
+            this.saving.set(false);
+          },
+        });
       },
     });
   }

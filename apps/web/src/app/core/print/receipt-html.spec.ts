@@ -66,6 +66,18 @@ describe('receiptHtml', () => {
     expect(other).not.toContain('<img');
   });
 
+  it('prints the black-and-white copy of the logo one pixel per dot', () => {
+    const logo = 'data:image/png;base64,iVBORw0KGgo=';
+    const printLogo = { src: 'data:image/png;base64,bw', widthDots: 384 };
+    const html = receiptHtml(buildReceipt(ticket, { ...shop, logo }), 80, format, { printLogo });
+    expect(html).toContain('src="data:image/png;base64,bw" style="width:48mm"');
+    expect(html).not.toContain(logo);
+    expect(html).toContain('image-rendering: pixelated');
+
+    const none = receiptHtml(buildReceipt(ticket, shop), 80, format, { printLogo });
+    expect(none).not.toContain('<img');
+  });
+
   it('escapes what the user wrote', () => {
     const html = receiptHtml(buildReceipt(ticket, shop), 80, format);
     expect(html).not.toContain('<b>fría</b>');
@@ -75,6 +87,17 @@ describe('receiptHtml', () => {
   it('sizes the page to the roll', () => {
     expect(receiptHtml(buildReceipt(ticket, shop), 80, format)).toContain('size: 80mm auto');
     expect(receiptHtml(buildReceipt(ticket, shop), 58, format)).toContain('size: 58mm auto');
+  });
+
+  it('draws the text with the option chosen, bold by default', () => {
+    const receipt = buildReceipt(ticket, shop);
+    expect(receiptHtml(receipt, 80, format)).toContain("font: bold 12px/1.35 'Courier New'");
+    expect(receiptHtml(receipt, 80, format, { text: 'consolas' })).toContain(
+      'font: 12px/1.35 Consolas',
+    );
+    expect(receiptHtml(receipt, 80, format, { text: 'large' })).toContain(
+      "font: 13px/1.35 'Courier New'",
+    );
   });
 
   it('says "artículo" for a single unit', () => {

@@ -184,6 +184,19 @@
     display: flex;
   }
 
+  // The logo of the business, grey on white: it keeps its own white background, whole.
+  .business-logo {
+    align-self: center;
+    max-width: calc(100% - var(--space-4));
+    max-height: 56px;
+    margin: var(--space-2) 0;
+    padding: var(--space-1) var(--space-2);
+    border: 1px solid var(--line-soft);
+    border-radius: var(--radius-sm);
+    background: #fff;
+    object-fit: contain;
+  }
+
   .who {
     padding: var(--space-2) var(--space-3);
     border-bottom: 1px solid var(--line-soft);

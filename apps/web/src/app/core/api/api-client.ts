@@ -1,4 +1,5 @@
 import type {
+  Business,
   AccountSummary,
   CalendarEntry,
   CalendarEvent,
@@ -82,6 +83,9 @@ export abstract class ApiClient {
   abstract me(): Observable<User>;
   /** Saves the user's own preferences (the theme) in the account. */
   abstract updateMe(input: UpdateUser): Observable<User>;
+  /** The business of the account: receipt texts and the logo (a PNG data URL, empty for none). */
+  abstract business(): Observable<Business>;
+  abstract saveBusiness(business: Business): Observable<Business>;
 
   abstract lists(): Observable<List[]>;
   abstract createList(input: CreateList): Observable<List>;

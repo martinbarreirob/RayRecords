@@ -36,6 +36,10 @@
               <app-icon name="user" />
             </button>
             <div class="actions" id="user-menu-list" [class.open]="menuOpen()">
+              @if (business().logo; as logo) {
+                <!-- The account's business logo lives here; the bar always shows the app's brand. -->
+                <img class="business-logo" [src]="logo" [alt]="business().name || 'Logo'" />
+              }
               <span class="who">{{ user.username }}</span>
               <button
                 type="button"

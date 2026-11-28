@@ -14,6 +14,7 @@ export * from './schemas/account';
 export * from './schemas/transaction';
 export * from './schemas/category';
 export * from './schemas/auth';
+export * from './schemas/business';
 export * from './schemas/capture';
 export * from './schemas/calendar';
 export * from './schemas/expenses';

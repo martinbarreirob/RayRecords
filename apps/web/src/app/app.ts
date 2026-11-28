@@ -10,6 +10,7 @@ import {
 } from '@angular/router';
 import { filter, map } from 'rxjs';
 import { AuthStore } from './core/auth/auth.store';
+import { BusinessStore } from './core/business/business.store';
 import {
   AREAS,
   areaById,
@@ -39,6 +40,8 @@ const ENTER_SHIFT: Record<NavDirection, string> = { forward: '16px', back: '-16p
 })
 export class App {
   protected readonly auth = inject(AuthStore);
+  private readonly businessStore = inject(BusinessStore);
+  protected readonly business = this.businessStore.business;
   protected readonly palette = inject(PaletteService);
   protected readonly theme = inject(ThemeService);
   private readonly router = inject(Router);
@@ -91,6 +94,12 @@ export class App {
       this.path();
       const content = this.content()?.nativeElement;
       if (content) content.scrollTop = 0;
+    });
+
+    // The business (its logo shows in the user menu) is read with the session and dropped with it.
+    effect(() => {
+      if (this.auth.user()) this.businessStore.load();
+      else this.businessStore.reset();
     });
 
     effect(() => {

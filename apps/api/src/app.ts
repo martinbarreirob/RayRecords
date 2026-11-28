@@ -7,6 +7,7 @@ import type { Collections, Database } from './db/client';
 import { scopedCollections } from './db/scope';
 import { registerErrorHandling } from './http/errors';
 import { authRoutes } from './modules/auth/routes';
+import { businessRoutes } from './modules/business/routes';
 import { registerAuthGuard } from './modules/auth/guard';
 import { dashboardRoutes } from './modules/dashboard/routes';
 import { expensesRoutes } from './modules/expenses/routes';
@@ -88,6 +89,7 @@ export async function buildApp({ config, database }: AppOptions): Promise<Fastif
       await api.register(stockRoutes);
       await api.register(salesRoutes);
       await api.register(dashboardRoutes);
+      await api.register(businessRoutes);
     },
     { prefix: '/api' },
   );

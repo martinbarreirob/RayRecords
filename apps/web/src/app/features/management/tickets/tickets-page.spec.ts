@@ -34,7 +34,10 @@ const tickets = [
 
 describe('TicketsPage', () => {
   function setup(load: () => unknown = () => of(tickets), opened?: string) {
-    const api = { tickets: vi.fn((_query?: TicketsQuery) => load()) };
+    const api = {
+      tickets: vi.fn((_query?: TicketsQuery) => load()),
+      business: () => of({ logo: '', name: '', address: '', taxId: '', footer: '' }),
+    };
     const printer = { print: vi.fn() };
     TestBed.configureTestingModule({
       providers: [

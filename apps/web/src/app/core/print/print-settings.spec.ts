@@ -13,12 +13,15 @@ describe('parsePrintSettings', () => {
     expect(parsePrintSettings('{not json')).toEqual(DEFAULT_PRINT_SETTINGS);
   });
 
-  it('keeps what is valid and defaults each field that is not', () => {
-    const settings = parsePrintSettings(
-      JSON.stringify({ shop: { name: 'Tienda', address: 7 }, width: 70 }),
-    );
-    expect(settings.shop).toEqual({ logo: '', name: 'Tienda', address: '', taxId: '', footer: '' });
-    expect(settings.width).toBe(80);
+  it('ignores what an older version saved besides the width', () => {
+    const settings = parsePrintSettings(JSON.stringify({ shop: { name: 'Tienda' }, width: 70 }));
+    expect(settings).toEqual({ width: 80, text: 'bold' });
+  });
+
+  it('keeps the text option chosen and drops an unknown one', () => {
+    expect(parsePrintSettings(JSON.stringify({ text: 'consolas' })).text).toBe('consolas');
+    expect(parsePrintSettings(JSON.stringify({ text: 'large' })).text).toBe('large');
+    expect(parsePrintSettings(JSON.stringify({ text: 'tiny' })).text).toBe('bold');
   });
 
   it('accepts the two roll widths', () => {
@@ -31,10 +34,7 @@ describe('PrintSettingsStore', () => {
   beforeEach(() => localStorage.clear());
 
   it('saves in the browser and starts from it next time', () => {
-    const settings = {
-      shop: { logo: '', name: 'Tienda', address: '', taxId: '', footer: 'Gracias' },
-      width: 58 as const,
-    };
+    const settings = { width: 58 as const, text: 'consolas' as const };
     TestBed.inject(PrintSettingsStore).save(settings);
     expect(JSON.parse(localStorage.getItem(PRINT_SETTINGS_KEY)!)).toEqual(settings);
 

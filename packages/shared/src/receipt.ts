@@ -23,6 +23,13 @@ export const EMPTY_SHOP: ReceiptShop = { logo: '', name: '', address: '', taxId:
 /** A logo is only ever an inline image: anything else is dropped before it reaches a page. */
 export const LOGO_PATTERN = /^data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/;
 
+/**
+ * What the server keeps of a logo: a PNG at most this many pixels on each side and this many bytes
+ * (the web scales and re-encodes before sending; the server only refuses what goes past these).
+ */
+export const LOGO_MAX_PIXELS = 384;
+export const LOGO_MAX_STORED_BYTES = 48 * 1024;
+
 /** Paper widths of thermal rolls, in millimetres. */
 export const PAPER_WIDTHS = [58, 80] as const;
 export type PaperWidth = (typeof PAPER_WIDTHS)[number];
