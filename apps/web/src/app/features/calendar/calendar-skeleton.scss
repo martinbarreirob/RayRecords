@@ -1,6 +1,11 @@
 @use '../../core/ui/skeleton';
 
-/* Calendar skeleton: same measures as the real content so nothing jumps. */
+/*
+ * Calendar skeleton: same measures as the real content so nothing jumps. On desktop the grid and
+ * the day panel are fitted to the window (calendar-page.scss), and the skeleton sits in the same
+ * boxes: the ghost chips are positioned and clipped like the real ones inside the cell, and the
+ * ghost rows go in the same scrolling day body, so the layout is the same before and after loading.
+ */
 .skel-in {
   @include skeleton.reveal;
 }

@@ -157,3 +157,15 @@ const GHOST_PILLS: readonly (readonly number[])[] = [
 export function ghostPills(index: number): readonly number[] {
   return GHOST_PILLS[index % GHOST_PILLS.length]!;
 }
+
+export type SlideDirection = 'down' | 'up';
+
+/**
+ * Which way the day panel slides in when the selected day changes. The calendar reads top to
+ * bottom, so a later date moves down and an earlier date moves up. The dates are ISO
+ * (YYYY-MM-DD), so a string comparison is a date comparison. The same day has no direction.
+ */
+export function slideDirection(from: string, to: string): SlideDirection | null {
+  if (from === to) return null;
+  return to > from ? 'down' : 'up';
+}

@@ -4,9 +4,11 @@ import {
   ElementRef,
   Injector,
   afterNextRender,
+  afterRenderEffect,
   computed,
   effect,
   inject,
+  linkedSignal,
   signal,
   untracked,
   viewChild,
@@ -30,6 +32,7 @@ import { ApiClient } from '../../core/api/api-client';
 import { apiErrorMessage } from '../../core/api/errors';
 import { RefreshBus } from '../../core/refresh';
 import { AddButton } from '../../core/ui/add-button';
+import { FitViewport } from '../../core/ui/fit-viewport';
 import { PageHeader } from '../../core/ui/page-header';
 import { DateField } from '../../core/ui/date-field';
 import { TimeField } from '../../core/ui/time-field';
@@ -47,8 +50,10 @@ import {
   isOverdueEntry,
   monthTitle,
   rangeKey,
+  slideDirection,
   sortDayEntries,
   splitVisible,
+  type SlideDirection,
 } from './calendar-grid';
 import { Icon } from '../../core/ui/icon';
 import type { Period } from '../expenses/movements-logic';
@@ -78,6 +83,7 @@ const GRID_KEYS = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'E
     ConfirmDialogModule,
   ],
   providers: [ConfirmationService],
+  hostDirectives: [FitViewport],
   template: `
     <div class="page">
       <app-page-header title="Calendario" [eyebrow]="monthLabel()" [split]="true">
@@ -138,11 +144,27 @@ const GRID_KEYS = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'E
       @if (view() === 'month') {
         <div class="month-layout">
           <section
+            #gridCard
             class="card grid-card"
             aria-label="Mes"
             [class.is-refreshing]="refreshing()"
             [attr.aria-busy]="loading()"
           >
+            <!--
+              The outline of the selected day is one element that glides from cell to cell, like the
+              cursor of a spreadsheet; the cell itself carries no border.
+            -->
+            @if (cursor(); as box) {
+              <span
+                class="cursor"
+                aria-hidden="true"
+                [class.ready]="cursorReady()"
+                [style.left.px]="box.left"
+                [style.top.px]="box.top"
+                [style.width.px]="box.width"
+                [style.height.px]="box.height"
+              ></span>
+            }
             <table class="grid" (keydown)="onGridKeydown($event)">
               <caption class="sr-only">
                 {{
@@ -200,8 +222,16 @@ const GRID_KEYS = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'E
                               <i [class.done]="entry.doneAt" [class.overdue]="isOverdue(entry)"></i>
                             }
                           </span>
-                          <ul class="chips">
-                            @for (entry of day.shown; track entry.id) {
+                          <!--
+                            The first entry of the day across the foot of the cell, and a chip with how
+                            many more there are; the day card lists them all.
+                          -->
+                          <ul
+                            class="chips"
+                            [class.overdue]="day.shown[0] && isOverdue(day.shown[0])"
+                            [class.done]="day.shown[0]?.doneAt"
+                          >
+                            @if (day.shown[0]; as entry) {
                               <li
                                 class="entry"
                                 [class.done]="entry.doneAt"
@@ -211,9 +241,11 @@ const GRID_KEYS = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'E
                               >
                                 <span class="t">{{ entry.title }}</span>
                               </li>
-                            }
-                            @if (day.more) {
-                              <li class="more">+{{ day.more }} más</li>
+                              @if (day.total > 1) {
+                                <li class="extra" [attr.title]="day.total - 1 + ' más este día'">
+                                  +{{ day.total - 1 }}
+                                </li>
+                              }
                             }
                           </ul>
                         </td>
@@ -227,42 +259,52 @@ const GRID_KEYS = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'E
 
           <div class="side">
             <ng-container *ngTemplateOutlet="viewSwitch" />
-            <aside
-              class="card day-panel"
-              aria-label="Detalle del día"
-              [class.is-refreshing]="refreshing()"
-              [attr.aria-busy]="loading()"
-            >
-              <div class="day-head">
-                <h2>{{ selectedLabel() }}</h2>
-                @if (selected() === today) {
-                  <span class="badge accent">Hoy</span>
-                }
-              </div>
-              @if (loading()) {
-                <ul class="rows skel-in" aria-hidden="true">
-                  @for (n of ghostRows; track n) {
-                    <ng-container *ngTemplateOutlet="ghostRow" />
+            <!--
+              One card per selected day: it is created again when the day changes, which plays the
+              slide-in over the whole card (see slideDirection): later date down, earlier date up.
+            -->
+            @for (day of [selectedSlide()]; track day.date) {
+              <aside
+                class="card day-panel"
+                aria-label="Detalle del día"
+                [class.slide-down]="day.direction === 'down'"
+                [class.slide-up]="day.direction === 'up'"
+                [class.is-refreshing]="refreshing()"
+                [attr.aria-busy]="loading()"
+              >
+                <div class="day-head">
+                  <h2>{{ selectedLabel() }}</h2>
+                  @if (selected() === today) {
+                    <span class="badge accent">Hoy</span>
                   }
-                </ul>
-              } @else if (selectedEntries().length) {
-                <ul class="rows">
-                  @for (entry of selectedEntries(); track entry.id) {
-                    <ng-container *ngTemplateOutlet="row; context: { $implicit: entry }" />
+                </div>
+                <div class="day-body">
+                  @if (loading()) {
+                    <ul class="rows skel-in" aria-hidden="true">
+                      @for (n of ghostRows; track n) {
+                        <ng-container *ngTemplateOutlet="ghostRow" />
+                      }
+                    </ul>
+                  } @else if (selectedEntries().length) {
+                    <ul class="rows">
+                      @for (entry of selectedEntries(); track entry.id) {
+                        <ng-container *ngTemplateOutlet="row; context: { $implicit: entry }" />
+                      }
+                    </ul>
+                  } @else {
+                    <p class="empty">No hay nada este día.</p>
                   }
-                </ul>
-              } @else {
-                <p class="empty">No hay nada este día.</p>
-              }
-              <button type="button" class="btn sm add-here" (click)="openAdd(selected())">
-                <app-icon name="plus" />
-                Añadir evento
-              </button>
-            </aside>
+                </div>
+                <button type="button" class="btn sm add-here" (click)="openAdd(selected())">
+                  <app-icon name="plus" />
+                  Añadir evento
+                </button>
+              </aside>
+            }
           </div>
         </div>
       } @else {
-        <div class="month-layout">
+        <div class="month-layout agenda-mode">
           <section
             class="agenda"
             aria-label="Agenda"
@@ -483,7 +525,32 @@ export class CalendarPage {
     to: this.month(),
   }));
   protected readonly monthLabel = computed(() => monthTitle(this.month()));
+  /**
+   * The selected day with the way the day panel slides in: later date down, earlier date up, none
+   * for the first render.
+   */
+  protected readonly selectedSlide = linkedSignal<
+    string,
+    { date: string; direction: SlideDirection | null }
+  >({
+    source: this.selected,
+    computation: (date, previous) => ({
+      date,
+      direction: previous ? slideDirection(previous.source, date) : null,
+    }),
+  });
   protected readonly selectedLabel = computed(() => dayTitle(this.selected()));
+
+  /** Where the selected cell is inside the grid card: what the gliding outline is drawn at. */
+  protected readonly cursor = signal<{
+    left: number;
+    top: number;
+    width: number;
+    height: number;
+  } | null>(null);
+  /** The outline only glides once it has been placed: the first placement is not animated. */
+  protected readonly cursorReady = signal(false);
+  private readonly gridCard = viewChild<ElementRef<HTMLElement>>('gridCard');
 
   private readonly byDate = computed(() => {
     const groups = groupByDate(this.entries());
@@ -513,6 +580,25 @@ export class CalendarPage {
   });
 
   constructor() {
+    // The outline follows the selected cell: measured after each render that can move it (another
+    // day or month, the grid loading) and whenever the card changes size (the window, the fitted
+    // height).
+    afterRenderEffect(() => {
+      this.selected();
+      this.grid();
+      this.loading();
+      this.view();
+      this.placeCursor();
+    });
+    // The card is a new element each time the month view comes back: it is watched while it lives.
+    effect((onCleanup) => {
+      const card = this.gridCard()?.nativeElement;
+      if (!card || typeof ResizeObserver === 'undefined') return;
+      const observer = new ResizeObserver(() => this.placeCursor());
+      observer.observe(card);
+      onCleanup(() => observer.disconnect());
+    });
+
     effect(() => {
       const weeks = this.grid();
       this.bus.version();
@@ -556,6 +642,39 @@ export class CalendarPage {
 
   protected setView(view: CalendarView): void {
     this.view.set(view);
+  }
+
+  /** Puts the outline over the selected cell, in the coordinates of the grid card. */
+  private placeCursor(): void {
+    const card = this.gridCard()?.nativeElement;
+    const cell = card?.querySelector<HTMLElement>('td.selected');
+    if (!card || !cell) {
+      this.cursor.set(null);
+      this.cursorReady.set(false);
+      return;
+    }
+    const at = card.getBoundingClientRect();
+    const box = cell.getBoundingClientRect();
+    const next = {
+      // Relative to the padding box of the card, which sits inside its 1px border.
+      left: Math.round((box.left - at.left - card.clientLeft) * 10) / 10,
+      top: Math.round((box.top - at.top - card.clientTop) * 10) / 10,
+      width: Math.round(box.width * 10) / 10,
+      height: Math.round(box.height * 10) / 10,
+    };
+    const was = untracked(() => this.cursor());
+    if (
+      was &&
+      was.left === next.left &&
+      was.top === next.top &&
+      was.width === next.width &&
+      was.height === next.height
+    )
+      return;
+    this.cursor.set(next);
+    // Glide from the second placement on.
+    if (!untracked(() => this.cursorReady()))
+      requestAnimationFrame(() => this.cursorReady.set(true));
   }
 
   /** Keyboard in the grid: arrows (day and week), Home and End (Monday and Sunday of the week). */

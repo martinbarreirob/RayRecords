@@ -10,6 +10,7 @@ import {
   monthTitle,
   rangeKey,
   shiftMonth,
+  slideDirection,
   sortDayEntries,
   splitVisible,
 } from './calendar-grid';
@@ -127,5 +128,21 @@ describe('calendar skeleton', () => {
       expect(width).toBeGreaterThan(0);
       expect(width).toBeLessThanOrEqual(100);
     }
+  });
+});
+
+describe('slideDirection', () => {
+  it('goes down to a later day and up to an earlier one', () => {
+    expect(slideDirection('2026-11-10', '2026-11-11')).toBe('down');
+    expect(slideDirection('2026-11-10', '2026-11-03')).toBe('up');
+  });
+
+  it('follows date order across months and years', () => {
+    expect(slideDirection('2026-11-30', '2026-12-01')).toBe('down');
+    expect(slideDirection('2026-01-01', '2025-12-31')).toBe('up');
+  });
+
+  it('has no direction for the same day', () => {
+    expect(slideDirection('2026-11-10', '2026-11-10')).toBeNull();
   });
 });
