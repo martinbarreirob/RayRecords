@@ -97,11 +97,42 @@ const PREVIEW_MM: Record<PaperWidth, number> = { 58: 56, 80: 80 };
       font-weight: 500;
     }
 
+    /* The roll as it leaves the machine: serrated cut at the top and at the bottom. */
+    .paper {
+      --paper: #fff;
+      --tooth: 10px;
+      display: flex;
+      flex-direction: column;
+      max-width: 100%;
+      filter: drop-shadow(0 1px 3px rgb(0 0 0 / 0.25));
+    }
+
+    .paper::before,
+    .paper::after {
+      content: '';
+      flex: none;
+      height: calc(var(--tooth) * 0.6);
+    }
+
+    /* Teeth pointing up (top edge) and down (bottom edge), the paper's colour. */
+    .paper::before {
+      background: conic-gradient(from -45deg at bottom, #0000, var(--paper) 1deg 90deg, #0000 91deg)
+        calc(var(--tooth) / -2) 0 / var(--tooth) 100%;
+    }
+
+    .paper::after {
+      background: conic-gradient(from 135deg at top, #0000, var(--paper) 1deg 90deg, #0000 91deg)
+        calc(var(--tooth) / -2) 0 / var(--tooth) 100%;
+    }
+
+    /* As tall as the receipt, up to what the screen leaves; longer ones scroll inside. */
     iframe {
-      height: 420px;
-      border: 1px solid var(--line);
-      border-radius: var(--radius-md);
-      background: #fff;
+      display: block;
+      min-height: 120px;
+      max-width: 100%;
+      max-height: calc(100dvh - 17rem);
+      border: 0;
+      background: var(--paper);
     }
 
     .foot {
@@ -238,11 +269,15 @@ const PREVIEW_MM: Record<PaperWidth, number> = { 58: 56, 80: 80 };
 
         <div class="preview">
           <h3>Vista previa</h3>
-          <iframe
-            title="Vista previa del ticket"
-            [style.width.mm]="previewWidth()"
-            [srcdoc]="preview()"
-          ></iframe>
+          <div class="paper">
+            <iframe
+              title="Vista previa del ticket"
+              [style.width.mm]="previewWidth()"
+              [style.height.px]="previewHeight()"
+              [srcdoc]="preview()"
+              (load)="fitPreview($event)"
+            ></iframe>
+          </div>
         </div>
       </div>
 
@@ -268,6 +303,14 @@ export class PrintSettingsDialog {
   protected readonly width = signal<PaperWidth>(80);
   protected readonly logoError = signal('');
   protected readonly previewWidth = computed(() => PREVIEW_MM[this.width()]);
+  /** Height of the receipt's content, so the frame ends where the paper does. */
+  protected readonly previewHeight = signal(420);
+
+  protected fitPreview(event: Event): void {
+    // The body's own height: the document's scrollHeight never drops below the frame's.
+    const body = (event.target as HTMLIFrameElement).contentDocument?.body;
+    if (body) this.previewHeight.set(Math.ceil(body.offsetHeight));
+  }
 
   /** The receipt as it would print with what is typed so far (trusted: it is built here, escaped). */
   protected readonly preview = computed(() =>
