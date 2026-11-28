@@ -36,6 +36,8 @@ const UI_ICONS = [
   'grip-vertical',
   'help-circle',
   'layout-grid',
+  'layout-kanban',
+  'table',
   'list',
   'stack-2',
   'loader-2',

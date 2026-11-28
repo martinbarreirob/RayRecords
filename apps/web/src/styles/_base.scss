@@ -119,7 +119,7 @@ textarea {
 .page {
   max-width: var(--page-max);
   margin: 0 auto;
-  padding: var(--space-4) var(--page-gutter) var(--space-7);
+  padding: var(--space-4) var(--page-gutter) var(--page-pad-bottom);
 }
 
 .muted {

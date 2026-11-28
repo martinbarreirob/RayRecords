@@ -1,0 +1,52 @@
+// The responsive standard of the app: one set of window sizes, named, for every style file.
+//
+//   phone    <  768px     one column, touch targets, the page scrolls
+//   tablet   768 – 1023   two areas stacked (a grid over its detail); screens that fit the window
+//   laptop   1024 – 1439  the full layout, sides at their base width
+//   desktop  >= 1440      the same layout with wider sides and more room for content
+//
+// Height matters as much as width on a laptop, so screens that fit the window (see
+// `_fit-viewport.scss`) also read `short`: a window of 760px or less, where secondary blocks fold
+// or shrink instead of pushing the page down.
+//
+//   @use '../../core/ui/breakpoints' as bp;
+//   .side { @include bp.below(laptop) { display: contents; } }
+//   .figures { @include bp.short { display: none; } }
+//
+// The same numbers live in `breakpoints.ts` for code that needs to ask the window.
+@use 'sass:map';
+
+$sizes: (
+  tablet: 768px,
+  laptop: 1024px,
+  desktop: 1440px,
+);
+
+/// Height at or under which a screen that fits the window is in a short window.
+$short-height: 760px;
+
+@mixin from($size) {
+  @media (width >= map.get($sizes, $size)) {
+    @content;
+  }
+}
+
+@mixin below($size) {
+  @media (width < map.get($sizes, $size)) {
+    @content;
+  }
+}
+
+/// From `$from` up to, but not including, `$to`: `between(tablet, laptop)` is the tablet range.
+@mixin between($from, $to) {
+  @media (map.get($sizes, $from) <= width < map.get($sizes, $to)) {
+    @content;
+  }
+}
+
+/// A short window; a screen with more to fit names its own height.
+@mixin short($height: $short-height) {
+  @media (height <= $height) {
+    @content;
+  }
+}

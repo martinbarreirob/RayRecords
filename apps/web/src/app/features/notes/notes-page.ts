@@ -61,6 +61,7 @@ import { NotesMobileList } from './notes-mobile-list';
 import { NotesSkeleton } from './notes-skeleton';
 import { readLayoutLocked, writeLayoutLocked } from './notes-prefs';
 import { Icon } from '../../core/ui/icon';
+import { trackPointerDrag } from '../../core/ui/pointer-drag';
 
 const MOBILE_QUERY = '(max-width: 767px)';
 const MARQUEE_THRESHOLD = 4;
@@ -581,7 +582,8 @@ export class NotesPage {
   }
 
   private measureTop(): void {
-    const top = Math.max(0, Math.round(this.hostEl.getBoundingClientRect().top + pageScrollTop()));
+    // Rounded up, so a zoomed window (fractional header height) never scrolls by a fraction.
+    const top = Math.max(0, Math.ceil(this.hostEl.getBoundingClientRect().top + pageScrollTop()));
     if (top !== this.top()) this.top.set(top);
   }
 
@@ -851,40 +853,22 @@ export class NotesPage {
     this.drag.set(drag);
     this.dragLimits = this.limitsFor(drag);
 
-    const move = (e: PointerEvent) => {
-      this.lastPointer = e;
-      this.onDragMove();
-    };
-    const reflow = () => this.onDragMove();
-    const noSelect = (e: Event) => e.preventDefault();
-    const cleanup = () => {
-      document.removeEventListener('pointermove', move);
-      document.removeEventListener('pointerup', up);
-      document.removeEventListener('pointercancel', cancel);
-      document.removeEventListener('keydown', onKey);
-      document.removeEventListener('selectstart', noSelect);
-      window.removeEventListener('scroll', reflow, true);
+    // Escape cancels the drag and the card goes back to its place.
+    const stop = trackPointerDrag({
+      move: (e) => {
+        this.lastPointer = e;
+        this.onDragMove();
+      },
+      reflow: () => this.onDragMove(),
+      end: (commit) => {
+        this.stopDragListeners = null;
+        this.endDrag(commit);
+      },
+    });
+    this.stopDragListeners = () => {
+      stop();
       this.stopDragListeners = null;
     };
-    const finish = (commit: boolean) => () => {
-      cleanup();
-      this.endDrag(commit);
-    };
-    const up = finish(true);
-    const cancel = finish(false);
-    // Escape cancels the drag and the card goes back to its place.
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
-      e.preventDefault();
-      cancel();
-    };
-    document.addEventListener('pointermove', move);
-    document.addEventListener('pointerup', up);
-    document.addEventListener('pointercancel', cancel);
-    document.addEventListener('keydown', onKey);
-    document.addEventListener('selectstart', noSelect);
-    window.addEventListener('scroll', reflow, { capture: true, passive: true });
-    this.stopDragListeners = cleanup;
   }
 
   /**

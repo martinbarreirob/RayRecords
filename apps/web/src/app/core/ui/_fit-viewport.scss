@@ -1,0 +1,30 @@
+// A screen that fills the window under the shell's header and never scrolls the page. Pair it
+// with the `appFitViewport` directive (it sets --fit-top) on the same element.
+//
+//   :host { @include fit-viewport.screen(560px); }
+//   .list { @include fit-viewport.scroll-region; }   // the part that scrolls inside
+//
+// `$min-height` is the least the screen will shrink to: on a smaller window the page scrolls
+// again instead of squeezing its content to nothing. `$in-page` is for a screen that sits inside a
+// `.page`: it takes back the padding the page keeps under its content, which would otherwise push
+// its last row out of the window.
+@mixin screen($min-height: 0px, $bottom: var(--space-4), $in-page: false) {
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  height: calc(100dvh - var(--fit-top, 0px));
+  min-height: $min-height;
+  padding-bottom: $bottom;
+
+  @if $in-page {
+    margin-bottom: calc(-1 * var(--page-pad-bottom));
+  }
+}
+
+// A box that takes the room left in a fitted screen and scrolls its own content.
+@mixin scroll-region {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}

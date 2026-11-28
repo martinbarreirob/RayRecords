@@ -10,6 +10,7 @@ import {
   type Point,
   type Rect,
 } from '@rayrecords/shared';
+import { DRAG_THRESHOLD } from '../../core/ui/pointer-drag';
 
 /** State of a drag in progress and its rules. All pure functions, no DOM. */
 
@@ -37,11 +38,8 @@ export interface Drag {
 }
 
 export const MIN_GROUP = 160;
-/**
- * Below this distance (sum of |dx| and |dy|) it is a click, not a drag. Deliberately generous:
- * a click with a slight hand tremor must not move the card.
- */
-export const DRAG_THRESHOLD = 8;
+// The click-or-drag threshold is the same one every draggable screen uses.
+export { DRAG_THRESHOLD };
 
 /** Free space kept between the canvas border and what is dragged or resized inside it. */
 export const BOARD_PADDING = 8;

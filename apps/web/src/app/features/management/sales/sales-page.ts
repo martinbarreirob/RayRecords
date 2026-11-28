@@ -449,7 +449,8 @@ export class SalesPage {
 
   protected measure(): void {
     const rect = this.host.nativeElement.getBoundingClientRect();
-    this.top.set(Math.max(0, Math.round(rect.top + pageScrollTop())));
+    // Rounded up, so a zoomed window (fractional header height) never scrolls by a fraction.
+    this.top.set(Math.max(0, Math.ceil(rect.top + pageScrollTop())));
     this.measureStrip();
   }
 

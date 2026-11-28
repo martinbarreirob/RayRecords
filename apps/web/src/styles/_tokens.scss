@@ -30,6 +30,8 @@
   --space-5: 24px;
   --space-6: 32px;
   --space-7: 48px;
+  // Room the page keeps under its content; a screen that fits the window takes it back.
+  --page-pad-bottom: var(--space-7);
 
   --page-max: 1200px;
   --page-gutter: 40px;
@@ -155,5 +157,18 @@
     --control-height: var(--touch-target);
     --text-3xl: 32px;
     --text-2xl: 24px;
+  }
+}
+
+/* The page grows with the window (see the responsive standard in docs/DESIGN.md): header and screens share it. */
+@media (width >= 1440px) {
+  :root {
+    --page-max: 1360px;
+  }
+}
+
+@media (width >= 1920px) {
+  :root {
+    --page-max: 1600px;
   }
 }
