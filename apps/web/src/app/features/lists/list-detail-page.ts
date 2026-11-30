@@ -1,3 +1,4 @@
+import { NgTemplateOutlet } from '@angular/common';
 import {
   Component,
   computed,
@@ -22,7 +23,9 @@ import { AddButton } from '../../core/ui/add-button';
 import { Dropdown } from '../../core/ui/dropdown';
 import { Icon } from '../../core/ui/icon';
 import type { IconName } from '../../core/ui/tabler-icons.generated';
+import { injectIsPhone } from '../../core/ui/viewport';
 import {
+  DRAFT_ID,
   applyMove,
   createRequest,
   defaultColumn,
@@ -81,6 +84,7 @@ const EXPORTS: readonly ExportOption[] = [
 @Component({
   selector: 'app-list-detail-page',
   imports: [
+    NgTemplateOutlet,
     RouterLink,
     FormsModule,
     SelectModule,
@@ -180,8 +184,10 @@ const EXPORTS: readonly ExportOption[] = [
       margin-left: auto;
     }
 
-    .count {
-      margin-bottom: var(--space-3);
+    /* Shows that the list is filtered while the filters are folded. */
+    .filters-toggle.on {
+      border-color: var(--accent);
+      color: var(--accent);
     }
 
     /* Ghost title while the list is still unknown: takes the space of the real header. */
@@ -218,6 +224,15 @@ const EXPORTS: readonly ExportOption[] = [
       h1 {
         font-size: 22px;
         letter-spacing: -0.02em;
+      }
+
+      /* The count is of no use at this size: the room goes to the title. */
+      .summary {
+        display: none;
+      }
+
+      .head {
+        margin-bottom: var(--space-3);
       }
 
       .search,
@@ -285,42 +300,68 @@ const EXPORTS: readonly ExportOption[] = [
               <app-icon name="settings" />
               <span class="cfg-text">Configurar</span>
             </button>
-            <app-add-button
-              label="Nuevo elemento"
-              [iconOnMobile]="true"
-              (pressed)="list.board ? newCard() : creating.set(true)"
-            />
+            @if (!phone()) {
+              <ng-container *ngTemplateOutlet="addButton" />
+            }
           </div>
         </header>
 
-        <div class="toolbar" role="search">
-          <input
-            #qInput
-            class="input search"
-            type="search"
-            autocomplete="off"
-            aria-label="Buscar en la lista"
-            placeholder="Buscar…"
-            [value]="q()"
-            (input)="q.set(qInput.value)"
+        <!-- One button for every size (it listens for Alt N): in the header, or on a phone in the
+             row under it, where it has room for its text. -->
+        <ng-template #addButton>
+          <app-add-button
+            label="Nuevo elemento"
+            [fillOnMobile]="true"
+            (pressed)="list.board ? newCard() : creating.set(true)"
           />
-          <p-select
-            class="tag"
-            [options]="knownTags()"
-            [ngModel]="tag() || null"
-            (onChange)="tag.set($event.value ?? '')"
-            [showClear]="true"
-            placeholder="Todas las etiquetas"
-            ariaLabel="Filtrar por etiqueta"
-            appendTo="body"
-          >
-            <ng-template #selectedItem let-label>
-              <span class="tag-chip">{{ label }}</span>
-            </ng-template>
-            <ng-template #item let-label>
-              <span class="tag-chip">{{ label }}</span>
-            </ng-template>
-          </p-select>
+        </ng-template>
+
+        <div class="toolbar" role="search">
+          @if (phone()) {
+            <button
+              type="button"
+              class="btn filters-toggle"
+              [class.on]="filtering()"
+              aria-controls="list-filters"
+              [attr.aria-expanded]="filtersOpen()"
+              (click)="filtersOpen.set(!filtersOpen())"
+            >
+              <app-icon name="adjustments-horizontal" />
+              Filtros
+            </button>
+            <ng-container *ngTemplateOutlet="addButton" />
+          }
+          <!-- On a phone the filters stay folded behind their button. -->
+          @if (!phone() || filtersOpen()) {
+            <input
+              #qInput
+              id="list-filters"
+              class="input search"
+              type="search"
+              autocomplete="off"
+              aria-label="Buscar en la lista"
+              placeholder="Buscar…"
+              [value]="q()"
+              (input)="q.set(qInput.value)"
+            />
+            <p-select
+              class="tag"
+              [options]="knownTags()"
+              [ngModel]="tag() || null"
+              (onChange)="tag.set($event.value ?? '')"
+              [showClear]="true"
+              placeholder="Todas las etiquetas"
+              ariaLabel="Filtrar por etiqueta"
+              appendTo="body"
+            >
+              <ng-template #selectedItem let-label>
+                <span class="tag-chip">{{ label }}</span>
+              </ng-template>
+              <ng-template #item let-label>
+                <span class="tag-chip">{{ label }}</span>
+              </ng-template>
+            </p-select>
+          }
 
           @if (!showBoard()) {
             <form class="quick" (submit)="add($event)">
@@ -347,7 +388,7 @@ const EXPORTS: readonly ExportOption[] = [
             <app-list-board
               [columns]="list.board.columns"
               [items]="items"
-              [openId]="sidebarId()"
+              [openId]="openId()"
               [fieldDefs]="list.fieldDefs"
               (move)="move($event)"
               (create)="newCard($event)"
@@ -380,7 +421,7 @@ const EXPORTS: readonly ExportOption[] = [
               [columns]="board.columns"
               (moveTo)="moveCard(card, $event)"
               (remove)="askRemove(card)"
-              (draftChange)="draft.set($event)"
+              (draftChange)="panel.set($event)"
               (created)="adopt($event)"
               (closed)="closeSidebar()"
             />
@@ -392,7 +433,7 @@ const EXPORTS: readonly ExportOption[] = [
           [items]="items()"
           [open]="settingsOpen()"
           (closed)="settingsOpen.set(false)"
-          (saved)="settingsOpen.set(false)"
+          (saved)="settingsSaved($event)"
           (archived)="leave()"
           (removed)="leave()"
         />
@@ -430,6 +471,7 @@ export class ListDetailPage {
   /** `:slug` route parameter (arrives via `withComponentInputBinding`). */
   readonly slug = input.required<string>();
   protected readonly list = computed(() => this.store.lists()?.find((l) => l.slug === this.slug()));
+  private readonly listId = computed(() => this.list()?.id);
 
   protected readonly items = signal<Item[] | null>(null);
   protected readonly error = signal('');
@@ -440,13 +482,23 @@ export class ListDetailPage {
   /** The dialog is open to create an element (Alt N); a board writes its new card in the panel. */
   protected readonly creating = signal(false);
   protected readonly settingsOpen = signal(false);
-  /** The card open in the side panel of a board. */
-  protected readonly sidebarId = signal<string | null>(null);
-  /** A new card being written in the side panel: it is not saved until it has a title. */
-  protected readonly draft = signal<Item | null>(null);
-  protected readonly sidebarItem = computed(
-    () => this.draft() ?? this.items()?.find((item) => item.id === this.sidebarId()) ?? null,
-  );
+  /** On a phone the search and the label filter stay folded until they are asked for. */
+  protected readonly filtersOpen = signal(false);
+  protected readonly phone = injectIsPhone();
+  /**
+   * What the side panel of a board shows: the id of a card, or a new card being written (a draft,
+   * which is not saved until it has a title).
+   */
+  protected readonly panel = signal<string | Item | null>(null);
+  protected readonly openId = computed(() => {
+    const panel = this.panel();
+    return typeof panel === 'string' ? panel : null;
+  });
+  protected readonly sidebarItem = computed(() => {
+    const panel = this.panel();
+    if (typeof panel !== 'string') return panel;
+    return this.items()?.find((item) => item.id === panel) ?? null;
+  });
   /** The labels in the list: the options of the filter. */
   protected readonly knownTags = computed(() =>
     [...new Set((this.items() ?? []).flatMap((item) => item.tags))].sort(),
@@ -474,12 +526,13 @@ export class ListDetailPage {
       const tag = this.tag();
       if (tag && this.items() && !this.knownTags().includes(tag)) untracked(() => this.tag.set(''));
     });
-    // Reload when the list changes or another screen reports changes. The search and the label
-    // filter are applied here, on the loaded items.
+    // Reload when it is another list or a screen reports changes. It follows the id of the list and
+    // not the list itself: the lists are read again after every change, and that alone would ask
+    // for the same items twice. The search and the label filter are applied here, on what is loaded.
     effect(() => {
-      const list = this.list();
+      const id = this.listId();
       this.bus.version();
-      if (list) untracked(() => this.load(list));
+      if (id) untracked(() => this.load(id));
     });
   }
 
@@ -504,10 +557,16 @@ export class ListDetailPage {
     void this.router.navigate(['/listas']);
   }
 
-  private load(list: List): void {
-    if (list.id !== this.currentListId) {
+  /** The settings were saved: a column that is gone has moved its cards, so they are read again. */
+  protected settingsSaved(list: List): void {
+    this.settingsOpen.set(false);
+    this.load(list.id);
+  }
+
+  private load(id: string): void {
+    if (id !== this.currentListId) {
       // Another list: start from scratch (filters, view).
-      this.currentListId = list.id;
+      this.currentListId = id;
       this.items.set(null);
       this.error.set('');
       this.q.set('');
@@ -515,10 +574,10 @@ export class ListDetailPage {
       this.editing.set(null);
       this.creating.set(false);
       this.settingsOpen.set(false);
-      this.sidebarId.set(null);
-      this.draft.set(null);
+      this.filtersOpen.set(false);
+      this.panel.set(null);
     }
-    this.api.items(list.id).subscribe({
+    this.api.items(id).subscribe({
       next: (items) => this.items.set(items),
       error: (error: unknown) => this.error.set(apiErrorMessage(error)),
     });
@@ -557,16 +616,16 @@ export class ListDetailPage {
     const target = column ?? defaultColumn(list?.board?.columns ?? []);
     if (!list || !target) return;
     this.error.set('');
-    this.sidebarId.set(null);
     // A draft already open keeps what was chosen for it and only changes column.
-    this.draft.update((draft) =>
-      draft ? { ...draft, column: target } : draftCard(list.id, target),
+    this.panel.update((panel) =>
+      panel && typeof panel !== 'string'
+        ? { ...panel, column: target }
+        : draftCard(list.id, target),
     );
   }
 
   protected openCard(id: string): void {
-    this.draft.set(null);
-    this.sidebarId.set(id);
+    this.panel.set(id);
   }
 
   /** The draft was saved: the panel goes on with the card, already in its column. */
@@ -574,14 +633,12 @@ export class ListDetailPage {
     this.items.update((items) =>
       items && !items.some((item) => item.id === card.id) ? [...items, card] : items,
     );
-    if (!this.draft()) return;
-    this.sidebarId.set(card.id);
-    this.draft.set(null);
+    // Only if the draft is still what the panel shows: another card may have been opened since.
+    if (this.sidebarItem()?.id === DRAFT_ID) this.panel.set(card.id);
   }
 
   protected closeSidebar(): void {
-    this.draft.set(null);
-    this.sidebarId.set(null);
+    this.panel.set(null);
   }
 
   protected toggleDone(item: Item, done: boolean): void {
@@ -612,8 +669,8 @@ export class ListDetailPage {
 
   /** Moves a card to the end of another column, from the side panel. */
   protected moveCard(card: Item, column: string): void {
-    if (this.draft()) {
-      this.draft.set({ ...card, column });
+    if (card.id === DRAFT_ID) {
+      this.panel.set({ ...card, column });
       return;
     }
     const request = moveToRequest(this.items() ?? [], card.id, column);
@@ -655,7 +712,7 @@ export class ListDetailPage {
     this.api.deleteItem(item.id).subscribe({
       next: () => {
         if (this.editing()?.id === item.id) this.editing.set(null);
-        if (this.sidebarId() === item.id) this.sidebarId.set(null);
+        if (this.panel() === item.id) this.panel.set(null);
         this.reload();
       },
       error: this.fail,

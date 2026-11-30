@@ -132,8 +132,9 @@ interface Area {
       min-height: 100%;
     }
 
+    /* No header over it: the title of the card is the first thing of the sheet. */
     .sheet-body {
-      padding: var(--space-3) var(--space-4) var(--space-5);
+      padding: 0 var(--space-4) var(--space-5);
     }
 
     .main {
@@ -325,6 +326,18 @@ interface Area {
         background: transparent;
       }
 
+      /* The state and the priority side by side, under their label. */
+      .props-list {
+        flex-flow: row wrap;
+        align-items: center;
+        gap: var(--space-1) var(--space-3);
+
+        .label {
+          flex: 1 1 100%;
+          margin-bottom: 0;
+        }
+      }
+
       .option {
         min-height: var(--touch-target);
       }
@@ -486,9 +499,9 @@ interface Area {
       <app-bottom-sheet
         [label]="draft() ? 'Nueva tarjeta' : 'Editar tarjeta'"
         [collapsible]="false"
+        bare
         [(state)]="sheet"
       >
-        <span sheetHeader>{{ draft() ? 'Nueva tarjeta' : 'Tarjeta' }}</span>
         <div class="sheet-body">
           <ng-container *ngTemplateOutlet="content" />
         </div>
@@ -574,8 +587,6 @@ export class ItemSidebar {
   private current: Item | null = null;
   /** The draft is on its way to the API: it is not sent twice. */
   private creating = false;
-  /** The card the draft on screen became: it takes over without touching what is typed. */
-  private adoptId: string | null = null;
   private destroyed = false;
 
   constructor() {
@@ -617,8 +628,7 @@ export class ItemSidebar {
 
   /** Fills the fields from the card; the same card again (after a reload) leaves what is typed. */
   private show(item: Item): void {
-    if (this.current && (this.current.id === item.id || item.id === this.adoptId)) {
-      this.adoptId = null;
+    if (this.current?.id === item.id) {
       this.current = item;
       return;
     }
@@ -740,8 +750,9 @@ export class ItemSidebar {
         this.error.set('');
         this.bus.changed();
         if (this.destroyed) return;
-        // Still on screen: the new card takes the place of the draft and keeps what is typed.
-        if (this.current === draft) this.adoptId = card.id;
+        // Still on screen: the new card takes the place of the draft, so when the owner hands it
+        // over it is the same card and what is typed stays.
+        if (this.current?.id === DRAFT_ID) this.current = card;
         this.created.emit(card);
       },
       error: (error: unknown) => {

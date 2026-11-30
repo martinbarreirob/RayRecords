@@ -219,8 +219,10 @@
     }
   }
 
+  // One line each: the menu grows to its longest entry.
   .label {
     font-size: var(--text-base);
+    white-space: nowrap;
   }
 }
 

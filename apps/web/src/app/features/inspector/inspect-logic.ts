@@ -1,3 +1,5 @@
+import { BREAKPOINTS } from '../../core/ui/breakpoints';
+
 /**
  * Pure side of the element inspector: what is worth saying about a picked element and how it reads
  * as text (to copy, or to keep in a task). It only reads the DOM it is given.
@@ -18,6 +20,15 @@ export interface ElementSummary {
   text: string;
   /** `120 × 36 px`. */
   size: string;
+  /** The window it was seen in, and the layout that goes with it: `375 × 812 px (móvil)`. */
+  screen: string;
+}
+
+/** The layout a window of that width gets, as the breakpoints name it. */
+function layoutOf(width: number): string {
+  if (width < BREAKPOINTS.tablet) return 'móvil';
+  if (width < BREAKPOINTS.laptop) return 'tableta';
+  return width < BREAKPOINTS.desktop ? 'portátil' : 'escritorio';
 }
 
 const MAX_TEXT = 200;
@@ -42,7 +53,11 @@ export function selectorOf(element: Element): string {
   return `${element.localName}${element.id ? `#${element.id}` : ''}${classes.join('')}`;
 }
 
-export function describeElement(element: Element, page: string): ElementSummary {
+export function describeElement(
+  element: Element,
+  page: string,
+  viewport: { width: number; height: number },
+): ElementSummary {
   const ancestors: Element[] = [];
   for (let at: Element | null = element; at; at = at.parentElement) ancestors.unshift(at);
 
@@ -66,6 +81,7 @@ export function describeElement(element: Element, page: string): ElementSummary 
     ),
     text: shorten(element.textContent ?? '', MAX_TEXT),
     size: `${Math.round(rect.width)} × ${Math.round(rect.height)} px`,
+    screen: `${viewport.width} × ${viewport.height} px (${layoutOf(viewport.width)})`,
   };
 }
 
@@ -79,6 +95,7 @@ export function summaryRows(summary: ElementSummary): { label: string; value: st
     { label: 'Etiqueta', value: summary.label },
     { label: 'Texto', value: summary.text },
     { label: 'Tamaño', value: summary.size },
+    { label: 'Pantalla', value: summary.screen },
   ].filter((row) => row.value !== '');
 }
 

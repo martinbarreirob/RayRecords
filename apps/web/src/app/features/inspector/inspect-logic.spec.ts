@@ -27,7 +27,8 @@ describe('describeElement', () => {
       '<button class="btn" aria-label="Nueva tarjeta">  Añadir\n  tarjeta </button>' +
       '</section></app-list-board></main></app-root>',
   );
-  const summary = describeElement(root.querySelector('button')!, '/listas/tareas?q=a');
+  const phone = { width: 375, height: 812 };
+  const summary = describeElement(root.querySelector('button')!, '/listas/tareas?q=a', phone);
 
   it('names the element, its screen and the components around it', () => {
     expect(summary).toMatchObject({
@@ -40,10 +41,22 @@ describe('describeElement', () => {
     });
   });
 
+  it('records the window it was seen in and the layout that goes with it', () => {
+    const at = (width: number) => describeElement(root, '/', { width, height: 800 }).screen;
+
+    expect(summary.screen).toBe('375 × 812 px (móvil)');
+    expect(summaryToText(summary)).toContain('- Pantalla: 375 × 812 px (móvil)');
+    expect([768, 1024, 1440].map(at)).toEqual([
+      '768 × 800 px (tableta)',
+      '1024 × 800 px (portátil)',
+      '1440 × 800 px (escritorio)',
+    ]);
+  });
+
   it('shortens a long text', () => {
     const long = mount(`<p>${'a'.repeat(500)}</p>`);
 
-    expect(describeElement(long.firstElementChild!, '/').text).toHaveLength(200);
+    expect(describeElement(long.firstElementChild!, '/', phone).text).toHaveLength(200);
   });
 
   it('reads as a note followed by the non-empty rows', () => {

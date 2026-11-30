@@ -13,6 +13,7 @@ import { Router, RouterLink } from '@angular/router';
 import { ITEM_TEXT_MAX, ITEM_TITLE_MAX, type Item } from '@rayrecords/shared';
 import { ApiClient } from '../../core/api/api-client';
 import { apiErrorMessage } from '../../core/api/errors';
+import { InspectorService } from '../../core/inspector/inspector.service';
 import { RefreshBus } from '../../core/refresh';
 import { readStored, writeStored } from '../../core/storage';
 import { COPY_FAILED, copyText } from '../../core/text-export';
@@ -52,8 +53,9 @@ interface Choice {
 }
 
 /**
- * Development tool for admins: a floating button that, once pressed, lets you pick any element of
- * the app (as a browser's inspector does). The pick opens a dialog with a summary of the element
+ * Development tool for admins: a floating button (on a phone, an entry of the user menu) that, once
+ * pressed, lets you pick any element of the app (as a browser's inspector does). The pick opens a
+ * dialog with a summary of the element, the size of the window it was seen in
  * and a note; from there it is copied as text, turned into a new task or added to an existing one.
  * The selection can be changed from the dialog: it steps aside, another element is picked and what
  * was written stays.
@@ -185,6 +187,12 @@ interface Choice {
     }
 
     @include bp.below(tablet) {
+      /* It would lie over the board and the sheets: picking starts from the user menu, and the
+         button only shows while picking, to stop it. */
+      .fab:not([aria-pressed='true']) {
+        display: none;
+      }
+
       /* At the top: the keyboard of a phone takes the lower half of the window. */
       .backdrop {
         align-items: flex-start;
@@ -355,8 +363,7 @@ export class ElementInspector {
   protected readonly titleMax = ITEM_TITLE_MAX;
   protected readonly textMax = ITEM_TEXT_MAX;
 
-  /** The next click on the page picks an element instead of using it. */
-  protected readonly picking = signal(false);
+  protected readonly picking = inject(InspectorService).picking;
   protected readonly outline = signal<Outline | null>(null);
   protected readonly picked = signal<ElementSummary | null>(null);
   /** The dialog steps aside while the selection is being changed, and comes back with it. */
@@ -493,7 +500,10 @@ export class ElementInspector {
   }
 
   private pick(element: Element): void {
-    const summary = describeElement(element, this.router.url);
+    const summary = describeElement(element, this.router.url, {
+      width: window.innerWidth,
+      height: window.innerHeight,
+    });
     const previous = this.picked();
     this.store.update((store) => store ?? this.injector.get(ListsStore));
     this.picking.set(false);

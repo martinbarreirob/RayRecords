@@ -5,6 +5,7 @@ import { of } from 'rxjs';
 import { vi } from 'vitest';
 import { ApiClient } from './core/api/api-client';
 import { AuthStore } from './core/auth/auth.store';
+import { InspectorService } from './core/inspector/inspector.service';
 import { App } from './app';
 
 describe('App', () => {
@@ -233,8 +234,16 @@ describe('App', () => {
     await deferred.render(DeferBlockState.Complete);
     const el = fixture.nativeElement as HTMLElement;
 
-    expect(el.querySelector('app-element-inspector button')?.getAttribute('aria-label')).toBe(
-      'Seleccionar un elemento',
-    );
+    const fab = () => el.querySelector('app-element-inspector .fab');
+    expect(fab()?.getAttribute('aria-label')).toBe('Seleccionar un elemento');
+
+    // The user menu starts it too: it is the way in on a phone, where the button is hidden.
+    el.querySelector<HTMLButtonElement>('.user-button')!.click();
+    fixture.detectChanges();
+    el.querySelector<HTMLButtonElement>('.actions .inspect')!.click();
+    fixture.detectChanges();
+    expect(el.querySelector('.actions')!.classList.contains('open')).toBe(false);
+    expect(fab()?.getAttribute('aria-pressed')).toBe('true');
+    TestBed.inject(InspectorService).picking.set(false);
   });
 });

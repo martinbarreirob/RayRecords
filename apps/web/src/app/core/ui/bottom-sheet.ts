@@ -4,6 +4,7 @@ import {
   ElementRef,
   Injector,
   afterNextRender,
+  booleanAttribute,
   effect,
   inject,
   input,
@@ -39,6 +40,8 @@ function clamp(value: number, min: number, max: number): number {
  * The state is a two-way `state`. A tap on the toggle goes between peek and expanded; dragging the
  * head up or down moves it a step; a tap outside, the dim backdrop or Escape close it. With
  * `collapsible` off there is no peek: the toggle and a drag down close it. Closed, it is `inert`.
+ * With `bare` it has no header of its own: the head is only the grip and the body follows it with
+ * no line between them, for a body that starts with its own title.
  */
 @Component({
   selector: 'app-bottom-sheet',
@@ -158,6 +161,14 @@ function clamp(value: number, min: number, max: number): number {
       visibility: hidden;
     }
 
+    .bare .toggle {
+      padding-bottom: 0;
+    }
+
+    .bare .body {
+      border-top: 0;
+    }
+
     @media (prefers-reduced-motion: reduce) {
       .sheet,
       .backdrop {
@@ -184,6 +195,7 @@ function clamp(value: number, min: number, max: number): number {
       [class.is-closed]="state() === 'closed'"
       [class.is-expanded]="state() === 'expanded'"
       [class.is-dragging]="dragging()"
+      [class.bare]="bare()"
       [style.--sheet-drag]="dragOffset() + 'px'"
       [style.--sheet-peek]="peekHeight() + 'px'"
       (keydown.escape)="close()"
@@ -193,6 +205,7 @@ function clamp(value: number, min: number, max: number): number {
           #toggle
           type="button"
           class="toggle"
+          [attr.aria-label]="bare() ? 'Cerrar' : null"
           [attr.aria-controls]="bodyId"
           [attr.aria-expanded]="state() === 'expanded'"
           (click)="onToggleClick()"
@@ -219,6 +232,8 @@ export class BottomSheet {
   readonly label = input.required<string>();
   /** With `false` there is no peek: the sheet is either expanded or closed. */
   readonly collapsible = input(true);
+  /** No header: only the grip, and the body right under it. */
+  readonly bare = input(false, { transform: booleanAttribute });
 
   protected readonly bodyId = `sheet-body-${nextId++}`;
   protected readonly dragOffset = signal(0);

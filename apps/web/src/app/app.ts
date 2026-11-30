@@ -11,6 +11,7 @@ import {
 import { filter, map } from 'rxjs';
 import { AuthStore } from './core/auth/auth.store';
 import { BusinessStore } from './core/business/business.store';
+import { InspectorService } from './core/inspector/inspector.service';
 import {
   AREAS,
   areaById,
@@ -45,6 +46,7 @@ export class App {
   protected readonly business = this.businessStore.business;
   protected readonly palette = inject(PaletteService);
   protected readonly theme = inject(ThemeService);
+  private readonly inspector = inject(InspectorService);
   private readonly router = inject(Router);
 
   /** Two levels: the top bar picks the area and the second bar lists that area's sections. */
@@ -126,6 +128,12 @@ export class App {
   protected toggleTheme(): void {
     this.theme.toggle();
     this.menuOpen.set(false);
+  }
+
+  /** Starts picking an element (admins): the menu closes and the next press on the page picks. */
+  protected inspect(): void {
+    this.menuOpen.set(false);
+    this.inspector.picking.set(true);
   }
 
   protected logout(): void {

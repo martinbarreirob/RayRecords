@@ -55,6 +55,12 @@
                   theme.resolved() === 'dark' ? 'Tema claro' : 'Tema oscuro'
                 }}</span>
               </button>
+              @if (user.role === 'admin') {
+                <button type="button" class="btn ghost inspect" (click)="inspect()">
+                  <app-icon name="pointer" />
+                  <span class="label">Seleccionar un elemento</span>
+                </button>
+              }
               <button
                 type="button"
                 class="btn ghost logout"
