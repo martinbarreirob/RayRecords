@@ -1,7 +1,10 @@
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
-import type { BoardColumn, Item, UpdateItem } from '@rayrecords/shared';
+import { By } from '@angular/platform-browser';
+import type { BoardColumn, CreateItem, Item, List, UpdateItem } from '@rayrecords/shared';
 import { of } from 'rxjs';
 import { ApiClient } from '../../core/api/api-client';
+import { MarkdownEditor } from '../../core/ui/markdown-editor';
+import { draftCard } from './board-logic';
 import { ItemSidebar } from './item-sidebar';
 
 const stamp = '2026-11-04T09:00:00.000Z';
@@ -26,10 +29,16 @@ const columns: BoardColumn[] = [
 
 describe('ItemSidebar', () => {
   let updates: { id: string; input: UpdateItem }[];
+  let creates: CreateItem[];
 
-  function setup(): ComponentFixture<ItemSidebar> {
+  function setup(shown: Item = item, attached = false): ComponentFixture<ItemSidebar> {
     updates = [];
+    creates = [];
     const api = {
+      createItem: (input: CreateItem) => {
+        creates.push(input);
+        return of({ ...item, ...input, id: 'c'.repeat(24) } as unknown as Item);
+      },
       updateItem: (id: string, input: UpdateItem) => {
         updates.push({ id, input });
         return of({ ...item, ...input } as unknown as Item);
@@ -37,7 +46,9 @@ describe('ItemSidebar', () => {
     };
     TestBed.configureTestingModule({ providers: [{ provide: ApiClient, useValue: api }] });
     const fixture = TestBed.createComponent(ItemSidebar);
-    fixture.componentRef.setInput('item', item);
+    // Only an element in the document can take the focus.
+    if (attached) document.body.append(fixture.nativeElement as HTMLElement);
+    fixture.componentRef.setInput('item', shown);
     fixture.componentRef.setInput('columns', columns);
     fixture.detectChanges();
     return fixture;
@@ -45,15 +56,27 @@ describe('ItemSidebar', () => {
 
   const el = (fixture: ComponentFixture<ItemSidebar>) => fixture.nativeElement as HTMLElement;
 
+  /** The description: what it shows, and typing in it or leaving it as its editor reports them. */
+  function description(fixture: ComponentFixture<ItemSidebar>) {
+    const editor = fixture.debugElement.query(By.directive(MarkdownEditor))
+      .componentInstance as MarkdownEditor;
+    return {
+      value: () => editor.value(),
+      type: (text: string) => {
+        editor.valueChange.emit(text);
+        fixture.detectChanges();
+      },
+      leave: () => editor.blurred.emit(),
+    };
+  }
+
   it('is a panel with the title and the description on the left and the properties on the right', () => {
-    const root = el(setup());
-    const panel = root.querySelector('aside.panel')!;
+    const fixture = setup();
+    const panel = el(fixture).querySelector('aside.panel')!;
     expect(panel.querySelector('.main input.title')).not.toBeNull();
-    expect(panel.querySelector('.main textarea.description')).not.toBeNull();
+    expect(panel.querySelector('.main app-markdown-editor.description')).not.toBeNull();
     expect(panel.querySelector<HTMLInputElement>('input.title')!.value).toBe('Reserva online');
-    expect(panel.querySelector<HTMLTextAreaElement>('textarea.description')!.value).toBe(
-      'Probar con el calendario',
-    );
+    expect(description(fixture).value()).toBe('Probar con el calendario');
     const props = panel.querySelector('.props')!;
     const labels = [...props.querySelectorAll('.label')].map((l) => l.textContent!.trim());
     expect(labels).toEqual(['Properties', 'Etiquetas']);
@@ -103,38 +126,36 @@ describe('ItemSidebar', () => {
   it('a press on empty space of the panel takes the focus out of the text', () => {
     const fixture = setup();
     document.body.append(el(fixture));
-    const description = el(fixture).querySelector<HTMLTextAreaElement>('textarea.description')!;
-    description.focus();
-    expect(document.activeElement).toBe(description);
+    const title = el(fixture).querySelector<HTMLInputElement>('input.title')!;
+    title.focus();
+    expect(document.activeElement).toBe(title);
     el(fixture)
       .querySelector('.props .label')!
       .dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
-    expect(document.activeElement).not.toBe(description);
+    expect(document.activeElement).not.toBe(title);
     el(fixture).remove();
   });
 
   it('saves the title and the description when they lose the focus, and only if they changed', () => {
     const fixture = setup();
-    const description = el(fixture).querySelector<HTMLTextAreaElement>('textarea.description')!;
-    description.dispatchEvent(new Event('blur'));
+    const text = description(fixture);
+    text.leave();
     expect(updates).toHaveLength(0);
 
-    description.value = 'Nueva descripción';
-    description.dispatchEvent(new Event('input'));
-    description.dispatchEvent(new Event('blur'));
+    text.type('Nueva descripción');
+    text.leave();
     expect(updates).toEqual([
       { id: item.id, input: { title: 'Reserva online', text: 'Nueva descripción' } },
     ]);
 
     // Saved already: leaving it does not save the same again.
-    description.dispatchEvent(new Event('blur'));
+    text.leave();
     expect(updates).toHaveLength(1);
   });
 
   it('clears the description with null and keeps the old title when it is left empty', () => {
     const fixture = setup();
     const title = el(fixture).querySelector<HTMLInputElement>('input.title')!;
-    const description = el(fixture).querySelector<HTMLTextAreaElement>('textarea.description')!;
     title.value = '  ';
     title.dispatchEvent(new Event('input'));
     title.dispatchEvent(new Event('blur'));
@@ -142,9 +163,8 @@ describe('ItemSidebar', () => {
     expect(updates).toHaveLength(0);
     expect(title.value).toBe('Reserva online');
 
-    description.value = '';
-    description.dispatchEvent(new Event('input'));
-    description.dispatchEvent(new Event('blur'));
+    description(fixture).type('');
+    description(fixture).leave();
     expect(updates[0]!.input).toEqual({ title: 'Reserva online', text: null });
   });
 
@@ -158,6 +178,68 @@ describe('ItemSidebar', () => {
     input.value = ' Urgente ';
     input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
     expect(updates).toEqual([{ id: item.id, input: { tags: ['urgente'] } }]);
+  });
+
+  describe('a new card', () => {
+    const draft = draftCard(item.listId, 'porHacer');
+
+    it('opens empty, in its column, with no priority, no delete button and the cursor in the title', () => {
+      const fixture = setup(draft, true);
+      const root = el(fixture);
+      const title = root.querySelector<HTMLInputElement>('input.title')!;
+      expect(title.value).toBe('');
+      expect(document.activeElement).toBe(title);
+      const chips = root.querySelectorAll<HTMLElement>('app-dropdown .trigger');
+      expect(chips[0]!.textContent).toContain('Por hacer');
+      expect(chips[1]!.textContent).toContain('Sin prioridad');
+      expect(root.querySelector('.props .btn.danger')).toBeNull();
+      root.remove();
+    });
+
+    it('saves nothing while it has no title, and keeps what is chosen in the draft', () => {
+      const fixture = setup(draft);
+      const changes: Item[] = [];
+      fixture.componentInstance.draftChange.subscribe((next) => changes.push(next));
+      const sidebar = fixture.componentInstance as unknown as { setPriority(v: string): void };
+      sidebar.setPriority('high');
+      el(fixture).querySelector('input.title')!.dispatchEvent(new Event('blur'));
+      expect(creates).toHaveLength(0);
+      expect(updates).toHaveLength(0);
+      expect(changes).toEqual([{ ...draft, extra: { priority: 'high' } }]);
+    });
+
+    it('is created once with its title, column and what was chosen, and goes on as that card', () => {
+      const fixture = setup({ ...draft, tags: ['web'], extra: { priority: 'low' } });
+      const created: Item[] = [];
+      fixture.componentInstance.created.subscribe((card) => created.push(card));
+      const title = el(fixture).querySelector<HTMLInputElement>('input.title')!;
+      title.value = ' Nueva tarea ';
+      title.dispatchEvent(new Event('input'));
+      title.dispatchEvent(new Event('blur'));
+      expect(creates).toEqual([
+        {
+          listId: item.listId,
+          title: 'Nueva tarea',
+          tags: ['web'],
+          extra: { priority: 'low' },
+          source: 'manual',
+          column: 'porHacer',
+        },
+      ]);
+      expect(created).toHaveLength(1);
+
+      // The owner swaps the draft for the card: what is being typed stays and is saved to it.
+      const text = description(fixture);
+      text.type('Detalles');
+      fixture.componentRef.setInput('item', { ...created[0]!, text: undefined });
+      fixture.detectChanges();
+      expect(text.value()).toBe('Detalles');
+      text.leave();
+      expect(creates).toHaveLength(1);
+      expect(updates).toEqual([
+        { id: created[0]!.id, input: { title: 'Nueva tarea', text: 'Detalles' } },
+      ]);
+    });
   });
 
   it('slides out and then closes with Escape or a click outside', async () => {
@@ -176,5 +258,29 @@ describe('ItemSidebar', () => {
       await new Promise((resolve) => setTimeout(resolve, 220));
       expect(closed).toBe(1);
     }
+  });
+  it('copies the card as text, with what is being written, once it knows its list', async () => {
+    const fixture = setup();
+    expect(el(fixture).querySelector('[data-copy]')).toBeNull();
+
+    const copied: string[] = [];
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: (text: string) => Promise.resolve(void copied.push(text)) },
+    });
+    fixture.componentRef.setInput('list', {
+      name: 'Web',
+      fieldDefs: [],
+      board: { columns },
+    } as unknown as List);
+    description(fixture).type('Con el calendario nuevo');
+    el(fixture).querySelector<HTMLButtonElement>('[data-copy]')!.click();
+    await fixture.whenStable();
+    Reflect.deleteProperty(navigator, 'clipboard');
+
+    expect(copied).toEqual([
+      '# Reserva online\n\n- Lista: Web\n- Estado: En curso\n\nCon el calendario nuevo\n',
+    ]);
+    expect(el(fixture).querySelector('[data-copy]')?.textContent).toContain('Copiado');
   });
 });

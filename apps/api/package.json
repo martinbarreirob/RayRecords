@@ -12,6 +12,7 @@
     "start": "node dist/server.js",
     "create-user": "tsx --env-file-if-exists=.env src/cli/create-user.ts",
     "create-demo": "tsx --env-file-if-exists=.env src/cli/create-demo.ts",
+    "set-role": "tsx --env-file-if-exists=.env src/cli/set-role.ts",
     "migrate-notes": "tsx --env-file-if-exists=.env src/cli/migrate-notes.ts",
     "sync-catalog": "tsx --env-file-if-exists=.env src/cli/sync-catalog.ts",
     "seed": "tsx --env-file-if-exists=.env src/seed/index.ts",

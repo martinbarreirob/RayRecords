@@ -4,6 +4,9 @@ import {
   applyMove,
   columnHue,
   columnKey,
+  createRequest,
+  defaultColumn,
+  draftCard,
   dropRequest,
   isOverdue,
   itemsInColumn,
@@ -254,5 +257,54 @@ describe('columnHue with a chosen colour', () => {
   it('uses the colour of the column over its name or position', () => {
     expect(columnHue('Hecho', 2, 'rose')).toBe('rose');
     expect(columnHue('Hecho', 2)).toBe('green');
+  });
+});
+
+describe('defaultColumn', () => {
+  const column = (key: string, label: string) => ({ key, label });
+
+  it('is the backlog wherever it is, by its key or its name', () => {
+    expect(defaultColumn([column('todo', 'Por hacer'), column('backlog', 'Ideas')])).toBe(
+      'backlog',
+    );
+    expect(defaultColumn([column('todo', 'Por hacer'), column('c2', 'Backlog')])).toBe('c2');
+  });
+
+  it('trusts the icon of a column over the names', () => {
+    const columns = [
+      column('backlog2', 'Sin backlog'),
+      { ...column('later', 'Pendientes'), icon: 'backlog' as const },
+    ];
+    expect(defaultColumn(columns)).toBe('later');
+  });
+
+  it('is the leftmost column of a board with no backlog, and nothing with no columns', () => {
+    expect(defaultColumn([column('todo', 'Por hacer'), column('done', 'Hecho')])).toBe('todo');
+    expect(defaultColumn([])).toBeUndefined();
+  });
+});
+
+describe('createRequest', () => {
+  it('asks for the draft as it is, with the title and the notes written for it', () => {
+    const draft = { ...draftCard('l1', 'todo'), tags: ['api'], extra: { priority: 'high' } };
+    expect(createRequest(draft, 'Título', 'Notas')).toEqual({
+      listId: 'l1',
+      title: 'Título',
+      tags: ['api'],
+      extra: { priority: 'high' },
+      source: 'manual',
+      text: 'Notas',
+      column: 'todo',
+    });
+  });
+
+  it('leaves out the notes and the column that are not there', () => {
+    expect(createRequest(draftCard('l1'), 'Título')).toEqual({
+      listId: 'l1',
+      title: 'Título',
+      tags: [],
+      extra: {},
+      source: 'manual',
+    });
   });
 });

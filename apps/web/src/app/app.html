@@ -90,6 +90,13 @@
   </header>
 
   <app-command-palette />
+
+  @if (user.role === 'admin') {
+    <!-- Admin development tool, loaded apart so it adds nothing to what everyone downloads. -->
+    @defer {
+      <app-element-inspector />
+    }
+  }
 }
 
 <!-- The only part that scrolls: the two header rows above stay put. -->

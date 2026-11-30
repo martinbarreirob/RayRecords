@@ -83,15 +83,23 @@ function extras(defs: readonly FieldDef[], extra: Extra): string {
     @use '../../core/ui/breakpoints' as bp;
     @use '../../core/ui/fit-viewport';
 
+    /*
+     * The board is exactly as tall as the window under the header, at every size. The columns fill
+     * it and only the list of cards scrolls inside each one, so the column header, the add button
+     * and the shortcut bar never move. Only a window too low for a single card (see the minimum)
+     * scrolls the page again.
+     */
     :host {
-      display: block;
+      @include fit-viewport.screen(240px, 0px, $in-page: true);
     }
 
     .board {
       display: flex;
-      align-items: flex-start;
+      flex: 1 1 0;
+      align-items: stretch;
       gap: var(--space-5);
-      padding: 2px 2px var(--space-4);
+      min-height: 0;
+      padding: 2px 2px var(--space-3);
       overflow-x: auto;
       overscroll-behavior-x: contain;
     }
@@ -103,6 +111,7 @@ function extras(defs: readonly FieldDef[], extra: Extra): string {
       gap: var(--space-3);
       min-width: 260px;
       max-width: 360px;
+      min-height: 0;
     }
 
     .col-head {
@@ -138,13 +147,16 @@ function extras(defs: readonly FieldDef[], extra: Extra): string {
     }
 
     .cards {
+      @include fit-viewport.scroll-region;
       display: flex;
       flex-direction: column;
       gap: var(--space-2);
       min-height: 48px;
       margin: 0;
-      padding: 0;
+      padding: 2px;
       list-style: none;
+      /* Keeps a card that is scrolled into view clear of the fading edges. */
+      scroll-padding-block: 32px;
     }
 
     .kcard {
@@ -250,17 +262,6 @@ function extras(defs: readonly FieldDef[], extra: Extra): string {
       width: 100%;
     }
 
-    .add-form {
-      display: flex;
-      flex-direction: column;
-      gap: var(--space-1);
-    }
-
-    .add-form small {
-      color: var(--muted);
-      font-size: var(--text-xs);
-    }
-
     /* While dragging, the card's slot stays open as an empty dashed outline of the same size. */
     .cards .kcard.cdk-drag-placeholder {
       border: 1px dashed var(--line-strong);
@@ -320,14 +321,6 @@ function extras(defs: readonly FieldDef[], extra: Extra): string {
       flex: 1 1 auto;
       flex-direction: column;
       gap: var(--space-3);
-    }
-
-    .board.dragging .column {
-      min-height: 320px;
-    }
-
-    .board.dragging .cards {
-      flex: 1 1 auto;
     }
 
     /* The column the card would go to: blurred, with the invitation to drop it. */
@@ -408,65 +401,38 @@ function extras(defs: readonly FieldDef[], extra: Extra): string {
       margin-left: auto;
     }
 
-    /*
-     * Laptops and desktops: the board is exactly as tall as the window under the header. The columns
-     * fill it and only the list of cards scrolls inside each one, so the column header, the add button
-     * and the shortcut bar are always in view. Smaller windows (see the minimum) scroll the page again.
-     */
-    @include bp.from(tablet) {
-      :host {
-        @include fit-viewport.screen(520px, 0px, $in-page: true);
-      }
-
-      .board {
-        flex: 1 1 0;
-        align-items: stretch;
-        min-height: 0;
-        padding-bottom: var(--space-3);
-      }
-
-      .column {
-        min-height: 0;
-      }
-
-      .lane {
-        flex: 1 1 0;
-        min-height: 0;
-      }
-
-      .cards,
-      .board.dragging .cards {
-        @include fit-viewport.scroll-region;
-        min-height: 48px;
-        padding: 2px;
-        /* Keeps a card that is scrolled into view clear of the fading edges. */
-        scroll-padding-block: 32px;
-      }
-
-      .board.dragging .column {
-        min-height: 0;
-      }
-
-      .col-head,
-      .add-card,
-      .add-form {
-        flex: none;
-      }
-
-      .hints {
-        flex: none;
-        margin: 0;
-        padding-bottom: var(--space-4);
-      }
+    .lane {
+      flex: 1 1 0;
+      min-height: 0;
     }
 
-    @media (width < 768px), (pointer: coarse) {
+    .col-head,
+    .add-card {
+      flex: none;
+    }
+
+    .hints {
+      flex: none;
+      margin: 0;
+      padding-bottom: var(--space-4);
+    }
+
+    /* The keyboard hints are of no use on a touch screen, of any size. */
+    @media (pointer: coarse) {
       .hints {
         display: none;
       }
     }
 
     @include bp.below(tablet) {
+      .hints {
+        display: none;
+      }
+
+      :host {
+        padding-bottom: var(--space-3);
+      }
+
       .board {
         gap: var(--space-3);
         scroll-padding-inline: 2px;
@@ -520,7 +486,7 @@ function extras(defs: readonly FieldDef[], extra: Extra): string {
               type="button"
               class="btn ghost sm icon"
               [attr.aria-label]="'Añadir tarjeta en ' + column.label"
-              (click)="startAdd(column.key)"
+              (click)="create.emit(column.key)"
             >
               <app-icon name="plus" />
             </button>
@@ -610,27 +576,9 @@ function extras(defs: readonly FieldDef[], extra: Extra): string {
             }
           </div>
 
-          @if (adding() === column.key) {
-            <form class="add-form" (submit)="submitAdd($event, column.key)">
-              <input
-                #addInput
-                class="input"
-                type="text"
-                autocomplete="off"
-                [attr.aria-label]="'Título de la nueva tarjeta en ' + column.label"
-                placeholder="Título de la tarjeta"
-                [value]="newTitle()"
-                (input)="newTitle.set(addInput.value)"
-                (keydown.escape)="cancelAdd()"
-                (blur)="blurAdd()"
-              />
-              <small>Intro para añadir · Esc para cerrar</small>
-            </form>
-          } @else {
-            <button type="button" class="add-card" (click)="startAdd(column.key)">
-              + Añadir tarjeta
-            </button>
-          }
+          <button type="button" class="add-card" (click)="create.emit(column.key)">
+            + Añadir tarjeta
+          </button>
         </section>
       }
     </div>
@@ -659,14 +607,12 @@ export class ListBoard {
   readonly openId = input<string | null>(null);
 
   readonly move = output<BoardMove>();
-  readonly add = output<{ column: string; title: string }>();
+  /** A new card was asked for in a column (its key): whoever uses the board opens it. */
+  readonly create = output<string>();
   readonly open = output<Item>();
   readonly remove = output<Item>();
 
   protected readonly selectedId = signal<string | null>(null);
-  protected readonly adding = signal<string | null>(null);
-  protected readonly newTitle = signal('');
-  /** Column the dragged card is over (for the ghost card text). */
   /** The card being dragged: where it comes from, the column it is over and its height. */
   protected readonly drag = signal<{
     id: string;
@@ -849,7 +795,7 @@ export class ListBoard {
       this.open.emit(item);
     } else if (key === 'n') {
       handled();
-      this.startAdd(item.column ?? this.columns()[0]?.key ?? '');
+      this.create.emit(item.column ?? this.columns()[0]?.key ?? '');
     } else if (key === 'Delete') {
       handled();
       this.remove.emit(item);
@@ -863,33 +809,5 @@ export class ListBoard {
       () => this.host.nativeElement.querySelector<HTMLElement>(`[data-card="${id}"]`)?.focus(),
       { injector: this.injector },
     );
-  }
-
-  /** Opens the new-card field of a column (the first one by default). */
-  startAdd(column: string = this.columns()[0]?.key ?? ''): void {
-    this.newTitle.set('');
-    this.adding.set(column);
-    afterNextRender(
-      () => this.host.nativeElement.querySelector<HTMLInputElement>('.add-form input')?.focus(),
-      { injector: this.injector },
-    );
-  }
-
-  protected submitAdd(event: Event, column: string): void {
-    event.preventDefault();
-    const title = this.newTitle().trim();
-    if (!title) return;
-    this.add.emit({ column, title });
-    this.newTitle.set('');
-  }
-
-  protected cancelAdd(): void {
-    this.adding.set(null);
-    this.newTitle.set('');
-  }
-
-  /** Leaving the field with text typed does not lose it: it only closes if empty. */
-  protected blurAdd(): void {
-    if (!this.newTitle().trim()) this.adding.set(null);
   }
 }

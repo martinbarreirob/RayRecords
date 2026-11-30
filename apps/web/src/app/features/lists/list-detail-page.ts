@@ -17,9 +17,22 @@ import { SelectModule } from 'primeng/select';
 import { ApiClient } from '../../core/api/api-client';
 import { apiErrorMessage } from '../../core/api/errors';
 import { RefreshBus } from '../../core/refresh';
+import { COPY_FAILED, copyText, downloadText } from '../../core/text-export';
 import { AddButton } from '../../core/ui/add-button';
+import { Dropdown } from '../../core/ui/dropdown';
 import { Icon } from '../../core/ui/icon';
-import { applyMove, makeMatcher, moveToRequest, summaryText } from './board-logic';
+import type { IconName } from '../../core/ui/tabler-icons.generated';
+import {
+  applyMove,
+  createRequest,
+  defaultColumn,
+  draftCard,
+  makeMatcher,
+  moveToRequest,
+  summaryText,
+  todayLocal,
+} from './board-logic';
+import { exportFileName, itemsToCsv, itemsToText } from './export-logic';
 import { ItemDialog } from './item-dialog';
 import { ItemSidebar } from './item-sidebar';
 import { ListBoard, type BoardMove } from './list-board';
@@ -29,6 +42,42 @@ import { ListsSkeleton } from './lists-skeleton';
 import { ListsStore } from './lists.store';
 import { listIcon } from './settings-logic';
 
+interface ExportOption {
+  icon: IconName;
+  label: string;
+  /** Exports the items on screen; a copy resolves to whether it worked. */
+  run: (list: List, items: readonly Item[]) => void | Promise<boolean>;
+}
+
+/** The ways out of a list. The BOM makes a spreadsheet read the accents of a CSV as UTF-8. */
+const EXPORTS: readonly ExportOption[] = [
+  {
+    icon: 'table',
+    label: 'Descargar CSV',
+    run: (list, items) =>
+      downloadText(
+        exportFileName(list, 'csv', todayLocal()),
+        `\uFEFF${itemsToCsv(list, items)}`,
+        'text/csv',
+      ),
+  },
+  {
+    icon: 'file',
+    label: 'Descargar texto',
+    run: (list, items) =>
+      downloadText(
+        exportFileName(list, 'md', todayLocal()),
+        itemsToText(list, items),
+        'text/markdown',
+      ),
+  },
+  {
+    icon: 'copy',
+    label: 'Copiar como texto',
+    run: (list, items) => copyText(itemsToText(list, items)),
+  },
+];
+
 @Component({
   selector: 'app-list-detail-page',
   imports: [
@@ -37,6 +86,7 @@ import { listIcon } from './settings-logic';
     SelectModule,
     ConfirmDialogModule,
     AddButton,
+    Dropdown,
     Icon,
     ItemDialog,
     ItemSidebar,
@@ -47,6 +97,8 @@ import { listIcon } from './settings-logic';
   ],
   providers: [ConfirmationService],
   styles: `
+    @use '../../core/ui/breakpoints' as bp;
+
     .head {
       display: flex;
       flex-wrap: wrap;
@@ -90,6 +142,11 @@ import { listIcon } from './settings-logic';
       display: flex;
       align-items: center;
       gap: var(--space-2);
+    }
+
+    /* The same weight as the buttons next to it. */
+    .export-text {
+      font-weight: 500;
     }
 
     .summary {
@@ -152,7 +209,12 @@ import { listIcon } from './settings-logic';
       }
     }
 
-    @media (width <= 767px) {
+    @include bp.below(tablet) {
+      /* The tools keep their icon (each has its accessible name) and stay on one row. */
+      .cfg-text {
+        display: none;
+      }
+
       h1 {
         font-size: 22px;
         letter-spacing: -0.02em;
@@ -177,10 +239,6 @@ import { listIcon } from './settings-logic';
       .toolbar ::ng-deep .p-select {
         min-height: var(--touch-target);
       }
-
-      .toolbar .input {
-        font-size: max(16px, var(--text-base));
-      }
     }
   `,
   template: `
@@ -201,6 +259,23 @@ import { listIcon } from './settings-logic';
           </div>
 
           <div class="head-tools">
+            <app-dropdown label="Exportar la lista">
+              <app-icon trigger name="download" />
+              <span trigger class="cfg-text export-text">Exportar</span>
+              <div panel class="dd-menu" role="menu" aria-label="Exportar">
+                @for (option of exports; track option.label) {
+                  <button
+                    type="button"
+                    data-pick
+                    role="menuitem"
+                    class="dd-opt"
+                    (click)="runExport(option)"
+                  >
+                    <app-icon [name]="option.icon" /> {{ option.label }}
+                  </button>
+                }
+              </div>
+            </app-dropdown>
             <button
               type="button"
               class="btn"
@@ -213,7 +288,7 @@ import { listIcon } from './settings-logic';
             <app-add-button
               label="Nuevo elemento"
               [iconOnMobile]="true"
-              (pressed)="creating.set(true)"
+              (pressed)="list.board ? newCard() : creating.set(true)"
             />
           </div>
         </header>
@@ -275,8 +350,8 @@ import { listIcon } from './settings-logic';
               [openId]="sidebarId()"
               [fieldDefs]="list.fieldDefs"
               (move)="move($event)"
-              (add)="addInColumn($event.column, $event.title)"
-              (open)="sidebarId.set($event.id)"
+              (create)="newCard($event)"
+              (open)="openCard($event.id)"
               (remove)="askRemove($event)"
             />
           } @else if (items.length === 0 && !filtering()) {
@@ -301,10 +376,13 @@ import { listIcon } from './settings-logic';
           @if (list.board; as board) {
             <app-item-sidebar
               [item]="card"
+              [list]="list"
               [columns]="board.columns"
               (moveTo)="moveCard(card, $event)"
               (remove)="askRemove(card)"
-              (closed)="sidebarId.set(null)"
+              (draftChange)="draft.set($event)"
+              (created)="adopt($event)"
+              (closed)="closeSidebar()"
             />
           }
         }
@@ -359,13 +437,15 @@ export class ListDetailPage {
   protected readonly q = signal('');
   protected readonly tag = signal('');
   protected readonly editing = signal<Item | null>(null);
-  /** The dialog is open to create an element (Alt N). */
+  /** The dialog is open to create an element (Alt N); a board writes its new card in the panel. */
   protected readonly creating = signal(false);
   protected readonly settingsOpen = signal(false);
   /** The card open in the side panel of a board. */
   protected readonly sidebarId = signal<string | null>(null);
+  /** A new card being written in the side panel: it is not saved until it has a title. */
+  protected readonly draft = signal<Item | null>(null);
   protected readonly sidebarItem = computed(
-    () => this.items()?.find((item) => item.id === this.sidebarId()) ?? null,
+    () => this.draft() ?? this.items()?.find((item) => item.id === this.sidebarId()) ?? null,
   );
   /** The labels in the list: the options of the filter. */
   protected readonly knownTags = computed(() =>
@@ -405,6 +485,19 @@ export class ListDetailPage {
 
   protected readonly iconOf = (list: List) => listIcon(list.icon);
 
+  protected readonly exports = EXPORTS;
+
+  /** Exports what is on screen (the search and the label filter apply). */
+  protected runExport(option: ExportOption): void {
+    const list = this.list();
+    const items = this.visible();
+    // Nothing to export until the items have arrived.
+    if (!list || !items) return;
+    void Promise.resolve(option.run(list, items)).then((ok) => {
+      if (ok === false) this.error.set(COPY_FAILED);
+    });
+  }
+
   /** The list was archived or deleted from its settings: back to the lists. */
   protected leave(): void {
     this.settingsOpen.set(false);
@@ -423,6 +516,7 @@ export class ListDetailPage {
       this.creating.set(false);
       this.settingsOpen.set(false);
       this.sidebarId.set(null);
+      this.draft.set(null);
     }
     this.api.items(list.id).subscribe({
       next: (items) => this.items.set(items),
@@ -442,30 +536,52 @@ export class ListDetailPage {
   protected add(event: Event): void {
     event.preventDefault();
     const title = this.newTitle().trim();
-    if (!title) return;
-    this.addInColumn(undefined, title, () => this.newTitle.set(''));
+    const list = this.list();
+    if (!title || !list) return;
+    this.error.set('');
+    this.api.createItem(createRequest(draftCard(list.id), title)).subscribe({
+      next: () => {
+        this.newTitle.set('');
+        this.reload();
+      },
+      error: this.fail,
+    });
   }
 
-  protected addInColumn(column: string | undefined, title: string, done?: () => void): void {
+  /**
+   * Opens the side panel on a new, empty card: in `column`, or in the backlog (else the leftmost
+   * column) when none is given, as Alt N and the button of the header do.
+   */
+  protected newCard(column?: string): void {
     const list = this.list();
-    if (!list) return;
+    const target = column ?? defaultColumn(list?.board?.columns ?? []);
+    if (!list || !target) return;
     this.error.set('');
-    this.api
-      .createItem({
-        listId: list.id,
-        title,
-        tags: [],
-        extra: {},
-        source: 'manual',
-        ...(column && { column }),
-      })
-      .subscribe({
-        next: () => {
-          done?.();
-          this.reload();
-        },
-        error: this.fail,
-      });
+    this.sidebarId.set(null);
+    // A draft already open keeps what was chosen for it and only changes column.
+    this.draft.update((draft) =>
+      draft ? { ...draft, column: target } : draftCard(list.id, target),
+    );
+  }
+
+  protected openCard(id: string): void {
+    this.draft.set(null);
+    this.sidebarId.set(id);
+  }
+
+  /** The draft was saved: the panel goes on with the card, already in its column. */
+  protected adopt(card: Item): void {
+    this.items.update((items) =>
+      items && !items.some((item) => item.id === card.id) ? [...items, card] : items,
+    );
+    if (!this.draft()) return;
+    this.sidebarId.set(card.id);
+    this.draft.set(null);
+  }
+
+  protected closeSidebar(): void {
+    this.draft.set(null);
+    this.sidebarId.set(null);
   }
 
   protected toggleDone(item: Item, done: boolean): void {
@@ -496,6 +612,10 @@ export class ListDetailPage {
 
   /** Moves a card to the end of another column, from the side panel. */
   protected moveCard(card: Item, column: string): void {
+    if (this.draft()) {
+      this.draft.set({ ...card, column });
+      return;
+    }
     const request = moveToRequest(this.items() ?? [], card.id, column);
     if (request) this.move({ id: card.id, request });
   }

@@ -1,14 +1,12 @@
-import type { ThemePreference } from '@rayrecords/shared';
+import type { User } from '@rayrecords/shared';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { ApiError } from '../../http/errors';
 import { isOriginAllowed } from '../../http/origin';
 import { runWithData } from '../../db/scope';
 import { SESSION_COOKIE, resolveSession } from './sessions';
+import { toUser } from './users';
 
-export interface SessionUser {
-  id: string;
-  username: string;
-  theme: ThemePreference;
+export interface SessionUser extends User {
   sessionId: string;
   /** Prefix of this user's data collections (see `UserDoc.dataPrefix`). */
   dataPrefix?: string;
@@ -73,9 +71,7 @@ export function registerAuthGuard(
     }
 
     request.user = {
-      id: user._id.toHexString(),
-      username: user.username,
-      theme: user.theme ?? 'light',
+      ...toUser(user),
       sessionId: resolved.session._id,
       ...(user.dataPrefix !== undefined && { dataPrefix: user.dataPrefix }),
     };

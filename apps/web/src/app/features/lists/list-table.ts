@@ -5,19 +5,31 @@ import { CheckboxModule } from 'primeng/checkbox';
 import { TableModule } from 'primeng/table';
 import { formatField } from './field-format';
 import { shortDate, todayLocal } from './board-logic';
+import { FitViewport } from '../../core/ui/fit-viewport';
 import { Icon } from '../../core/ui/icon';
 
 /**
  * List view: one row per item, one column per field of the list. `p-table` is used for column
- * sorting (`aria-sort` and keyboard already handled) and horizontal scrolling on narrow screens;
- * editing happens in the shared dialog (`app-item-dialog`).
+ * sorting (`aria-sort` and keyboard already handled) and for scrolling inside its box: the table
+ * never grows past the window, its rows scroll under a header that stays in place. Editing happens
+ * in the shared dialog (`app-item-dialog`).
  */
 @Component({
   selector: 'app-list-table',
   imports: [Icon, TableModule, CheckboxModule, FormsModule],
+  hostDirectives: [FitViewport],
   styles: `
+    @use '../../core/ui/fit-viewport';
+
+    :host {
+      display: block;
+    }
+
     .wrap {
-      overflow-x: auto;
+      @include fit-viewport.capped(180px);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
       border: 1px solid var(--line);
       border-radius: var(--radius-container);
       background: var(--surface);
@@ -41,6 +53,19 @@ import { Icon } from '../../core/ui/icon';
 
     .done .link-icon {
       color: var(--muted);
+    }
+
+    /* The table shrinks with its box and the rows scroll inside it, both ways. */
+    p-table,
+    :host ::ng-deep .p-datatable {
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+    }
+
+    :host ::ng-deep .p-datatable-table-container {
+      min-height: 0;
+      overscroll-behavior: contain;
     }
 
     /* Wide table: scrolls inside its box. On mobile columns are reduced and it is not needed. */
@@ -137,7 +162,7 @@ import { Icon } from '../../core/ui/icon';
   `,
   template: `
     <div class="wrap">
-      <p-table [value]="items()" [rowHover]="canHover">
+      <p-table [value]="items()" [rowHover]="canHover" [scrollable]="true">
         <ng-template #header>
           <tr>
             <th class="check-col"><span class="sr-only">Hecho</span></th>

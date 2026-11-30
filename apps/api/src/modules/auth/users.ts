@@ -1,9 +1,25 @@
-import { MIN_PASSWORD_LENGTH } from '@rayrecords/shared';
+import { MIN_PASSWORD_LENGTH, type User } from '@rayrecords/shared';
 import { ObjectId } from 'mongodb';
 import { DATA_PREFIX, type Collections } from '../../db/client';
+import type { UserDoc } from '../../db/documents';
 import { hashPassword } from './password';
 
 export type UpsertUserResult = 'created' | 'password-updated';
+
+/** The user as the API returns it, with the defaults of the fields an old account does not have. */
+export function toUser(doc: UserDoc): User {
+  return {
+    id: doc._id.toHexString(),
+    username: doc.username,
+    theme: doc.theme ?? 'light',
+    role: doc.role ?? 'user',
+  };
+}
+
+/** `user` with only what the API shows of it: a session user carries more (its session, its data). */
+export function publicUser({ id, username, theme, role }: User): User {
+  return { id, username, theme, role };
+}
 
 /**
  * Creates a user (there is no web sign-up) or, if the username exists, changes its password and

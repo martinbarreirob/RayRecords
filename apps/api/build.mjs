@@ -10,6 +10,7 @@ await build({
     'src/server.ts',
     'src/cli/create-user.ts',
     'src/cli/create-demo.ts',
+    'src/cli/set-role.ts',
     'src/cli/migrate-notes.ts',
     'src/cli/sync-catalog.ts',
   ],

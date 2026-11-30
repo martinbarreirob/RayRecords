@@ -13,6 +13,7 @@ import { ApiClient } from '../../core/api/api-client';
 import { apiErrorMessage } from '../../core/api/errors';
 import { RefreshBus } from '../../core/refresh';
 import { AddButton } from '../../core/ui/add-button';
+import { FitViewport } from '../../core/ui/fit-viewport';
 import { Icon } from '../../core/ui/icon';
 import { EventDialog } from '../calendar/event-dialog';
 import { formatDay } from '../expenses/movements-logic';
@@ -32,9 +33,19 @@ interface EditedEvent {
  */
 @Component({
   selector: 'app-events-page',
-  imports: [RouterLink, FormsModule, ConfirmDialogModule, EventDialog, AddButton, Icon],
+  imports: [
+    RouterLink,
+    FormsModule,
+    ConfirmDialogModule,
+    EventDialog,
+    AddButton,
+    FitViewport,
+    Icon,
+  ],
   providers: [ConfirmationService],
   styles: `
+    @use '../../core/ui/fit-viewport';
+
     .head {
       display: flex;
       flex-wrap: wrap;
@@ -78,8 +89,10 @@ interface EditedEvent {
       width: min(320px, 100%);
     }
 
+    /* Never taller than the window: the events scroll inside the card, not the page. */
     .card {
-      overflow: hidden;
+      @include fit-viewport.capped(180px);
+      overflow: hidden auto;
     }
 
     .c-check {
@@ -148,7 +161,7 @@ interface EditedEvent {
       @if (events() === null) {
         <p class="sr-only" role="status">Cargando los eventos…</p>
       } @else if (rows().length) {
-        <section class="card" aria-label="Eventos">
+        <section class="card" aria-label="Eventos" appFitViewport>
           <table class="table">
             <thead class="sr-only">
               <tr>

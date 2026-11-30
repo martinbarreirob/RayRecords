@@ -3,6 +3,7 @@ import {
   HEX_COLOR,
   type BoardColor,
   type BoardColumn,
+  type CreateItem,
   type Item,
   type MoveItem,
 } from '@rayrecords/shared';
@@ -69,6 +70,53 @@ export function shiftRequest(
   if (from === -1 || !target) return null;
   const last = itemsInColumn(items, target.key).at(-1);
   return { afterId: last?.id ?? null, column: target.key };
+}
+
+/**
+ * The column a new card goes to when none was chosen: the backlog if the board has one, else the
+ * leftmost column.
+ */
+export function defaultColumn(
+  columns: readonly Pick<BoardColumn, 'key' | 'label' | 'icon'>[],
+): string | undefined {
+  // The icon says it for sure; the name is the fallback for a column that has none.
+  const backlog =
+    columns.find((column) => column.icon === 'backlog') ??
+    columns.find((column) => /backlog/i.test(column.key + ' ' + column.label));
+  return (backlog ?? columns[0])?.key;
+}
+
+/** The id of a card that is being written and is not saved yet. */
+export const DRAFT_ID = '';
+
+/** An item that does not exist yet: empty, in `column` (a list without a board has none). */
+export function draftCard(listId: string, column?: string): Item {
+  return {
+    id: DRAFT_ID,
+    listId,
+    title: '',
+    tags: [],
+    extra: {},
+    ...(column && { column }),
+    order: 0,
+    source: 'manual',
+    createdAt: '',
+    updatedAt: '',
+  };
+}
+
+/** What the API is asked to create for `draft`, with the title and the notes written for it. */
+export function createRequest(draft: Item, title: string, text = ''): CreateItem {
+  const { listId, tags, extra, column } = draft;
+  return {
+    listId,
+    title,
+    tags,
+    extra,
+    source: 'manual',
+    ...(text && { text }),
+    ...(column && { column }),
+  };
 }
 
 /** Moves a card to another column (at the end), e.g. from the «Mover a…» menu; `null` if already there. */

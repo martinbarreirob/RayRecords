@@ -103,7 +103,12 @@ describe('PaletteDialog', () => {
       providers: [provideRouter([]), { provide: ApiClient, useValue: api }],
     }).compileComponents();
 
-    TestBed.inject(AuthStore).user.set({ id: 'u'.repeat(24), username: 'martin', theme: 'system' });
+    TestBed.inject(AuthStore).user.set({
+      id: 'u'.repeat(24),
+      username: 'martin',
+      theme: 'system',
+      role: 'user',
+    });
     palette = TestBed.inject(PaletteService);
     router = TestBed.inject(Router);
     vi.spyOn(router, 'navigateByUrl').mockResolvedValue(true);

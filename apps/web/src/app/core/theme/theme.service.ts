@@ -2,6 +2,7 @@ import { Injectable, Injector, computed, effect, inject, signal, untracked } fro
 import type { ThemePreference } from '@rayrecords/shared';
 import { ApiClient } from '../api/api-client';
 import { AuthStore } from '../auth/auth.store';
+import { readStored, writeStored } from '../storage';
 
 export type Theme = 'light' | 'dark';
 
@@ -81,19 +82,11 @@ export class ThemeService {
 }
 
 function readCache(): ThemePreference {
-  try {
-    const value = localStorage.getItem(THEME_CACHE_KEY);
-    return value === 'light' || value === 'dark' || value === 'system' ? value : 'light';
-  } catch {
-    return 'light';
-  }
+  const value = readStored(THEME_CACHE_KEY);
+  return value === 'light' || value === 'dark' || value === 'system' ? value : 'light';
 }
 
 /** The last preference this browser saw, so the first paint matches it. */
 function writeCache(preference: ThemePreference): void {
-  try {
-    localStorage.setItem(THEME_CACHE_KEY, preference);
-  } catch {
-    // Private mode or blocked storage: the account still remembers it.
-  }
+  writeStored(THEME_CACHE_KEY, preference);
 }

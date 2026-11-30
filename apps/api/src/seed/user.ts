@@ -24,6 +24,8 @@ export async function seedUser(c: Collections, env: NodeJS.ProcessEnv): Promise<
     username,
     passwordHash: await hashPassword(password),
     business: demoBusiness(),
+    // The development user sees the admin tools.
+    role: 'admin',
     createdAt: new Date(),
   });
   return username;

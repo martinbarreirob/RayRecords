@@ -29,6 +29,8 @@ const UI_ICONS = [
   'chevrons-left',
   'copy',
   'dots',
+  'download',
+  'pointer',
   'external-link',
   'eye',
   'eye-off',

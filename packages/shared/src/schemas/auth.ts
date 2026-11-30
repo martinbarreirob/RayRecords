@@ -5,10 +5,15 @@ import { ObjectIdString } from './common';
 export const ThemePreferenceSchema = z.enum(['system', 'light', 'dark']);
 export type ThemePreference = z.infer<typeof ThemePreferenceSchema>;
 
+/** What an account may do. `admin` adds the development tools (the element inspector). */
+export const UserRoleSchema = z.enum(['admin', 'user']);
+export type UserRole = z.infer<typeof UserRoleSchema>;
+
 export const UserSchema = z.object({
   id: ObjectIdString,
   username: z.string(),
   theme: ThemePreferenceSchema,
+  role: UserRoleSchema,
 });
 export type User = z.infer<typeof UserSchema>;
 

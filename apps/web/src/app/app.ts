@@ -24,6 +24,7 @@ import { adjacentSection } from './core/palette/go-shortcuts';
 import { PaletteService } from './core/palette/palette.service';
 import { ThemeService } from './core/theme/theme.service';
 import { PAGE_SCROLLER_ID } from './core/ui/page-scroll';
+import { ElementInspector } from './features/inspector/element-inspector';
 import { CommandPalette } from './features/palette/command-palette';
 import { Icon } from './core/ui/icon';
 
@@ -33,7 +34,7 @@ const ENTER_SHIFT: Record<NavDirection, string> = { forward: '16px', back: '-16p
 /** App shell: top navigation, command palette (only with a session) and the active screen. */
 @Component({
   selector: 'app-root',
-  imports: [Icon, RouterOutlet, RouterLink, RouterLinkActive, CommandPalette],
+  imports: [Icon, RouterOutlet, RouterLink, RouterLinkActive, CommandPalette, ElementInspector],
   host: { '(document:keydown)': 'onKeydown($event)' },
   styleUrl: './app.scss',
   templateUrl: './app.html',

@@ -1,29 +1,20 @@
+@use '../../core/ui/modal';
+
 :host {
   display: contents;
 }
 
 .backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: var(--z-overlay);
-  display: flex;
+  @include modal.backdrop(var(--z-overlay));
   align-items: flex-start;
-  justify-content: center;
   padding: 14vh var(--space-4) var(--space-4);
-  background: var(--overlay);
   animation: palette-fade 120ms ease-out;
 }
 
 .panel {
-  display: flex;
-  flex-direction: column;
-  width: min(660px, 100%);
+  @include modal.panel(660px);
   max-height: calc(100dvh - 14vh - var(--space-4));
   overflow: hidden;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-xl);
-  background: var(--surface);
-  box-shadow: var(--shadow-lg);
   animation: palette-pop 140ms ease-out;
 }
 

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { ITEM_TEXT_MAX, ITEM_TITLE_MAX } from '../item-constants';
 import {
   DateOnlySchema,
   ExtraSchema,
@@ -16,8 +17,8 @@ export type ItemSource = z.infer<typeof ItemSource>;
 export const ItemSchema = z.object({
   id: ObjectIdString,
   listId: ObjectIdString,
-  title: z.string().trim().min(1).max(300),
-  text: z.string().max(20_000).optional(),
+  title: z.string().trim().min(1).max(ITEM_TITLE_MAX),
+  text: z.string().max(ITEM_TEXT_MAX).optional(),
   tags: z.array(TagSchema).max(30),
   /** Due date or event date; feeds the calendar. */
   dueDate: DateOnlySchema.optional(),

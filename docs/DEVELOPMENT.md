@@ -23,6 +23,7 @@ pnpm install
 pnpm dev:db      # MongoDB in Docker
 pnpm seed        # sample data in rayrecords_dev and a development user (see seed/user.ts)
 pnpm --filter @rayrecords/api create-user <username> [--prefix <prefix_>]   # create a user or change its password (prompts); a prefix gives it collections of its own, like demo_
+pnpm --filter @rayrecords/api set-role <username> <admin|user>   # change the role of an existing user (password and sessions untouched)
 pnpm --filter @rayrecords/api create-demo             # the public demo user (demo / demo) with sample data in demo_* collections only
 pnpm --filter @rayrecords/api migrate-notes           # old daily notes -> cards (does not repeat if cards already exist; --force skips the check)
 pnpm dev:api     # http://localhost:3000
@@ -88,7 +89,7 @@ apps/api/src/
   app.ts               Builds Fastify: Zod validators, `app.db`, modules under /api
   config.ts            Validated environment variables
   http/                Uniform error format and Origin check
-  cli/                 create-user, migrate-notes and sync-catalog (also compiled to dist/cli/)
+  cli/                 create-user, set-role, migrate-notes and sync-catalog (also compiled to dist/cli/)
   db/
     client.ts          Connection (pool of 5) and typed collections
     documents.ts       Mongo document types, derived from shared

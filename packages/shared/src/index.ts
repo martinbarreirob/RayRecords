@@ -6,6 +6,7 @@ export * from './schemas/item';
 export * from './schemas/daily-note';
 export * from './schemas/note-card';
 export * from './note-constants';
+export * from './item-constants';
 export * from './event-constants';
 export * from './expense-constants';
 export * from './category-look';

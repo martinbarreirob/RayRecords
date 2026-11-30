@@ -45,6 +45,11 @@
   --z-overlay: 1000;
   // Above the cards of the notes canvas, whose own z-index grows as they are stacked.
   --z-drag: 9500;
+  // Over everything on the page, in this order: the dialog of the element inspector, the menus of
+  // app-dropdown (one can open inside that dialog) and the inspector's outline and button.
+  --z-inspector: calc(var(--z-drag) + 1);
+  --z-menu: calc(var(--z-drag) + 2);
+  --z-inspector-top: calc(var(--z-drag) + 3);
 
   // Hovered table row: halfway between the row and the header, so it never reads as a header.
   // Built from the tokens below, so it follows the theme.

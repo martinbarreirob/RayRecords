@@ -16,6 +16,20 @@ describe.skipIf(!h)('user preferences (integration)', () => {
     expect(me.body).toMatchObject({ username: 'martin', theme: 'light' });
   });
 
+  it('is a plain user until the role is granted from the CLI', async () => {
+    expect((await call('GET', '/auth/me')).body).toMatchObject({ role: 'user' });
+
+    // What `set-role` does: the role is a field of the user, read on every request.
+    await h!.database.collections.users.updateOne(
+      { username: 'martin' },
+      { $set: { role: 'admin' } },
+    );
+    expect((await call('GET', '/auth/me')).body).toMatchObject({ role: 'admin' });
+    expect((await call('PATCH', '/auth/me', { theme: 'light' })).body).toMatchObject({
+      role: 'admin',
+    });
+  });
+
   it('saves the chosen theme in the account, for every session', async () => {
     const saved = await call('PATCH', '/auth/me', { theme: 'dark' });
     expect(saved.status).toBe(200);

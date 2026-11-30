@@ -8,6 +8,7 @@ import { upsertUser } from '../modules/auth/users';
  *   pnpm --filter @rayrecords/api create-user <username> [--prefix <dataPrefix>]
  *   docker compose exec api node dist/cli/create-user.js <username> [--prefix <dataPrefix>]
  * With --prefix (like `ana_`) a new user keeps its data in its own `ana_*` collections.
+ * A new user is a plain `user`; `set-role` makes it an admin.
  * The password is read from the terminal without echo; without a terminal it comes from RR_PASSWORD.
  */
 async function readPassword(): Promise<string> {

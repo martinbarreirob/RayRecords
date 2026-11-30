@@ -24,10 +24,10 @@ Base: `/api`. In production nginx routes `/api/` to the `api` container (port 30
 | Method  | Path               | Response                            | Notes                                                                                                                                                       |
 | ------- | ------------------ | ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `GET`   | `/api/health`      | `{ "status": "ok", "db": boolean }` | Liveness: returns 200 even if Mongo is down (`db: false`), so a database failure does not stop Docker from starting nginx. It is the container healthcheck. |
-| `POST`  | `/api/auth/login`  | `{ id, username }`                  | Body `{ username, password }`. Creates the session and sets the cookie. Generic 401 if the credentials are invalid; 429 after 10 attempts per IP in 15 min. |
+| `POST`  | `/api/auth/login`  | `User`                              | Body `{ username, password }`. Creates the session and sets the cookie. Generic 401 if the credentials are invalid; 429 after 10 attempts per IP in 15 min. |
 | `POST`  | `/api/auth/logout` | 204                                 | Revokes the session on the server and clears the cookie.                                                                                                    |
-| `GET`   | `/api/auth/me`     | `{ id, username }`                  | User of the current session (used by the Angular guard).                                                                                                    |
-| `PATCH` | `/api/auth/me`     | `User`                              | `UpdateUser`: `{ theme }` (`system`, `light` or `dark`). Saves the theme in the account; `User` carries it (`light` until one is chosen).                   |
+| `GET`   | `/api/auth/me`     | `User`                              | User of the current session, with its `role` (`admin` or `user`).                                                                                           |
+| `PATCH` | `/api/auth/me`     | `User`                              | `UpdateUser`: `{ theme }` (`system`, `light` or `dark`). Saves the theme in the account; `User` carries it (`light` until one is chosen) and the `role`.    |
 
 ## Lists and items
 

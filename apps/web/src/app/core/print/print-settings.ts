@@ -1,6 +1,7 @@
 import { Injectable, signal } from '@angular/core';
 import { PAPER_WIDTHS, type PaperWidth } from '@rayrecords/shared';
 import { DEFAULT_RECEIPT_TEXT, RECEIPT_TEXTS, type ReceiptText } from './receipt-html';
+import { readStored, writeStored } from '../storage';
 
 export const PRINT_SETTINGS_KEY = 'rayrecords.print';
 
@@ -39,18 +40,10 @@ export class PrintSettingsStore {
 
   save(settings: PrintSettings): void {
     this.settings.set(settings);
-    try {
-      localStorage.setItem(PRINT_SETTINGS_KEY, JSON.stringify(settings));
-    } catch {
-      // Blocked storage: the settings last until the page is closed.
-    }
+    writeStored(PRINT_SETTINGS_KEY, JSON.stringify(settings));
   }
 }
 
 function read(): PrintSettings {
-  try {
-    return parsePrintSettings(localStorage.getItem(PRINT_SETTINGS_KEY));
-  } catch {
-    return DEFAULT_PRINT_SETTINGS;
-  }
+  return parsePrintSettings(readStored(PRINT_SETTINGS_KEY));
 }

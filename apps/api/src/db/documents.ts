@@ -13,6 +13,7 @@ import type {
   Product,
   StockCategory,
   ThemePreference,
+  UserRole,
   Ticket,
   TicketLine,
   Transaction,
@@ -126,6 +127,8 @@ export interface UserDoc {
   dataPrefix?: string;
   /** Missing until the user picks one: the light theme is used. */
   theme?: ThemePreference;
+  /** Missing means `user`; only the `set-role` CLI and the seeder grant `admin`. */
+  role?: UserRole;
   /**
    * The business that heads the receipts and brands the app. The logo is kept as the PNG bytes
    * (a third smaller than its base64) and sent back as a data URL; missing until it is set.

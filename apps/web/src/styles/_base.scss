@@ -151,3 +151,10 @@ textarea {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* One line of text that ends in an ellipsis when it does not fit. */
+.truncate {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

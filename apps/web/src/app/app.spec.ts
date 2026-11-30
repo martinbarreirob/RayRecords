@@ -1,4 +1,4 @@
-import { TestBed } from '@angular/core/testing';
+import { DeferBlockState, TestBed } from '@angular/core/testing';
 import { Router, provideRouter } from '@angular/router';
 import type { UpdateUser } from '@rayrecords/shared';
 import { of } from 'rxjs';
@@ -10,7 +10,7 @@ import { App } from './app';
 describe('App', () => {
   /** Saving the theme answers with the user as the server would return it. */
   const updateMe = vi.fn((input: UpdateUser) =>
-    of({ id: 'a'.repeat(24), username: 'martin', ...input }),
+    of({ id: 'a'.repeat(24), username: 'martin', role: 'user' as const, ...input }),
   );
 
   beforeEach(async () => {
@@ -39,6 +39,7 @@ describe('App', () => {
         id: 'a'.repeat(24),
         username: 'martin',
         theme: 'system',
+        role: 'user',
       });
     const fixture = TestBed.createComponent(App);
     return fixture.whenStable().then(() => fixture.nativeElement as HTMLElement);
@@ -62,7 +63,12 @@ describe('App', () => {
   });
 
   it('inside management the second level lists the management sections', async () => {
-    TestBed.inject(AuthStore).user.set({ id: 'a'.repeat(24), username: 'martin', theme: 'system' });
+    TestBed.inject(AuthStore).user.set({
+      id: 'a'.repeat(24),
+      username: 'martin',
+      theme: 'system',
+      role: 'user',
+    });
     const router = TestBed.inject(Router);
     router.resetConfig([{ path: '**', children: [] }]);
     const fixture = TestBed.createComponent(App);
@@ -78,7 +84,12 @@ describe('App', () => {
   });
 
   it('switching area returns to the last section visited in it', async () => {
-    TestBed.inject(AuthStore).user.set({ id: 'a'.repeat(24), username: 'martin', theme: 'system' });
+    TestBed.inject(AuthStore).user.set({
+      id: 'a'.repeat(24),
+      username: 'martin',
+      theme: 'system',
+      role: 'user',
+    });
     const router = TestBed.inject(Router);
     router.resetConfig([{ path: '**', children: [] }]);
     const fixture = TestBed.createComponent(App);
@@ -127,7 +138,12 @@ describe('App', () => {
   });
 
   it('uses the theme saved in the account, whatever the system says', async () => {
-    TestBed.inject(AuthStore).user.set({ id: 'a'.repeat(24), username: 'martin', theme: 'dark' });
+    TestBed.inject(AuthStore).user.set({
+      id: 'a'.repeat(24),
+      username: 'martin',
+      theme: 'dark',
+      role: 'user',
+    });
     await render(false);
     TestBed.flushEffects();
 
@@ -160,7 +176,12 @@ describe('App', () => {
   });
 
   it('the user button opens and closes the menu with the theme toggle and logout', async () => {
-    TestBed.inject(AuthStore).user.set({ id: 'a'.repeat(24), username: 'martin', theme: 'system' });
+    TestBed.inject(AuthStore).user.set({
+      id: 'a'.repeat(24),
+      username: 'martin',
+      theme: 'system',
+      role: 'user',
+    });
     const fixture = TestBed.createComponent(App);
     await fixture.whenStable();
     const el = fixture.nativeElement as HTMLElement;
@@ -193,5 +214,27 @@ describe('App', () => {
 
     expect(el.querySelector('header')).toBeNull();
     expect(el.querySelector('app-capture-bar')).toBeNull();
+  });
+
+  it('offers the element inspector to an admin only', async () => {
+    expect((await render(true)).querySelector('app-element-inspector')).toBeNull();
+
+    TestBed.inject(AuthStore).user.set({
+      id: 'a'.repeat(24),
+      username: 'martin',
+      theme: 'system',
+      role: 'admin',
+    });
+    const fixture = TestBed.createComponent(App);
+    await fixture.whenStable();
+    // The tool is deferred until the browser is idle: the test asks for it right away. It is the
+    // last deferred block of the shell (the palette has its own before it).
+    const deferred = (await fixture.getDeferBlocks()).at(-1)!;
+    await deferred.render(DeferBlockState.Complete);
+    const el = fixture.nativeElement as HTMLElement;
+
+    expect(el.querySelector('app-element-inspector button')?.getAttribute('aria-label')).toBe(
+      'Seleccionar un elemento',
+    );
   });
 });

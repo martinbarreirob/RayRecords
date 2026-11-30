@@ -68,6 +68,8 @@ Goal: use the app daily to capture and look things up. The API is complete and t
 - [x] `POST /api/lists` (from a preset), `PATCH` (rename, fields, columns, aliases —`null` removes it—, archive) and `GET ?archived=`.
 - [x] Clear error (`409 alias_in_use`) with the name of the list already using the alias.
 - [x] Angular: new list form with template selector and alias; archive.
+- [x] Export of a list from its screen (what the search and the label filter leave): CSV file, Markdown file or Markdown on the clipboard, grouped by column on a board. Built on the web (`export-logic.ts`), no endpoint.
+- [x] Roles (`admin` / `user`) and, for admins, the element inspector: pick any element of the app, then copy its summary, create a task from it or add it to an existing task. The selection can be changed from the dialog without losing what was written.
 - [ ] Angular: edit the fields (`fieldDefs`) and columns of an existing list (the API already allows it).
 
 **Items**

@@ -21,6 +21,16 @@
   }
 }
 
+// A box inside a `.page` that is as tall as its content until it would leave the window: from
+// there it stops growing and scrolls its own content, so the page never scrolls. Unlike `screen`,
+// a short list does not stretch to the foot of the window. Needs `appFitViewport` on the box or
+// on an element that starts at the same height. `$min-height` is the least it shrinks to.
+@mixin capped($min-height: 0px) {
+  box-sizing: border-box;
+  max-height: max(#{$min-height}, calc(100dvh - var(--fit-top, 0px) - var(--page-pad-bottom)));
+  overscroll-behavior: contain;
+}
+
 // A box that takes the room left in a fitted screen and scrolls its own content.
 @mixin scroll-region {
   flex: 1 1 0;

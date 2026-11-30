@@ -2,6 +2,7 @@ import { Injectable, signal } from '@angular/core';
 import { CATEGORY_ICONS, HEX_COLOR_RE, type CategoryIcon } from '@rayrecords/shared';
 import { of } from 'rxjs';
 import type { CategoryOps, ManagedCategory } from './categories-dialog';
+import { readStored, writeStored } from '../../core/storage';
 
 /** The look of "Todas": a category look whose icon is one the manager offers. */
 export interface AllLook {
@@ -81,18 +82,10 @@ export class AllCategoryStore {
 
   save(look: AllLook): void {
     this.look.set(look);
-    try {
-      localStorage.setItem(ALL_CATEGORY_KEY, JSON.stringify(look));
-    } catch {
-      // Blocked storage: the look lasts until the page is closed.
-    }
+    writeStored(ALL_CATEGORY_KEY, JSON.stringify(look));
   }
 }
 
 function read(): AllLook {
-  try {
-    return parseAllLook(localStorage.getItem(ALL_CATEGORY_KEY));
-  } catch {
-    return DEFAULT_ALL_LOOK;
-  }
+  return parseAllLook(readStored(ALL_CATEGORY_KEY));
 }

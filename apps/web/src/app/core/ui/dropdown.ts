@@ -2,28 +2,49 @@ import {
   Component,
   DestroyRef,
   ElementRef,
+  booleanAttribute,
   effect,
   inject,
   input,
   output,
   signal,
+  untracked,
   viewChild,
 } from '@angular/core';
+import { Icon } from './icon';
+
+/** Space between the button and its menu, and between the menu and the edge of the window. */
+const GAP = 4;
+const EDGE = 8;
+/** The least a menu shrinks to in a window with no room for it, and the most it grows to. */
+const MIN_HEIGHT = 120;
+const MAX_HEIGHT = 420;
 
 /**
  * A button that opens a small floating menu under it (above it when there is no room). Project
  * what the button shows with `trigger` and the menu content with `panel`; an element of the menu
  * with a `data-pick` attribute closes it when pressed. The menu is moved to the end of the page
  * so no container (a panel, a dialog) can clip or cover it. Esc, a click outside or a pick closes it.
+ * With `block` it is a form field: as wide as its container, bordered as an input, the value on the
+ * left and a mark on the right, and a menu at least as wide as the button.
  */
 @Component({
   selector: 'app-dropdown',
+  imports: [Icon],
   host: {
+    '[class.block]': 'block()',
     '(keydown.escape)': 'escape($event)',
   },
   styles: `
+    @use './breakpoints' as bp;
+
     :host {
       display: inline-flex;
+    }
+
+    :host(.block) {
+      display: flex;
+      min-width: 0;
     }
 
     .trigger {
@@ -53,13 +74,36 @@ import {
       }
     }
 
+    :host(.block) .trigger {
+      justify-content: space-between;
+      width: 100%;
+      min-width: 0;
+      border: 1px solid var(--line);
+      background: var(--surface);
+      text-align: left;
+
+      &:hover,
+      &[aria-expanded='true'] {
+        background: var(--row-hover);
+      }
+
+      &:focus-visible {
+        outline: none;
+        border-color: var(--accent);
+      }
+    }
+
+    .mark {
+      flex: none;
+      color: var(--muted);
+    }
+
     .panel {
       position: fixed;
-      z-index: calc(var(--z-drag) + 1);
+      z-index: var(--z-menu);
       box-sizing: border-box;
       min-width: 200px;
       max-width: calc(100vw - 16px);
-      max-height: min(60vh, 420px);
       padding: var(--space-1);
       overflow: auto;
       border: 1px solid var(--line);
@@ -68,7 +112,7 @@ import {
       box-shadow: var(--shadow-lg);
     }
 
-    @media (width <= 767px) {
+    @include bp.below(tablet) {
       .trigger {
         min-height: var(--touch-target);
       }
@@ -86,14 +130,20 @@ import {
       (click)="toggle()"
     >
       <ng-content select="[trigger]" />
+      @if (block()) {
+        <app-icon class="mark" name="chevron-down" />
+      }
     </button>
     @if (open()) {
       <div
         #panel
         class="panel"
-        [style.top.px]="position().top"
-        [style.bottom.px]="position().bottom"
-        [style.left.px]="position().left"
+        [style.visibility]="position() ? null : 'hidden'"
+        [style.top.px]="position()?.top"
+        [style.bottom.px]="position()?.bottom"
+        [style.left.px]="position()?.left"
+        [style.min-width.px]="minWidth()"
+        [style.max-height.px]="position()?.height"
         (click)="picked($event)"
       >
         <ng-content select="[panel]" />
@@ -108,27 +158,38 @@ export class Dropdown {
   readonly label = input('');
   /** Less padding, for a button that only holds an icon or a swatch. */
   readonly compact = input(false);
+  /** A form field: full width, bordered, with a menu as wide as the button. */
+  readonly block = input(false, { transform: booleanAttribute });
 
   /** Emitted when the menu opens (its content may want to read something first). */
   readonly opened = output<void>();
 
   protected readonly open = signal(false);
-  protected readonly position = signal<{ top: number | null; bottom: number | null; left: number }>(
-    {
-      top: 0,
-      bottom: null,
-      left: 0,
-    },
-  );
+  /** Where the menu goes, once it has been drawn and measured; until then it is not shown. */
+  protected readonly position = signal<{
+    top: number | null;
+    bottom: number | null;
+    left: number;
+    height: number;
+  } | null>(null);
+  /** A `block` menu is at least as wide as its button. */
+  protected readonly minWidth = signal<number | null>(null);
 
   private readonly trigger = viewChild<ElementRef<HTMLElement>>('trigger');
   private readonly panel = viewChild<ElementRef<HTMLElement>>('panel');
 
   constructor() {
     // The menu lives at the end of the body, out of the way of any clipping container.
-    effect(() => {
+    effect((onCleanup) => {
       const panel = this.panel()?.nativeElement;
-      if (panel && panel.parentElement !== document.body) document.body.append(panel);
+      if (!panel) return;
+      if (panel.parentElement !== document.body) document.body.append(panel);
+      untracked(() => this.place(panel));
+      // Options that arrive with the menu open change its size: it is placed again.
+      if (typeof ResizeObserver !== 'function') return;
+      const observer = new ResizeObserver(() => this.place(panel));
+      observer.observe(panel);
+      onCleanup(() => observer.disconnect());
     });
     // The page is listened to only while the menu is open.
     effect((onCleanup) => {
@@ -153,20 +214,35 @@ export class Dropdown {
       this.close();
       return;
     }
-    const rect = this.trigger()!.nativeElement.getBoundingClientRect();
-    const below = window.innerHeight - rect.bottom;
-    const left = Math.max(8, Math.min(rect.left, window.innerWidth - 216));
-    this.position.set(
-      below < 260 && rect.top > below
-        ? { top: null, bottom: window.innerHeight - rect.top + 4, left }
-        : { top: rect.bottom + 4, bottom: null, left },
-    );
+    const button = this.trigger()!.nativeElement;
+    this.minWidth.set(this.block() ? button.offsetWidth : null);
     this.open.set(true);
     this.opened.emit();
   }
 
+  /**
+   * Puts the menu, measured as drawn, against its button: under it, or over it when it only fits
+   * there, never past the edges of the window. A menu taller than its room scrolls inside it.
+   */
+  private place(panel: HTMLElement): void {
+    const rect = this.trigger()!.nativeElement.getBoundingClientRect();
+    const below = window.innerHeight - rect.bottom - GAP - EDGE;
+    const above = rect.top - GAP - EDGE;
+    // What its content asks for, whatever height it was given before, up to the most a menu takes.
+    const frame = panel.offsetHeight - panel.clientHeight;
+    const wanted = Math.min(panel.scrollHeight + frame, MAX_HEIGHT, window.innerHeight * 0.6);
+    const up = wanted > below && above > below;
+    this.position.set({
+      top: up ? null : rect.bottom + GAP,
+      bottom: up ? window.innerHeight - rect.top + GAP : null,
+      left: Math.max(EDGE, Math.min(rect.left, window.innerWidth - panel.offsetWidth - EDGE)),
+      height: Math.min(wanted, Math.max(MIN_HEIGHT, up ? above : below)),
+    });
+  }
+
   close(): void {
     this.open.set(false);
+    this.position.set(null);
   }
 
   protected escape(event: Event): void {

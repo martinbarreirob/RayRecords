@@ -7,20 +7,32 @@ import {
   effect,
   inject,
   input,
+  linkedSignal,
   output,
   signal,
   untracked,
   viewChild,
 } from '@angular/core';
-import type { BoardColumn, ColumnIcon, Item, UpdateItem } from '@rayrecords/shared';
+import {
+  ITEM_TITLE_MAX,
+  type BoardColumn,
+  type ColumnIcon,
+  type Extra,
+  type Item,
+  type List,
+  type UpdateItem,
+} from '@rayrecords/shared';
 import { ApiClient } from '../../core/api/api-client';
 import { apiErrorMessage } from '../../core/api/errors';
 import { RefreshBus } from '../../core/refresh';
+import { COPY_FAILED, copyText } from '../../core/text-export';
 import { BottomSheet, type SheetState } from '../../core/ui/bottom-sheet';
 import { Dropdown } from '../../core/ui/dropdown';
 import { Icon } from '../../core/ui/icon';
+import { MarkdownEditor } from '../../core/ui/markdown-editor';
 import { injectIsPhone } from '../../core/ui/viewport';
-import { columnHue, hueStyle } from './board-logic';
+import { DRAFT_ID, columnHue, createRequest, hueStyle } from './board-logic';
+import { itemToText } from './export-logic';
 import { PriorityIcon } from './priority-icon';
 import { StatusIcon, columnIcon } from './status-icon';
 import {
@@ -44,16 +56,31 @@ interface Area {
  * the delete button at the very end. On a desktop it is a panel over the right side of the
  * section content (the header stays free) and a click outside closes it; on a phone it is a
  * sheet that rises from the bottom. The title and the description are saved when they lose the
- * focus and when it closes.
+ * focus and when it closes. The description is Markdown, formatted while it is typed.
+ *
+ * It also writes a new card (a draft, see `draftCard`): the panel opens with the cursor in the
+ * title, and the card is created as soon as it has one (Enter, leaving the field or closing). Until
+ * then the state, the priority and the labels chosen are kept by whoever owns the draft, and a
+ * draft closed without a title leaves nothing behind.
  */
 @Component({
   selector: 'app-item-sidebar',
-  imports: [NgTemplateOutlet, Dropdown, BottomSheet, Icon, PriorityIcon, StatusIcon],
+  imports: [
+    NgTemplateOutlet,
+    Dropdown,
+    BottomSheet,
+    Icon,
+    MarkdownEditor,
+    PriorityIcon,
+    StatusIcon,
+  ],
   host: {
     '(keydown.escape)': 'close($event)',
     '(window:resize)': 'measure()',
   },
   styles: `
+    @use '../../core/ui/breakpoints' as bp;
+
     .backdrop {
       position: fixed;
       right: 0;
@@ -133,14 +160,6 @@ interface Area {
     .description {
       flex: 1 1 auto;
       min-height: 220px;
-      padding: 0;
-      border: 0;
-      outline: 0;
-      resize: none;
-      background: transparent;
-      color: var(--text);
-      font: inherit;
-      line-height: 1.55;
     }
 
     .props {
@@ -260,6 +279,9 @@ interface Area {
     }
 
     .end {
+      display: flex;
+      flex-direction: column;
+      gap: var(--space-2);
       margin-top: auto;
     }
 
@@ -281,7 +303,11 @@ interface Area {
       margin: 0;
     }
 
-    @media (width <= 767px) {
+    @include bp.below(tablet) {
+      .end .btn {
+        min-height: var(--touch-target);
+      }
+
       .content {
         grid-template-columns: minmax(0, 1fr);
       }
@@ -317,22 +343,24 @@ interface Area {
             class="title"
             type="text"
             autocomplete="off"
-            maxlength="300"
+            [maxLength]="titleMax"
             aria-label="Título"
+            [placeholder]="draft() ? 'Título de la tarjeta' : ''"
             [value]="title()"
             (input)="title.set(titleInput.value)"
+            (keydown.enter)="descriptionInput.focus(); $event.preventDefault()"
             (blur)="commit(); titleInput.value = title()"
           />
 
-          <textarea
+          <app-markdown-editor
             #descriptionInput
             class="description"
-            aria-label="Descripción"
+            label="Descripción"
             placeholder="Añade una descripción: detalles, enlaces, lo que haga falta…"
             [value]="text()"
-            (input)="text.set(descriptionInput.value)"
-            (blur)="commit()"
-          ></textarea>
+            (valueChange)="text.set($event)"
+            (blurred)="commit()"
+          />
 
           @if (error(); as message) {
             <p class="alert error" role="alert">{{ message }}</p>
@@ -436,17 +464,31 @@ interface Area {
             </div>
           </div>
 
-          <button type="button" class="btn danger end" (click)="remove.emit()">
-            <app-icon name="trash" />
-            Eliminar
-          </button>
+          <div class="end">
+            @if (list() && title().trim()) {
+              <button type="button" class="btn" data-copy (click)="copy()">
+                <app-icon [name]="copied() ? 'check' : 'copy'" />
+                {{ copied() ? 'Copiado' : 'Copiar como texto' }}
+              </button>
+            }
+            @if (!draft()) {
+              <button type="button" class="btn danger" (click)="remove.emit()">
+                <app-icon name="trash" />
+                Eliminar
+              </button>
+            }
+          </div>
         </div>
       </div>
     </ng-template>
 
     @if (phone()) {
-      <app-bottom-sheet label="Editar tarjeta" [collapsible]="false" [(state)]="sheet">
-        <span sheetHeader>Tarjeta</span>
+      <app-bottom-sheet
+        [label]="draft() ? 'Nueva tarjeta' : 'Editar tarjeta'"
+        [collapsible]="false"
+        [(state)]="sheet"
+      >
+        <span sheetHeader>{{ draft() ? 'Nueva tarjeta' : 'Tarjeta' }}</span>
         <div class="sheet-body">
           <ng-container *ngTemplateOutlet="content" />
         </div>
@@ -462,7 +504,7 @@ interface Area {
       <aside
         class="panel"
         [class.leaving]="leaving()"
-        aria-label="Editar tarjeta"
+        [attr.aria-label]="draft() ? 'Nueva tarjeta' : 'Editar tarjeta'"
         [style.top.px]="area().top"
         [style.right.px]="area().right"
         [style.width.px]="area().width"
@@ -478,22 +520,38 @@ export class ItemSidebar {
 
   readonly item = input.required<Item>();
   readonly columns = input<BoardColumn[]>([]);
+  /** The list of the card; with it the card can be copied as text. */
+  readonly list = input<List>();
 
   readonly moveTo = output<string>();
   readonly remove = output<void>();
   readonly closed = output<void>();
+  /** The draft changed (labels, priority) before it was saved. */
+  readonly draftChange = output<Item>();
+  /** The draft has a title and is now a card. */
+  readonly created = output<Item>();
+
+  /** The card is being written and does not exist yet. */
+  protected readonly draft = computed(() => this.item().id === DRAFT_ID);
 
   protected readonly phone = injectIsPhone();
   protected readonly sheet = signal<SheetState>('expanded');
   protected readonly title = signal('');
   protected readonly text = signal('');
   protected readonly error = signal('');
+  /** The card was just copied: the button says so until the card or what is typed changes. */
+  protected readonly copied = linkedSignal({
+    source: () => [this.item(), this.title(), this.text()],
+    computation: () => false,
+  });
+  protected readonly titleMax = ITEM_TITLE_MAX;
   /** The field to type a new label shows after pressing the "+" button. */
   protected readonly addingTag = signal(false);
   /** The panel is sliding out: it tells its owner once it is gone. */
   protected readonly leaving = signal(false);
   private leaveTimer: ReturnType<typeof setTimeout> | undefined;
   private readonly tagField = viewChild<ElementRef<HTMLInputElement>>('tagInput');
+  private readonly titleField = viewChild<ElementRef<HTMLInputElement>>('titleInput');
   protected readonly priority = computed(() => priorityOf(this.item()));
   protected readonly labels = PRIORITY_LABELS;
   protected readonly priorityOptions: { value: Priority | null; label: string }[] = [
@@ -514,6 +572,11 @@ export class ItemSidebar {
 
   /** The card the fields were filled from: a change of card saves the previous one first. */
   private current: Item | null = null;
+  /** The draft is on its way to the API: it is not sent twice. */
+  private creating = false;
+  /** The card the draft on screen became: it takes over without touching what is typed. */
+  private adoptId: string | null = null;
+  private destroyed = false;
 
   constructor() {
     effect(() => {
@@ -526,10 +589,16 @@ export class ItemSidebar {
     });
     // The field takes the focus as soon as it appears.
     effect(() => this.tagField()?.nativeElement.focus());
+    // A new card starts with the cursor in its title.
+    effect(() => {
+      const field = this.titleField()?.nativeElement;
+      if (field && this.draft()) untracked(() => field.focus());
+    });
     this.measure();
     inject(DestroyRef).onDestroy(() => {
       clearTimeout(this.leaveTimer);
       this.commit();
+      this.destroyed = true;
     });
   }
 
@@ -548,7 +617,8 @@ export class ItemSidebar {
 
   /** Fills the fields from the card; the same card again (after a reload) leaves what is typed. */
   private show(item: Item): void {
-    if (this.current && this.current.id === item.id) {
+    if (this.current && (this.current.id === item.id || item.id === this.adoptId)) {
+      this.adoptId = null;
       this.current = item;
       return;
     }
@@ -575,10 +645,25 @@ export class ItemSidebar {
     this.patch(this.item().id, { extra: { priority: value, ...legacy } });
   }
 
+  /** Copies the card as Markdown, with the title and the description as they are being written. */
+  protected copy(): void {
+    const list = this.list();
+    if (!list) return;
+    const text = itemToText(list, {
+      ...this.item(),
+      title: this.title().trim(),
+      text: this.text(),
+    });
+    void copyText(text).then((copied) => {
+      this.copied.set(copied);
+      if (!copied) this.error.set(COPY_FAILED);
+    });
+  }
+
   /** A press on empty space of the panel takes the focus out of the text being edited. */
   protected releaseFocus(event: MouseEvent): void {
     const target = event.target as HTMLElement;
-    if (target.closest('input, textarea, select, button, .p-select')) return;
+    if (target.closest('input, textarea, select, button, .p-select, app-markdown-editor')) return;
     (document.activeElement as HTMLElement | null)?.blur();
   }
 
@@ -600,6 +685,17 @@ export class ItemSidebar {
 
   /** Saves a change of the card and tells the other screens; `onSaved` runs when it went through. */
   private patch(id: string, update: UpdateItem, onSaved?: () => void): void {
+    if (id === DRAFT_ID) {
+      // Nothing to save yet: the choice travels with the draft and is sent when it is created.
+      const item = this.item();
+      const extra: Extra = { ...item.extra };
+      for (const [key, value] of Object.entries(update.extra ?? {})) {
+        if (value === null) delete extra[key];
+        else extra[key] = value;
+      }
+      this.draftChange.emit({ ...item, tags: update.tags ?? item.tags, extra });
+      return;
+    }
     this.api.updateItem(id, update).subscribe({
       next: () => {
         onSaved?.();
@@ -620,6 +716,10 @@ export class ItemSidebar {
       this.title.set(item.title);
       return;
     }
+    if (item.id === DRAFT_ID) {
+      this.create(item, title, text);
+      return;
+    }
     if (title === item.title && text === (item.text ?? '')) return;
     this.patch(item.id, { title, text: text || null }, () => {
       // The saved values are now the card's, so leaving it does not save them again.
@@ -627,6 +727,27 @@ export class ItemSidebar {
       if (text) saved.text = text;
       else delete saved.text;
       this.current = saved;
+    });
+  }
+
+  /** Turns the draft into a card, with everything chosen for it so far. */
+  private create(draft: Item, title: string, text: string): void {
+    if (this.creating) return;
+    this.creating = true;
+    this.api.createItem(createRequest(draft, title, text)).subscribe({
+      next: (card) => {
+        this.creating = false;
+        this.error.set('');
+        this.bus.changed();
+        if (this.destroyed) return;
+        // Still on screen: the new card takes the place of the draft and keeps what is typed.
+        if (this.current === draft) this.adoptId = card.id;
+        this.created.emit(card);
+      },
+      error: (error: unknown) => {
+        this.creating = false;
+        this.error.set(apiErrorMessage(error));
+      },
     });
   }
 

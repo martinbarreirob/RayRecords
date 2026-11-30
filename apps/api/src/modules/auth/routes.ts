@@ -6,6 +6,7 @@ import { ApiError } from '../../http/errors';
 import { setSessionCookie } from './guard';
 import { DUMMY_HASH, verifyPassword } from './password';
 import { SESSION_COOKIE, createSession, deleteSession } from './sessions';
+import { publicUser, toUser } from './users';
 
 /** 10 attempts per IP every 15 minutes: enough for real use, useless for brute force. */
 const LOGIN_RATE_LIMIT = { max: 10, timeWindow: '15 minutes' };
@@ -34,11 +35,7 @@ export const authRoutes: FastifyPluginAsyncZod = async (app) => {
         request.headers['user-agent'],
       );
       setSessionCookie(reply, token, expiresAt, request.protocol === 'https');
-      return {
-        id: user._id.toHexString(),
-        username: user.username,
-        theme: user.theme ?? 'light',
-      };
+      return toUser(user);
     },
   );
 
@@ -50,8 +47,7 @@ export const authRoutes: FastifyPluginAsyncZod = async (app) => {
   });
 
   app.get('/auth/me', { schema: { response: { 200: UserSchema } } }, async (request) => {
-    const { id, username, theme } = request.user!;
-    return { id, username, theme };
+    return publicUser(request.user!);
   });
 
   /** The user's own preferences; for now, the theme. */
@@ -59,10 +55,10 @@ export const authRoutes: FastifyPluginAsyncZod = async (app) => {
     '/auth/me',
     { schema: { body: UpdateUserSchema, response: { 200: UserSchema } } },
     async (request) => {
-      const { id, username } = request.user!;
+      const user = request.user!;
       const { theme } = request.body;
-      await app.db.collections.users.updateOne({ _id: new ObjectId(id) }, { $set: { theme } });
-      return { id, username, theme };
+      await app.db.collections.users.updateOne({ _id: new ObjectId(user.id) }, { $set: { theme } });
+      return { ...publicUser(user), theme };
     },
   );
 };
