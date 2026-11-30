@@ -10,6 +10,7 @@ import {
   filterProducts,
   levelOf,
   marginText,
+  netMarginText,
   parseQuantity,
   productCounts,
   readDraft,
@@ -35,10 +36,12 @@ function product(overrides: Partial<Product>): Product {
     id: String(nextId++).padStart(24, '0'),
     name: 'Producto',
     categoryId: null,
+    manufacturerId: null,
     quantity: 5,
     minQuantity: 0,
     priceCents: 100,
     costCents: 0,
+    vatRate: 21,
     createdAt: '2026-11-01T00:00:00.000Z',
     updatedAt: '2026-11-01T00:00:00.000Z',
     ...overrides,
@@ -152,10 +155,12 @@ describe('readDraft', () => {
       name: '  Café ',
       sku: ' CAF-1 ',
       categoryId: DRINKS,
+      manufacturerId: null,
       quantity: '12',
       minQuantity: '',
       price: '3,50',
       cost: '1,40',
+      vatRate: 10,
       notes: '',
     });
     expect(result).toEqual({
@@ -164,10 +169,12 @@ describe('readDraft', () => {
         name: 'Café',
         sku: 'CAF-1',
         categoryId: DRINKS,
+        manufacturerId: null,
         quantity: 12,
         minQuantity: 0,
         priceCents: 350,
         costCents: 140,
+        vatRate: 10,
         notes: null,
       },
     });
@@ -206,10 +213,12 @@ describe('toCreate', () => {
     expect(toCreate(result.values)).toEqual({
       name: 'Pilas',
       categoryId: null,
+      manufacturerId: null,
       quantity: 0,
       minQuantity: 0,
       priceCents: 0,
       costCents: 0,
+      vatRate: 21,
     });
   });
 });
@@ -234,7 +243,9 @@ describe('unit cost and margin', () => {
   });
 
   it('gives each row its margin', () => {
-    const [row] = toRows([{ ...products[0]!, priceCents: 350, costCents: 100 }], categories);
-    expect(row!.marginCents).toBe(250);
+    // 12,10 with 21 % VAT is 10,00 without it; less the 4,00 it cost.
+    const [row] = toRows([{ ...products[0]!, priceCents: 1210, costCents: 400 }], categories);
+    expect(row!.marginCents).toBe(600);
+    expect(netMarginText(1210, 400, 21)).toBe('6,00 € (60 %)');
   });
 });

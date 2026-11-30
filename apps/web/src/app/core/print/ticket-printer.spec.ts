@@ -50,7 +50,7 @@ describe('TicketPrinter', () => {
     expect(frame.srcdoc).toContain('Tienda Ray');
     expect(frame.srcdoc).toContain('size: 58mm auto');
     expect(frame.srcdoc).toContain('Consolas');
-    expect(frame.srcdoc).toContain('Ticket n.º 12');
+    expect(frame.srcdoc).toContain('N.º 000012');
   });
 
   it('prints the frame once it has loaded and removes it afterwards', async () => {

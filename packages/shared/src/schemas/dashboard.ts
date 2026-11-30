@@ -1,14 +1,17 @@
 import { z } from 'zod';
+import { DASHBOARD_MAX_H, DASHBOARD_MAX_W, DASHBOARD_WIDGETS } from '../dashboard-constants';
 import { Cents, DateOnlySchema, IsoDateTime, ObjectIdString } from './common';
 
 const Count = z.number().int().nonnegative();
 
 /**
- * What was sold over some span: money, what those units cost the business, number of tickets and
- * units. The profit is `totalCents - costCents`.
+ * What was sold over some span: money (VAT included), the VAT inside it, what those units cost the
+ * business (before VAT), number of tickets and units. The profit is
+ * `totalCents - vatCents - costCents`.
  */
 export const SalesTotalsSchema = z.object({
   totalCents: Cents.nonnegative(),
+  vatCents: Cents.nonnegative(),
   costCents: Cents.nonnegative(),
   tickets: Count,
   units: Count,
@@ -56,6 +59,20 @@ export const DashboardSchema = z.object({
       totalCents: Cents.nonnegative(),
     }),
   ),
+  /** Sales of the period by the product's current manufacturer; `null` gathers the rest. */
+  manufacturers: z.array(
+    z.object({
+      manufacturerId: ObjectIdString.nullable(),
+      units: Count,
+      totalCents: Cents.nonnegative(),
+    }),
+  ),
+  /** What was bought in the period: number of purchases, units and amount with VAT. */
+  purchases: z.object({ count: Count, units: Count, totalCents: Cents.nonnegative() }),
+  /** Products sold out or at their minimum, the emptiest first; at most eight. */
+  lowStock: z.array(
+    z.object({ id: ObjectIdString, name: z.string(), quantity: Count, minQuantity: Count }),
+  ),
   /** The stock as it is now, whatever the period. */
   stock: z.object({
     products: Count,
@@ -93,3 +110,19 @@ export const DashboardSchema = z.object({
   ),
 });
 export type Dashboard = z.infer<typeof DashboardSchema>;
+
+export const DashboardTileSchema = z.object({
+  id: z.enum(DASHBOARD_WIDGETS),
+  w: z.number().int().min(1).max(DASHBOARD_MAX_W),
+  h: z.number().int().min(1).max(DASHBOARD_MAX_H),
+});
+export type DashboardTile = z.infer<typeof DashboardTileSchema>;
+
+/**
+ * The arrangement of the dashboard, in reading order: only the widgets in it are shown. Empty
+ * means the user has not arranged anything and the web shows its default arrangement.
+ */
+export const DashboardLayoutSchema = z.object({
+  tiles: z.array(DashboardTileSchema).max(DASHBOARD_WIDGETS.length),
+});
+export type DashboardLayout = z.infer<typeof DashboardLayoutSchema>;

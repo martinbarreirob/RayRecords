@@ -10,7 +10,7 @@ import {
   untracked,
   viewChild,
 } from '@angular/core';
-import type { Product, StockCategory } from '@rayrecords/shared';
+import type { Manufacturer, Product, StockCategory } from '@rayrecords/shared';
 import { ApiClient } from '../../../core/api/api-client';
 import { apiErrorMessage } from '../../../core/api/errors';
 import { formatCents, formatUnits } from '../../../core/format';
@@ -342,8 +342,10 @@ const MAX_UNITS = 1_000_000;
           idPrefix="sheet-product"
           [product]="row()"
           [categories]="categories()"
+          [manufacturers]="manufacturers()"
           [resetOn]="resetOn()"
           (saved)="saved.emit($event)"
+          (categoryCreated)="categoryCreated.emit($event)"
         />
       </div>
       <div class="foot">
@@ -368,10 +370,12 @@ export class ProductSheet {
   /** The product on show; `null` is a new one. */
   readonly row = input<ProductRow | null>(null);
   readonly categories = input.required<StockCategory[]>();
+  readonly manufacturers = input<Manufacturer[]>([]);
   /** Changes every time the sheet is opened for something, so the form starts from the product. */
   readonly resetOn = input<unknown>(null);
 
   readonly saved = output<Product>();
+  readonly categoryCreated = output<StockCategory>();
   /** Eliminar was pressed: the page asks to confirm and deletes. */
   readonly removed = output<ProductRow>();
 

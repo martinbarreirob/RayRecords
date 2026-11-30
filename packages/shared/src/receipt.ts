@@ -1,4 +1,5 @@
 import type { Ticket } from './schemas/sales';
+import { DEFAULT_VAT_RATE, vatBreakdown, vatSplit, type VatRow } from './vat';
 
 /*
  * The receipt of a ticket, as data: what is printed, with no layout. Every way of printing (the
@@ -36,30 +37,67 @@ export type PaperWidth = (typeof PAPER_WIDTHS)[number];
 
 export interface ReceiptLine {
   name: string;
+  /** The product's reference; empty when it has none. */
+  sku: string;
   quantity: number;
+  /** VAT included, like every amount of a line but `vatCents`. */
   unitPriceCents: number;
+  /** The VAT rate, as a whole percentage. */
+  vatRate: number;
+  /** The VAT inside `totalCents`. */
+  vatCents: number;
   totalCents: number;
+}
+
+/** Who the receipt is made out to, when the customer asked for an invoice. */
+export interface ReceiptCustomer {
+  name: string;
+  taxId: string;
+  address: string;
 }
 
 export interface Receipt {
   shop: ReceiptShop;
   number: number;
-  /** ISO instant; the printer formats it in the app's time zone. */
+  /** The issue date: an ISO instant the printer formats in the app's time zone. */
   createdAt: string;
   lines: ReceiptLine[];
   /** Units over every line. */
   units: number;
+  /** Base and VAT by rate, highest rate first; they add up to the total. */
+  vat: VatRow[];
+  /** The total before VAT. */
+  baseCents: number;
+  vatCents: number;
   totalCents: number;
+  /** `null` on a plain receipt. */
+  customer: ReceiptCustomer | null;
+}
+
+/** "000042": the ticket number as it is printed, padded so the numbers line up and sort. */
+export function ticketNumberLabel(number: number): string {
+  return String(number).padStart(6, '0');
 }
 
 /** The receipt of a ticket: the shop's texts trimmed, each line with its own total. */
 export function buildReceipt(ticket: Ticket, shop: ReceiptShop): Receipt {
-  const lines = ticket.lines.map((line) => ({
-    name: line.name.trim(),
-    quantity: line.quantity,
-    unitPriceCents: line.unitPriceCents,
-    totalCents: line.quantity * line.unitPriceCents,
-  }));
+  const lines = ticket.lines.map((line) => {
+    const totalCents = line.quantity * line.unitPriceCents;
+    const vatRate = line.vatRate ?? DEFAULT_VAT_RATE;
+    return {
+      name: line.name.trim(),
+      sku: line.sku?.trim() ?? '',
+      quantity: line.quantity,
+      unitPriceCents: line.unitPriceCents,
+      vatRate,
+      vatCents: vatSplit(totalCents, vatRate).vatCents,
+      totalCents,
+    };
+  });
+  const vat = vatBreakdown(
+    lines.map((line) => ({ rate: line.vatRate, grossCents: line.totalCents })),
+  );
+  const { customer } = ticket;
   return {
     shop: {
       logo: LOGO_PATTERN.test(shop.logo) ? shop.logo : '',
@@ -72,6 +110,16 @@ export function buildReceipt(ticket: Ticket, shop: ReceiptShop): Receipt {
     createdAt: ticket.createdAt,
     lines,
     units: lines.reduce((sum, line) => sum + line.quantity, 0),
+    vat,
+    baseCents: vat.reduce((sum, row) => sum + row.baseCents, 0),
+    vatCents: vat.reduce((sum, row) => sum + row.vatCents, 0),
     totalCents: ticket.totalCents,
+    customer: customer
+      ? {
+          name: customer.name.trim(),
+          taxId: customer.taxId.trim(),
+          address: customer.address.trim(),
+        }
+      : null,
   };
 }

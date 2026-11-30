@@ -1,9 +1,12 @@
 import {
   CreateTicketSchema,
   DEFAULT_TIME_ZONE,
+  DEFAULT_VAT_RATE,
   DateOnlySchema,
+  ObjectIdString,
   ProductSalesSchema,
   TicketSchema,
+  UpdateTicketSchema,
   addDays,
   startOfDayIn,
   type Ticket,
@@ -24,6 +27,7 @@ function toTicket(doc: TicketDoc): Ticket {
     number: doc.number,
     lines: doc.lines.map((line) => ({ ...line, productId: line.productId.toHexString() })),
     totalCents: doc.totalCents,
+    ...(doc.customer && { customer: doc.customer }),
     createdAt: doc.createdAt.toISOString(),
   };
 }
@@ -33,28 +37,33 @@ export const salesRoutes: FastifyPluginAsyncZod = async (app) => {
 
   /**
    * Newest first. `from` and `to` are calendar days in the app's time zone, both included; either
-   * can be left out.
+   * can be left out. `invoice=true` keeps the tickets made out to a customer. The screen asks for
+   * the newest 200; an export asks for up to 5000 of a range.
    */
   app.get(
     '/tickets',
     {
       schema: {
         querystring: z.object({
-          limit: z.coerce.number().int().min(1).max(200).default(50),
+          limit: z.coerce.number().int().min(1).max(5000).default(50),
           from: DateOnlySchema.optional(),
           to: DateOnlySchema.optional(),
+          invoice: z.enum(['true', 'false']).optional(),
         }),
         response: { 200: z.array(TicketSchema) },
       },
     },
     async (request) => {
-      const { limit, from, to } = request.query;
+      const { limit, from, to, invoice } = request.query;
       const createdAt = {
         ...(from && { $gte: startOfDayIn(from, DEFAULT_TIME_ZONE) }),
         ...(to && { $lt: startOfDayIn(addDays(to, 1), DEFAULT_TIME_ZONE) }),
       };
       const docs = await c.tickets
-        .find(from || to ? { createdAt } : {})
+        .find({
+          ...((from || to) && { createdAt }),
+          ...(invoice && { customer: { $exists: invoice === 'true' } }),
+        })
         .sort({ number: -1 })
         .limit(limit)
         .toArray();
@@ -87,9 +96,11 @@ export const salesRoutes: FastifyPluginAsyncZod = async (app) => {
         return {
           productId: product._id,
           name: product.name,
+          ...(product.sku !== undefined && { sku: product.sku }),
           quantity,
           unitPriceCents: product.priceCents,
           unitCostCents: product.costCents ?? 0,
+          vatRate: product.vatRate ?? DEFAULT_VAT_RATE,
         };
       });
 
@@ -126,6 +137,7 @@ export const salesRoutes: FastifyPluginAsyncZod = async (app) => {
             number: (last?.number ?? 0) + 1,
             lines,
             totalCents,
+            ...(request.body.customer && { customer: request.body.customer }),
             createdAt: now,
           };
           try {
@@ -139,6 +151,31 @@ export const salesRoutes: FastifyPluginAsyncZod = async (app) => {
         await putBack();
         throw error;
       }
+    },
+  );
+
+  /**
+   * Makes a ticket out to a customer who asks for an invoice afterwards, or takes the customer
+   * off with `null`. Nothing else of a ticket can change.
+   */
+  app.patch(
+    '/tickets/:id',
+    {
+      schema: {
+        params: z.object({ id: ObjectIdString }),
+        body: UpdateTicketSchema,
+        response: { 200: TicketSchema },
+      },
+    },
+    async (request) => {
+      const { customer } = request.body;
+      const doc = await c.tickets.findOneAndUpdate(
+        { _id: new ObjectId(request.params.id) },
+        customer ? { $set: { customer } } : { $unset: { customer: '' } },
+        { returnDocument: 'after' },
+      );
+      if (!doc) throw new ApiError(404, 'not_found', 'El ticket no existe');
+      return toTicket(doc);
     },
   );
 

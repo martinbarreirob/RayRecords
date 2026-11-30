@@ -4,6 +4,7 @@ import {
   DEFAULT_CATEGORY_ICON,
   DEFAULT_CATEGORY_ICON_COLOR,
 } from '../category-look';
+import { DEFAULT_VAT_RATE, isVatRate } from '../vat';
 import { Cents, IsoDateTime, ObjectIdString } from './common';
 import { CategoryIconSchema, CategoryNameSchema, HexColorSchema } from './look';
 
@@ -44,6 +45,9 @@ export type UpdateStockCategory = z.infer<typeof UpdateStockCategorySchema>;
 
 const Quantity = z.number().int().nonnegative().max(1_000_000);
 
+/** One of `VAT_RATES`, as a whole percentage. */
+export const VatRateSchema = z.number().refine(isVatRate, 'Invalid VAT rate');
+
 export const ProductSchema = z.object({
   id: ObjectIdString,
   name: z.string().trim().min(1).max(120),
@@ -51,13 +55,17 @@ export const ProductSchema = z.object({
   sku: z.string().trim().min(1).max(40).optional(),
   /** `null` when the product has no category. */
   categoryId: ObjectIdString.nullable(),
+  /** Who it is bought from; `null` when it is not known. */
+  manufacturerId: ObjectIdString.nullable(),
   quantity: Quantity,
   /** At or below this quantity the product counts as low on stock; 0 turns the warning off. */
   minQuantity: Quantity,
-  /** Unit price: what a customer pays. */
+  /** Unit price: what a customer pays, VAT included. */
   priceCents: Cents.nonnegative(),
-  /** Unit cost: what one unit costs the business. 0 when it is not known. */
+  /** Unit cost: what one unit costs the business, before VAT. 0 when it is not known. */
   costCents: Cents.nonnegative(),
+  /** The VAT inside the price and on top of the cost, as a whole percentage. */
+  vatRate: VatRateSchema,
   notes: z.string().trim().min(1).max(500).optional(),
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
@@ -68,10 +76,12 @@ export const CreateProductSchema = z.object({
   name: ProductSchema.shape.name,
   sku: ProductSchema.shape.sku,
   categoryId: ObjectIdString.nullable().default(null),
+  manufacturerId: ObjectIdString.nullable().default(null),
   quantity: Quantity.default(0),
   minQuantity: Quantity.default(0),
   priceCents: Cents.nonnegative().default(0),
   costCents: Cents.nonnegative().default(0),
+  vatRate: VatRateSchema.default(DEFAULT_VAT_RATE),
   notes: ProductSchema.shape.notes,
 });
 export type CreateProduct = z.input<typeof CreateProductSchema>;
@@ -81,10 +91,12 @@ export const UpdateProductSchema = z.object({
   name: ProductSchema.shape.name.optional(),
   sku: z.string().trim().min(1).max(40).nullable().optional(),
   categoryId: ObjectIdString.nullable().optional(),
+  manufacturerId: ObjectIdString.nullable().optional(),
   quantity: Quantity.optional(),
   minQuantity: Quantity.optional(),
   priceCents: Cents.nonnegative().optional(),
   costCents: Cents.nonnegative().optional(),
+  vatRate: VatRateSchema.optional(),
   notes: z.string().trim().min(1).max(500).nullable().optional(),
 });
 export type UpdateProduct = z.infer<typeof UpdateProductSchema>;

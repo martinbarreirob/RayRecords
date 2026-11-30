@@ -79,7 +79,7 @@ describe('App', () => {
     const el = fixture.nativeElement as HTMLElement;
 
     const links = [...el.querySelectorAll('header nav a')].map((a) => a.textContent?.trim());
-    expect(links).toEqual(['Dashboard', 'Stock', 'Ventas', 'Tickets']);
+    expect(links).toEqual(['Dashboard', 'Stock', 'Ventas', 'Tickets', 'Compras', 'Proveedores']);
     const tabs = [...el.querySelectorAll('header .areas a')];
     expect(tabs[1]?.getAttribute('aria-current')).toBe('true');
   });

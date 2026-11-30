@@ -19,17 +19,21 @@ import type {
   CreateAccount,
   CreateItem,
   CreateList,
+  CreateManufacturer,
   CreateProduct,
+  CreatePurchase,
   CreateRule,
   CreateStockCategory,
   CreateTicket,
   Dashboard,
+  DashboardLayout,
   ImportBatch,
   ImportResult,
   Item,
   List,
   ListsLayout,
   LoginInput,
+  Manufacturer,
   MonthlyCategoryTotal,
   CreateNoteCard,
   CreateNoteGroup,
@@ -40,6 +44,7 @@ import type {
   NoteGroup,
   Product,
   ProductSales,
+  Purchase,
   SetTransactionCategory,
   StockCategory,
   Ticket,
@@ -49,17 +54,19 @@ import type {
   UpdateAccount,
   UpdateItem,
   UpdateList,
+  UpdateManufacturer,
   UpdateNoteCard,
   UpdateNoteGroup,
   UpdateProduct,
   UpdateRule,
   UpdateCategory,
   UpdateStockCategory,
+  UpdateTicket,
   UpdateUser,
   User,
 } from '@rayrecords/shared';
 import { map, type Observable } from 'rxjs';
-import { ApiClient, type ItemFilters, type TicketsQuery } from './api-client';
+import { ApiClient, type ItemFilters, type PurchasesQuery, type TicketsQuery } from './api-client';
 
 /**
  * Implementation against the real API. Types come from `@rayrecords/shared`; the server validates
@@ -360,6 +367,50 @@ export class HttpApiClient extends ApiClient {
       if (value !== undefined && value !== '') params = params.set(key, String(value));
     }
     return this.http.get<Ticket[]>('/api/tickets', { params });
+  }
+
+  override updateTicket(id: string, input: UpdateTicket): Observable<Ticket> {
+    return this.http.patch<Ticket>(`/api/tickets/${id}`, input);
+  }
+
+  override manufacturers(): Observable<Manufacturer[]> {
+    return this.http.get<Manufacturer[]>('/api/manufacturers');
+  }
+
+  override createManufacturer(input: CreateManufacturer): Observable<Manufacturer> {
+    return this.http.post<Manufacturer>('/api/manufacturers', input);
+  }
+
+  override updateManufacturer(id: string, input: UpdateManufacturer): Observable<Manufacturer> {
+    return this.http.patch<Manufacturer>(`/api/manufacturers/${id}`, input);
+  }
+
+  override deleteManufacturer(id: string): Observable<void> {
+    return this.http.delete<null>(`/api/manufacturers/${id}`).pipe(map(() => undefined));
+  }
+
+  override purchases(query: PurchasesQuery = {}): Observable<Purchase[]> {
+    let params = new HttpParams();
+    for (const [key, value] of Object.entries(query)) {
+      if (value !== undefined && value !== '') params = params.set(key, String(value));
+    }
+    return this.http.get<Purchase[]>('/api/purchases', { params });
+  }
+
+  override createPurchase(input: CreatePurchase): Observable<Purchase> {
+    return this.http.post<Purchase>('/api/purchases', input);
+  }
+
+  override deletePurchase(id: string): Observable<void> {
+    return this.http.delete<null>(`/api/purchases/${id}`).pipe(map(() => undefined));
+  }
+
+  override dashboardLayout(): Observable<DashboardLayout> {
+    return this.http.get<DashboardLayout>('/api/dashboard/layout');
+  }
+
+  override saveDashboardLayout(layout: DashboardLayout): Observable<DashboardLayout> {
+    return this.http.put<DashboardLayout>('/api/dashboard/layout', layout);
   }
 
   override dashboard(days: number): Observable<Dashboard> {

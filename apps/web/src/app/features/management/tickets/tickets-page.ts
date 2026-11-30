@@ -11,19 +11,37 @@ import {
 import { NgTemplateOutlet } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { BottomSheet } from '../../../core/ui/bottom-sheet';
-import { DEFAULT_TIME_ZONE, todayIn, type Ticket } from '@rayrecords/shared';
+import {
+  DEFAULT_TIME_ZONE,
+  EMPTY_SHOP,
+  buildReceipt,
+  ticketNumberLabel,
+  todayIn,
+  type Ticket,
+  type TicketCustomer,
+} from '@rayrecords/shared';
 import type { Subscription } from 'rxjs';
 import { ApiClient } from '../../../core/api/api-client';
 import { apiErrorMessage } from '../../../core/api/errors';
 import { formatCents } from '../../../core/format';
 import { DateField } from '../../../core/ui/date-field';
 import { PageHeader } from '../../../core/ui/page-header';
+import { downloadText } from '../../../core/text-export';
+import { Dropdown } from '../../../core/ui/dropdown';
+import { TicketCustomerDialog } from './ticket-customer-dialog';
 import {
   ALL_DATES,
+  EXPORT_LIMIT,
+  INVOICE_CHOICES,
   RANGE_PRESETS,
   TICKETS_LIMIT,
   filterTickets,
+  invoiceParam,
   isRangeActive,
+  ticketLinesToCsv,
+  ticketsFileName,
+  ticketsToCsv,
+  type InvoiceFilter,
   orderedRange,
   presetOf,
   presetRange,
@@ -59,6 +77,8 @@ import { PrintSettingsDialog } from './print-settings-dialog';
     DateField,
     PrintSettingsDialog,
     ConfirmDialogModule,
+    Dropdown,
+    TicketCustomerDialog,
   ],
   providers: [ConfirmationService],
   host: {
@@ -75,6 +95,25 @@ import { PrintSettingsDialog } from './print-settings-dialog';
       [hideEyebrowOnMobile]="true"
       [stretchActions]="true"
     >
+      <app-dropdown class="export" label="Exportar los tickets">
+        <app-icon trigger name="download" />
+        <span trigger>{{ exporting() ? 'Exportando…' : 'Exportar' }}</span>
+        <div panel class="dd-menu" role="menu" aria-label="Exportar">
+          <p class="dd-note">Se exporta lo que dejan la búsqueda y los filtros.</p>
+          <button
+            type="button"
+            data-pick
+            role="menuitem"
+            class="dd-opt"
+            (click)="export('tickets')"
+          >
+            <app-icon name="file" /> Tickets (CSV)
+          </button>
+          <button type="button" data-pick role="menuitem" class="dd-opt" (click)="export('lineas')">
+            <app-icon name="table" /> Líneas con IVA (CSV)
+          </button>
+        </div>
+      </app-dropdown>
       <button type="button" class="btn edit-receipt" (click)="settingsOpen.set(true)">
         <app-icon name="pencil" />
         Formato de ticket
@@ -104,17 +143,17 @@ import { PrintSettingsDialog } from './print-settings-dialog';
         class="btn filters-toggle"
         aria-controls="tickets-filters"
         [attr.aria-expanded]="filtersOpen()"
-        [attr.aria-label]="rangeActive() ? 'Filtros (1 activo)' : 'Filtros'"
+        [attr.aria-label]="filterCount() ? 'Filtros (' + filterCount() + ' activos)' : 'Filtros'"
         (click)="filtersOpen.set(!filtersOpen())"
       >
         <app-icon name="adjustments-horizontal" />
         <span class="label">Filtros</span>
-        @if (rangeActive()) {
-          <span class="badge accent">1</span>
+        @if (filterCount(); as count) {
+          <span class="badge accent">{{ count }}</span>
         }
         <app-icon class="caret" [name]="!filtersOpen() ? 'chevron-down' : 'chevron-up'" />
       </button>
-      @if (rangeActive() || query()) {
+      @if (filterCount() || query()) {
         <button type="button" class="btn ghost clear-toolbar" (click)="clearFilters()">
           Quitar filtros
         </button>
@@ -161,7 +200,21 @@ import { PrintSettingsDialog } from './print-settings-dialog';
           (valueChange)="setRange({ from: range().from, to: $event })"
         />
       </div>
-      @if (rangeActive() || query()) {
+      <div class="field">
+        <span id="tickets-filter-invoice">Factura</span>
+        <div class="segmented" role="group" aria-labelledby="tickets-filter-invoice">
+          @for (choice of invoiceChoices; track choice.id) {
+            <button
+              type="button"
+              [attr.aria-pressed]="invoice() === choice.id"
+              (click)="setInvoice(choice.id)"
+            >
+              {{ choice.label }}
+            </button>
+          }
+        </div>
+      </div>
+      @if (filterCount() || query()) {
         <button type="button" class="btn ghost clear-panel" (click)="clearFilters()">
           Quitar filtros
         </button>
@@ -201,7 +254,14 @@ import { PrintSettingsDialog } from './print-settings-dialog';
                       #{{ row.number }}
                     </button>
                   </td>
-                  <td class="c-when">{{ row.when }}</td>
+                  <td class="c-when">
+                    {{ row.when }}
+                    @if (row.customer) {
+                      <span class="badge" [title]="'Factura a nombre de ' + row.customer.name">
+                        Factura
+                      </span>
+                    }
+                  </td>
                   <td class="num c-units">{{ row.units }}</td>
                   <td class="num c-total">{{ money(row.totalCents) }}</td>
                 </tr>
@@ -212,9 +272,9 @@ import { PrintSettingsDialog } from './print-settings-dialog';
             <p class="capped muted">Se muestran los {{ limit }} tickets más recientes.</p>
           }
           <p class="summary muted" aria-live="polite">{{ shownLabel() }}</p>
-        } @else if (!rows().length && rangeActive()) {
+        } @else if (!rows().length && filterCount()) {
           <p class="empty">
-            No hay tickets en esas fechas.
+            No hay tickets con esos filtros.
             <button type="button" class="btn sm" (click)="clearFilters()">Quitar filtros</button>
           </p>
         } @else if (!rows().length) {
@@ -248,6 +308,10 @@ import { PrintSettingsDialog } from './print-settings-dialog';
             <div class="receipt-sheet">
               <ng-container *ngTemplateOutlet="lines; context: { $implicit: ticket }" />
               <div class="sheet-actions">
+                <button type="button" class="btn" (click)="customerOpen.set(true)">
+                  <app-icon name="file-invoice" />
+                  {{ ticket.customer ? 'Datos de factura' : 'Pide factura' }}
+                </button>
                 <button type="button" class="btn" (click)="printer.print(ticket)">
                   <app-icon name="printer" />
                   Imprimir
@@ -260,12 +324,18 @@ import { PrintSettingsDialog } from './print-settings-dialog';
         <aside class="receipt" aria-live="polite" aria-label="Ticket seleccionado">
           @if (selected(); as ticket) {
             <header class="receipt-head">
-              <h2>Ticket n.º {{ ticket.number }}</h2>
-              <span class="muted">{{ ticket.when }}</span>
-              <button type="button" class="btn sm print" (click)="printer.print(ticket)">
-                <app-icon name="printer" />
-                Imprimir
-              </button>
+              <h2>Ticket n.º {{ numberLabel(ticket.number) }}</h2>
+              <span class="muted">Fecha de expedición: {{ ticket.when }}</span>
+              <span class="head-actions">
+                <button type="button" class="btn sm" (click)="customerOpen.set(true)">
+                  <app-icon name="file-invoice" />
+                  {{ ticket.customer ? 'Datos de factura' : 'Pide factura' }}
+                </button>
+                <button type="button" class="btn sm" (click)="printer.print(ticket)">
+                  <app-icon name="printer" />
+                  Imprimir
+                </button>
+              </span>
             </header>
             <ng-container *ngTemplateOutlet="lines; context: { $implicit: ticket }" />
           } @else if (!loading()) {
@@ -276,28 +346,71 @@ import { PrintSettingsDialog } from './print-settings-dialog';
     </div>
 
     <ng-template #lines let-ticket>
+      @let receipt = detail();
+      @if (ticket.customer; as customer) {
+        <div class="customer">
+          <span class="muted">Cliente</span>
+          <strong>{{ customer.name }}</strong>
+          <span>NIF {{ customer.taxId }}</span>
+          <span>{{ customer.address }}</span>
+        </div>
+      }
       <ul class="lines">
-        @for (line of ticket.lines; track line.productId) {
+        @for (line of receipt?.lines ?? []; track $index) {
           <li>
             <span class="line-qty num">{{ line.quantity }} ×</span>
             <span class="line-name">
               {{ line.name }}
-              <small class="muted num">{{ money(line.unitPriceCents) }} / ud.</small>
+              @if (line.sku) {
+                <small class="muted">Ref. {{ line.sku }}</small>
+              }
+              <small class="muted num">
+                {{ money(line.unitPriceCents) }} / ud. · IVA {{ line.vatRate }} %:
+                {{ money(line.vatCents) }}
+              </small>
             </span>
-            <span class="line-total num">
-              {{ money(line.quantity * line.unitPriceCents) }}
-            </span>
+            <span class="line-total num">{{ money(line.totalCents) }}</span>
           </li>
         }
       </ul>
       <footer class="receipt-foot">
-        <span class="muted">{{ units(ticket.units) }}</span>
-        <span class="total">
-          Total <strong class="num">{{ money(ticket.totalCents) }}</strong>
-        </span>
+        <table class="vat" aria-label="Desglose del IVA">
+          <thead>
+            <tr>
+              <th scope="col">IVA</th>
+              <th scope="col" class="num">Base</th>
+              <th scope="col" class="num">Cuota</th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (row of receipt?.vat ?? []; track row.rate) {
+              <tr>
+                <td>{{ row.rate }} %</td>
+                <td class="num">{{ money(row.baseCents) }}</td>
+                <td class="num">{{ money(row.vatCents) }}</td>
+              </tr>
+            }
+          </tbody>
+        </table>
+        <div class="foot-total">
+          <span class="muted">{{ units(ticket.units) }} · IVA incluido</span>
+          <span class="total">
+            Total <strong class="num">{{ money(ticket.totalCents) }}</strong>
+          </span>
+        </div>
       </footer>
     </ng-template>
 
+    <app-ticket-customer-dialog
+      [open]="customerOpen()"
+      [customer]="selected()?.customer ?? null"
+      [removable]="!!selected()?.customer"
+      [saving]="customerSaving()"
+      [error]="customerError()"
+      (confirmed)="saveCustomer($event)"
+      (removed)="saveCustomer(null)"
+      (closed)="customerOpen.set(false)"
+    />
     <app-print-settings-dialog [open]="settingsOpen()" (closed)="settingsOpen.set(false)" />
     <p-confirmdialog />
   `,
@@ -310,10 +423,19 @@ export class TicketsPage {
 
   /** Query parameter: the ticket to open. */
   readonly ticket = input<string>();
+  /** Query parameter: what to search for (the dashboard links here with a product's name). */
+  readonly buscar = input<string>();
 
   protected readonly money = formatCents;
   protected readonly units = unitsLabel;
+  protected readonly numberLabel = ticketNumberLabel;
   protected readonly limit = TICKETS_LIMIT;
+  protected readonly invoiceChoices = INVOICE_CHOICES;
+  protected readonly invoice = signal<InvoiceFilter>('all');
+  protected readonly exporting = signal(false);
+  protected readonly customerOpen = signal(false);
+  protected readonly customerSaving = signal(false);
+  protected readonly customerError = signal('');
   protected readonly ghostRows = [92, 84, 96, 78, 88, 82];
 
   private readonly tickets = signal<Ticket[]>([]);
@@ -324,6 +446,10 @@ export class TicketsPage {
   protected readonly today = todayIn(DEFAULT_TIME_ZONE);
   protected readonly range = signal<DateRange>(ALL_DATES);
   protected readonly rangeActive = computed(() => isRangeActive(this.range()));
+  /** How many filters of the folding panel are on (the search box is not one of them). */
+  protected readonly filterCount = computed(
+    () => Number(this.rangeActive()) + Number(this.invoice() !== 'all'),
+  );
   protected readonly activePreset = computed(() => presetOf(this.range(), this.today));
   protected readonly filtersOpen = signal(false);
   private request: Subscription | undefined;
@@ -340,6 +466,12 @@ export class TicketsPage {
     return visible.find((row) => row.id === wanted) ?? visible[0];
   });
 
+  /** The chosen ticket as a receipt: each line with its VAT, and the base and VAT of each rate. */
+  protected readonly detail = computed(() => {
+    const ticket = this.selected();
+    return ticket ? buildReceipt(ticket, EMPTY_SHOP) : null;
+  });
+
   protected readonly shownLabel = computed(() => {
     if (this.loading() && !this.rows().length) return '';
     const visible = this.visible();
@@ -353,6 +485,10 @@ export class TicketsPage {
 
   constructor() {
     this.load();
+    effect(() => {
+      const search = this.buscar();
+      if (search) untracked(() => this.query.set(search));
+    });
     // Leaving the phone layout drops the sheet.
     effect(() => {
       if (!this.phone()) untracked(() => this.sheetOpen.set(false));
@@ -388,7 +524,12 @@ export class TicketsPage {
     this.request?.unsubscribe();
     this.loading.set(true);
     this.request = this.api
-      .tickets({ limit: TICKETS_LIMIT, ...(from && { from }), ...(to && { to }) })
+      .tickets({
+        limit: TICKETS_LIMIT,
+        ...(from && { from }),
+        ...(to && { to }),
+        ...invoiceParam(this.invoice()),
+      })
       .subscribe({
         next: (tickets) => {
           this.tickets.set(tickets);
@@ -428,9 +569,71 @@ export class TicketsPage {
     this.setRange(presetRange(preset, this.today));
   }
 
+  protected setInvoice(value: InvoiceFilter): void {
+    if (value === this.invoice()) return;
+    this.invoice.set(value);
+    this.load();
+  }
+
   protected clearFilters(): void {
     this.query.set('');
+    const reload = this.invoice() !== 'all' && !this.rangeActive();
+    this.invoice.set('all');
     this.setRange(ALL_DATES);
+    // `setRange` only reloads when the range changes.
+    if (reload) this.load();
+  }
+
+  /**
+   * Downloads what the filters and the search leave, as one row per ticket or one per line sold.
+   * It asks the server again, for every ticket of the range and not just the newest on screen.
+   */
+  protected export(kind: 'tickets' | 'lineas'): void {
+    if (this.exporting()) return;
+    const range = this.range();
+    this.exporting.set(true);
+    this.api
+      .tickets({
+        limit: EXPORT_LIMIT,
+        ...(range.from && { from: range.from }),
+        ...(range.to && { to: range.to }),
+        ...invoiceParam(this.invoice()),
+      })
+      .subscribe({
+        next: (tickets) => {
+          this.exporting.set(false);
+          // Oldest first: the order of the numbers, the way a ledger reads.
+          const chosen = filterTickets(tickets, this.query()).reverse();
+          const csv = kind === 'tickets' ? ticketsToCsv(chosen) : ticketLinesToCsv(chosen);
+          // The mark at the start makes spreadsheets read the accents right.
+          downloadText(ticketsFileName(kind, range, this.today), `\uFEFF${csv}`, 'text/csv');
+          this.error.set('');
+        },
+        error: (error: unknown) => {
+          this.exporting.set(false);
+          this.error.set(apiErrorMessage(error));
+        },
+      });
+  }
+
+  /** Makes the chosen ticket out to a customer, or takes the customer off with `null`. */
+  protected saveCustomer(customer: TicketCustomer | null): void {
+    const ticket = this.selected();
+    if (!ticket || this.customerSaving()) return;
+    this.customerSaving.set(true);
+    this.customerError.set('');
+    this.api.updateTicket(ticket.id, { customer }).subscribe({
+      next: (saved) => {
+        this.customerSaving.set(false);
+        this.customerOpen.set(false);
+        this.pickedId.set(saved.id);
+        this.tickets.update((tickets) => tickets.map((t) => (t.id === saved.id ? saved : t)));
+      },
+      error: (error: unknown) => {
+        this.customerSaving.set(false);
+        this.customerError.set(apiErrorMessage(error));
+      },
+    });
   }
 
   protected select(row: TicketRow): void {

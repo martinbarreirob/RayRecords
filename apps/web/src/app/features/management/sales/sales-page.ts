@@ -12,7 +12,8 @@ import {
   viewChild,
 } from '@angular/core';
 import { RouterLink } from '@angular/router';
-import type { Product, ProductSales, StockCategory } from '@rayrecords/shared';
+import type { Product, ProductSales, StockCategory, TicketCustomer } from '@rayrecords/shared';
+import { TicketCustomerDialog } from '../tickets/ticket-customer-dialog';
 import { forkJoin } from 'rxjs';
 import { ApiClient } from '../../../core/api/api-client';
 import { apiErrorMessage } from '../../../core/api/errors';
@@ -61,7 +62,15 @@ function clamp(value: number, min: number, max: number): number {
  */
 @Component({
   selector: 'app-sales-page',
-  imports: [Icon, RouterLink, AddButton, PageHeader, ScrollFade, CategoryBadge],
+  imports: [
+    Icon,
+    RouterLink,
+    AddButton,
+    PageHeader,
+    ScrollFade,
+    CategoryBadge,
+    TicketCustomerDialog,
+  ],
   host: {
     class: 'page',
     '[style.--sales-top]': 'top() + "px"',
@@ -336,9 +345,18 @@ function clamp(value: number, min: number, max: number): number {
 
           <footer class="cart-foot">
             <div class="cart-total">
-              <span>Total</span>
+              <span>Total <small class="muted">IVA incluido</small></span>
               <strong class="num">{{ money(total().totalCents) }}</strong>
             </div>
+            <label class="invoice-check">
+              <input
+                type="checkbox"
+                [checked]="wantsInvoice()"
+                [disabled]="saving()"
+                (change)="wantsInvoice.set($any($event.target).checked)"
+              />
+              El cliente pide factura
+            </label>
             <div class="foot-actions">
               <!-- Phone only: "Vaciar" leaves the header and sits small at the left of the print button. -->
               @if (rows().length) {
@@ -365,6 +383,15 @@ function clamp(value: number, min: number, max: number): number {
         </div>
       </aside>
     </div>
+
+    <app-ticket-customer-dialog
+      [open]="customerOpen()"
+      confirmLabel="Imprimir ticket"
+      [saving]="saving()"
+      [error]="customerOpen() ? error() : ''"
+      (confirmed)="generateTicket($event)"
+      (closed)="customerOpen.set(false)"
+    />
   `,
 })
 export class SalesPage {
@@ -372,6 +399,9 @@ export class SalesPage {
   private readonly printer = inject(TicketPrinter);
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   protected readonly cart = inject(CartStore);
+  /** The customer wants the ticket made out to them: their data is asked for before printing. */
+  protected readonly wantsInvoice = signal(false);
+  protected readonly customerOpen = signal(false);
   protected readonly stockSearch = inject(StockSearchService);
 
   protected readonly money = formatCents;
@@ -651,19 +681,28 @@ export class SalesPage {
 
   // Ticket
 
-  protected generateTicket(): void {
+  /** With "El cliente pide factura" ticked, the customer's data is asked for first. */
+  protected generateTicket(customer?: TicketCustomer): void {
     const rows = this.rows();
     if (!rows.length || this.saving()) return;
+    if (this.wantsInvoice() && !customer) {
+      this.error.set('');
+      this.customerOpen.set(true);
+      return;
+    }
     this.error.set('');
     this.printed.set(null);
     this.saving.set(true);
     this.api
       .createTicket({
         lines: rows.map(({ productId, quantity }) => ({ productId, quantity })),
+        ...(customer && { customer }),
       })
       .subscribe({
         next: (ticket) => {
           this.saving.set(false);
+          this.customerOpen.set(false);
+          this.wantsInvoice.set(false);
           this.cart.clear();
           this.closeSheet();
           this.printer.print(ticket);

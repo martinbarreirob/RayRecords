@@ -1,12 +1,13 @@
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
-import type { Dashboard, StockCategory } from '@rayrecords/shared';
+import type { Dashboard, DashboardLayout, Manufacturer, StockCategory } from '@rayrecords/shared';
 import { NEVER, of, throwError } from 'rxjs';
 import { describe, expect, it, vi } from 'vitest';
 import { ApiClient } from '../../../core/api/api-client';
 import { DashboardPage } from './dashboard-page';
 
 const DRINKS = 'a'.repeat(24);
+const MAKER = '9'.repeat(24);
 const categories: StockCategory[] = [
   {
     id: DRINKS,
@@ -18,17 +19,26 @@ const categories: StockCategory[] = [
   },
 ];
 
+const manufacturers: Manufacturer[] = [
+  {
+    id: MAKER,
+    name: 'Textil Norte',
+    createdAt: '2026-11-01T00:00:00.000Z',
+    updatedAt: '2026-11-01T00:00:00.000Z',
+  },
+];
+
 const dashboard: Dashboard = {
   from: '2026-11-17',
   to: '2026-11-19',
   days: [
-    { date: '2026-11-17', totalCents: 1000, costCents: 400, tickets: 1, units: 2 },
-    { date: '2026-11-18', totalCents: 4000, costCents: 1500, tickets: 2, units: 5 },
-    { date: '2026-11-19', totalCents: 0, costCents: 0, tickets: 0, units: 0 },
+    { date: '2026-11-17', totalCents: 1000, vatCents: 0, costCents: 400, tickets: 1, units: 2 },
+    { date: '2026-11-18', totalCents: 4000, vatCents: 0, costCents: 1500, tickets: 2, units: 5 },
+    { date: '2026-11-19', totalCents: 0, vatCents: 0, costCents: 0, tickets: 0, units: 0 },
   ],
-  totals: { totalCents: 5000, costCents: 1900, tickets: 3, units: 7 },
-  previous: { totalCents: 4000, costCents: 2000, tickets: 2, units: 4 },
-  today: { totalCents: 0, costCents: 0, tickets: 0, units: 0 },
+  totals: { totalCents: 5000, vatCents: 0, costCents: 1900, tickets: 3, units: 7 },
+  previous: { totalCents: 4000, vatCents: 0, costCents: 2000, tickets: 2, units: 4 },
+  today: { totalCents: 0, vatCents: 0, costCents: 0, tickets: 0, units: 0 },
   topProducts: [
     { productId: 'b'.repeat(24), name: 'Agua', categoryId: DRINKS, units: 5, totalCents: 300 },
     { productId: 'c'.repeat(24), name: 'Café', categoryId: null, units: 2, totalCents: 700 },
@@ -37,6 +47,12 @@ const dashboard: Dashboard = {
     { categoryId: DRINKS, units: 6, totalCents: 4500 },
     { categoryId: null, units: 1, totalCents: 500 },
   ],
+  manufacturers: [
+    { manufacturerId: MAKER, units: 5, totalCents: 4200 },
+    { manufacturerId: null, units: 2, totalCents: 800 },
+  ],
+  purchases: { count: 2, units: 30, totalCents: 36_300 },
+  lowStock: [{ id: 'd'.repeat(24), name: 'Pilas', quantity: 0, minQuantity: 2 }],
   stock: {
     products: 10,
     units: 120,
@@ -64,25 +80,38 @@ const dashboard: Dashboard = {
 
 const blank: Dashboard = {
   ...dashboard,
-  totals: { totalCents: 0, costCents: 0, tickets: 0, units: 0 },
-  previous: { totalCents: 0, costCents: 0, tickets: 0, units: 0 },
+  totals: { totalCents: 0, vatCents: 0, costCents: 0, tickets: 0, units: 0 },
+  previous: { totalCents: 0, vatCents: 0, costCents: 0, tickets: 0, units: 0 },
   days: dashboard.days.map((day) => ({
     ...day,
     totalCents: 0,
+    vatCents: 0,
     costCents: 0,
     tickets: 0,
     units: 0,
   })),
   topProducts: [],
   categories: [],
+  manufacturers: [],
+  purchases: { count: 0, units: 0, totalCents: 0 },
+  lowStock: [],
   stock: { products: 0, units: 0, valueCents: 0, costValueCents: 0, ok: 0, low: 0, out: 0 },
   topStock: [],
   recentTickets: [],
 };
 
 describe('DashboardPage', () => {
-  function setup(load: (days: number) => unknown = () => of(dashboard)) {
-    const api = { dashboard: vi.fn(load), stockCategories: () => of(categories) };
+  function setup(
+    load: (days: number) => unknown = () => of(dashboard),
+    saved: DashboardLayout['tiles'] = [],
+  ) {
+    const api = {
+      dashboard: vi.fn(load),
+      stockCategories: () => of(categories),
+      manufacturers: () => of(manufacturers),
+      dashboardLayout: () => of<DashboardLayout>({ tiles: saved }),
+      saveDashboardLayout: vi.fn((layout: DashboardLayout) => of(layout)),
+    };
     TestBed.configureTestingModule({
       providers: [provideRouter([]), { provide: ApiClient, useValue: api }],
     });
@@ -166,7 +195,10 @@ describe('DashboardPage', () => {
   it('ranks best sellers and categories, the latter with their badge', () => {
     const { fixture } = setup();
     const [top, cats] = [...el(fixture).querySelectorAll('ol.rank')];
-    expect([...top!.querySelectorAll('li')].map((li) => squashed(li))).toEqual(['Agua5', 'Café2']);
+    expect([...top!.querySelectorAll('li')].map((li) => squashed(li))).toEqual([
+      'Agua5uds.',
+      'Café2uds.',
+    ]);
     const rows = [...cats!.querySelectorAll('li')];
     expect(text(rows[0])).toContain('Bebidas45,00');
     expect(rows[0]?.querySelector('app-category-badge')).not.toBeNull();
@@ -222,5 +254,68 @@ describe('DashboardPage', () => {
     const { fixture } = setup(() => throwError(() => new Error('sin conexión')));
     expect(el(fixture).querySelector('.alert[role="alert"]')).not.toBeNull();
     expect(el(fixture).querySelector('[role="status"]')).toBeNull();
+  });
+
+  it('ranks the sales by manufacturer and links each one to its stock', () => {
+    const { fixture } = setup();
+    const rows = [...el(fixture).querySelectorAll('.makers .rank li')];
+    expect(rows.map((row) => text(row.querySelector('.rank-label')))).toEqual([
+      'Textil Norte',
+      'Sin proveedor',
+    ]);
+    const link = rows[0]!.querySelector('a')!;
+    expect(link.getAttribute('href')).toContain('/gestion/stock');
+    expect(link.getAttribute('href')).toContain(`proveedor=${MAKER}`);
+    expect(link.getAttribute('href')).toContain('orden=vendidos');
+    expect(rows[1]!.querySelector('a')).toBeNull();
+  });
+
+  it('leads from the stock of the best sellers to the stock sorted by sales and to the tickets', () => {
+    const { fixture } = setup();
+    const head = el(fixture).querySelector('.stock .card-head a')!;
+    expect(head.getAttribute('href')).toBe('/gestion/stock?orden=vendidos');
+    const row = el(fixture).querySelector('.stock .stock-rank a')!;
+    expect(row.getAttribute('href')).toBe('/gestion/tickets?buscar=Agua');
+  });
+
+  it('shows the saved arrangement: only its widgets, in its order and at its sizes', () => {
+    const { fixture } = setup(undefined, [
+      { id: 'lowStock', w: 2, h: 2 },
+      { id: 'purchases', w: 1, h: 1 },
+    ]);
+    const cells = [...el(fixture).querySelectorAll<HTMLElement>('app-widget-grid .cell')];
+    expect(cells.map((cell) => cell.dataset['tile'])).toEqual(['lowStock', 'purchases']);
+    expect(cells[0]!.style.gridColumn).toContain('span 2');
+    expect(text(el(fixture).querySelector('.low'))).toContain('Pilas');
+    expect(squashed(cells[1])).toContain('363,00');
+    expect(el(fixture).querySelector('.daily')).toBeNull();
+  });
+
+  it('adds, removes and resets widgets while arranging, saving each change', () => {
+    const { fixture, api } = setup();
+    const button = (label: string) =>
+      [...el(fixture).querySelectorAll<HTMLButtonElement>('app-page-header button')].find((node) =>
+        text(node).includes(label),
+      );
+    expect(el(fixture).querySelector('.remove')).toBeNull();
+    button('Editar distribución')!.click();
+    fixture.detectChanges();
+
+    // Taking a widget off saves the arrangement without it.
+    el(fixture).querySelector<HTMLButtonElement>('[data-tile="today"] .remove')!.click();
+    fixture.detectChanges();
+    const saved = api.saveDashboardLayout.mock.calls.at(-1)![0];
+    expect(saved.tiles.map((tile) => tile.id)).not.toContain('today');
+    expect(el(fixture).querySelector('[data-tile="today"]')).toBeNull();
+
+    // With something saved the default can be brought back.
+    button('Restablecer')!.click();
+    fixture.detectChanges();
+    expect(api.saveDashboardLayout.mock.calls.at(-1)![0]).toEqual({ tiles: [] });
+    expect(el(fixture).querySelector('[data-tile="today"]')).not.toBeNull();
+
+    button('Hecho')!.click();
+    fixture.detectChanges();
+    expect(el(fixture).querySelector('.remove')).toBeNull();
   });
 });

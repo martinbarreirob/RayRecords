@@ -1,11 +1,25 @@
-import { addDays, todayIn, type Dashboard, type SalesTotals } from '@rayrecords/shared';
-import type { ProductDoc, TicketDoc } from '../../db/documents';
+import {
+  DEFAULT_VAT_RATE,
+  addDays,
+  todayIn,
+  vatBreakdown,
+  type Dashboard,
+  type SalesTotals,
+} from '@rayrecords/shared';
+import type { ProductDoc, PurchaseDoc, TicketDoc } from '../../db/documents';
 
 const TOP_PRODUCTS = 5;
 const TOP_STOCK = 6;
 const RECENT_TICKETS = 6;
+const LOW_STOCK = 8;
 
-const empty = (): SalesTotals => ({ totalCents: 0, costCents: 0, tickets: 0, units: 0 });
+const empty = (): SalesTotals => ({
+  totalCents: 0,
+  vatCents: 0,
+  costCents: 0,
+  tickets: 0,
+  units: 0,
+});
 const unitsOf = (ticket: TicketDoc) => ticket.lines.reduce((sum, line) => sum + line.quantity, 0);
 
 /**
@@ -20,12 +34,23 @@ function costOf(
   return line.quantity * unit;
 }
 
+/** The VAT inside a ticket, worked out once per rate like on its receipt. */
+function vatOf(ticket: TicketDoc): number {
+  return vatBreakdown(
+    ticket.lines.map((line) => ({
+      rate: line.vatRate ?? DEFAULT_VAT_RATE,
+      grossCents: line.quantity * line.unitPriceCents,
+    })),
+  ).reduce((sum, row) => sum + row.vatCents, 0);
+}
+
 function add(
   totals: SalesTotals,
   ticket: TicketDoc,
   productById: ReadonlyMap<string, ProductDoc>,
 ): void {
   totals.totalCents += ticket.totalCents;
+  totals.vatCents += vatOf(ticket);
   totals.costCents += ticket.lines.reduce((sum, line) => sum + costOf(line, productById), 0);
   totals.tickets += 1;
   totals.units += unitsOf(ticket);
@@ -34,7 +59,7 @@ function add(
 /**
  * The dashboard, from the tickets and the products. Pure: the route only fetches. `tickets` must
  * hold at least the period and the same span before it (older ones are ignored), newest first
- * or in any order.
+ * or in any order; `purchases` are the ones of the period.
  */
 export function summarize(
   tickets: readonly TicketDoc[],
@@ -42,6 +67,7 @@ export function summarize(
   days: number,
   timeZone: string,
   now: Date = new Date(),
+  purchases: readonly PurchaseDoc[] = [],
 ): Dashboard {
   const to = todayIn(timeZone, now);
   const from = addDays(to, -(days - 1));
@@ -55,6 +81,7 @@ export function summarize(
 
   const sold = new Map<string, { name: string; units: number; totalCents: number }>();
   const byCategory = new Map<string | null, { units: number; totalCents: number }>();
+  const byManufacturer = new Map<string | null, { units: number; totalCents: number }>();
 
   for (const ticket of tickets) {
     const day = todayIn(timeZone, ticket.createdAt);
@@ -80,6 +107,12 @@ export function summarize(
       category.units += line.quantity;
       category.totalCents += cents;
       byCategory.set(categoryId, category);
+
+      const manufacturerId = productById.get(id)?.manufacturerId?.toHexString() ?? null;
+      const manufacturer = byManufacturer.get(manufacturerId) ?? { units: 0, totalCents: 0 };
+      manufacturer.units += line.quantity;
+      manufacturer.totalCents += cents;
+      byManufacturer.set(manufacturerId, manufacturer);
     }
   }
 
@@ -119,6 +152,31 @@ export function summarize(
     categories: [...byCategory]
       .map(([categoryId, category]) => ({ categoryId, ...category }))
       .sort((a, b) => b.totalCents - a.totalCents),
+    manufacturers: [...byManufacturer]
+      .map(([manufacturerId, manufacturer]) => ({ manufacturerId, ...manufacturer }))
+      .sort((a, b) => b.totalCents - a.totalCents),
+    purchases: {
+      count: purchases.length,
+      units: purchases.reduce(
+        (sum, purchase) => sum + purchase.lines.reduce((units, line) => units + line.quantity, 0),
+        0,
+      ),
+      totalCents: purchases.reduce((sum, purchase) => sum + purchase.totalCents, 0),
+    },
+    lowStock: products
+      .filter(
+        (product) =>
+          product.quantity === 0 ||
+          (product.minQuantity > 0 && product.quantity <= product.minQuantity),
+      )
+      .sort((a, b) => a.quantity - b.quantity || a.name.localeCompare(b.name, 'es'))
+      .slice(0, LOW_STOCK)
+      .map((product) => ({
+        id: product._id.toHexString(),
+        name: product.name,
+        quantity: product.quantity,
+        minQuantity: product.minQuantity,
+      })),
     stock,
     // A product deleted since has no stock to show.
     topStock: [...sold]

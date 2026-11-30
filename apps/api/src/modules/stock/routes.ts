@@ -4,6 +4,7 @@ import {
   DEFAULT_CATEGORY_COLOR,
   DEFAULT_CATEGORY_ICON,
   DEFAULT_CATEGORY_ICON_COLOR,
+  DEFAULT_VAT_RATE,
   ObjectIdString,
   ProductSchema,
   CATEGORY_ICONS,
@@ -47,10 +48,12 @@ function toProduct(doc: ProductDoc): Product {
     name: doc.name,
     ...(doc.sku !== undefined && { sku: doc.sku }),
     categoryId: doc.categoryId?.toHexString() ?? null,
+    manufacturerId: doc.manufacturerId?.toHexString() ?? null,
     quantity: doc.quantity,
     minQuantity: doc.minQuantity,
     priceCents: doc.priceCents,
     costCents: doc.costCents ?? 0,
+    vatRate: doc.vatRate ?? DEFAULT_VAT_RATE,
     ...(doc.notes !== undefined && { notes: doc.notes }),
     createdAt: doc.createdAt.toISOString(),
     updatedAt: doc.updatedAt.toISOString(),
@@ -65,6 +68,15 @@ export const stockRoutes: FastifyPluginAsyncZod = async (app) => {
     const _id = new ObjectId(id);
     if (!(await c.stockCategories.findOne({ _id }, { projection: { _id: 1 } }))) {
       throw new ApiError(400, 'validation_error', 'La categoría no existe');
+    }
+    return _id;
+  }
+
+  async function manufacturerRef(id: string | null): Promise<ObjectId | null> {
+    if (id === null) return null;
+    const _id = new ObjectId(id);
+    if (!(await c.manufacturers.findOne({ _id }, { projection: { _id: 1 } }))) {
+      throw new ApiError(400, 'validation_error', 'El proveedor no existe');
     }
     return _id;
   }
@@ -171,7 +183,7 @@ export const stockRoutes: FastifyPluginAsyncZod = async (app) => {
     '/stock/products',
     { schema: { body: CreateProductSchema, response: { 201: ProductSchema } } },
     async (request, reply) => {
-      const { categoryId, sku, notes, ...rest } = request.body;
+      const { categoryId, manufacturerId, sku, notes, ...rest } = request.body;
       const now = new Date();
       const doc: ProductDoc = {
         _id: new ObjectId(),
@@ -179,6 +191,7 @@ export const stockRoutes: FastifyPluginAsyncZod = async (app) => {
         ...(sku !== undefined && { sku }),
         ...(notes !== undefined && { notes }),
         categoryId: await categoryRef(categoryId),
+        manufacturerId: await manufacturerRef(manufacturerId),
         createdAt: now,
         updatedAt: now,
       };
@@ -191,10 +204,11 @@ export const stockRoutes: FastifyPluginAsyncZod = async (app) => {
     '/stock/products/:id',
     { schema: { params: IdParams, body: UpdateProductSchema, response: { 200: ProductSchema } } },
     async (request) => {
-      const { categoryId, sku, notes, ...rest } = request.body;
+      const { categoryId, manufacturerId, sku, notes, ...rest } = request.body;
       const set: Partial<ProductDoc> = { ...rest, updatedAt: new Date() };
       const unset: Record<string, ''> = {};
       if (categoryId !== undefined) set.categoryId = await categoryRef(categoryId);
+      if (manufacturerId !== undefined) set.manufacturerId = await manufacturerRef(manufacturerId);
       if (sku === null) unset['sku'] = '';
       else if (sku !== undefined) set.sku = sku;
       if (notes === null) unset['notes'] = '';

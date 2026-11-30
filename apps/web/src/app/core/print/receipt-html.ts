@@ -1,4 +1,4 @@
-import type { PaperWidth, Receipt } from '@rayrecords/shared';
+import { ticketNumberLabel, type PaperWidth, type Receipt } from '@rayrecords/shared';
 import { DOTS_PER_MM, type PrintableLogo } from './printable-logo';
 
 /** How the numbers and the date of a receipt are written (the printer does not know the locale). */
@@ -51,10 +51,18 @@ function escapeHtml(text: string): string {
   return text.replace(/[&<>"']/g, (char) => ESCAPES[char]!);
 }
 
+/** What a receipt is called: a sales ticket is, in law, a simplified invoice. */
+export const RECEIPT_TITLE = 'Factura simplificada';
+
 /**
  * The receipt as a standalone HTML page sized to a thermal roll: `@page` takes the roll's width and
  * an automatic height, so the driver cuts where the content ends. Every text from the user is
  * escaped. Nothing here depends on the app's styles: the page is printed from an empty frame.
+ *
+ * It carries what a simplified invoice needs: who issues it and their tax id, its number, the
+ * issue date, each item with its reference, unit price, VAT rate and VAT amount, quantity and
+ * total, and the base and the VAT of each rate. With a customer on it (they asked for an invoice)
+ * their name, tax id and address are printed too.
  */
 export function receiptHtml(
   receipt: Receipt,
@@ -79,18 +87,39 @@ export function receiptHtml(
     .map(
       (line) => `
     <li>
-      <span class="name">${escapeHtml(line.name)}</span>
+      <span class="name">${escapeHtml(line.name)}</span>${
+        line.sku ? `\n      <span class="ref">Ref. ${escapeHtml(line.sku)}</span>` : ''
+      }
       <span class="calc">${line.quantity} × ${escapeHtml(format.money(line.unitPriceCents))}</span>
       <span class="amount">${escapeHtml(format.money(line.totalCents))}</span>
+      <span class="tax">IVA ${line.vatRate} %: ${escapeHtml(format.money(line.vatCents))}</span>
     </li>`,
     )
     .join('');
+
+  const vat = receipt.vat
+    .map(
+      (row) => `
+    <tr><td>${row.rate} %</td><td>${escapeHtml(format.money(row.baseCents))}</td><td>${escapeHtml(format.money(row.vatCents))}</td></tr>`,
+    )
+    .join('');
+
+  const { customer } = receipt;
+  const customerBlock = customer
+    ? `
+<div class="customer">
+  <p class="label">Cliente</p>
+  <p>${escapeHtml(customer.name)}</p>
+  <p>NIF ${escapeHtml(customer.taxId)}</p>
+  <p>${escapeHtml(customer.address)}</p>
+</div>`
+    : '';
 
   return `<!doctype html>
 <html lang="es">
 <head>
 <meta charset="utf-8">
-<title>Ticket n.º ${receipt.number}</title>
+<title>${RECEIPT_TITLE} n.º ${ticketNumberLabel(receipt.number)}</title>
 <style>
   @page { size: ${width}mm auto; margin: 0; }
   * { box-sizing: border-box; }
@@ -106,26 +135,42 @@ export function receiptHtml(
   h1 { margin: 0 0 1mm; font-size: 15px; text-align: center; }
   header p { margin: 0; text-align: center; }
   .meta { margin: 3mm 0; padding: 2mm 0; border-top: 1px dashed #000; border-bottom: 1px dashed #000; }
-  .meta p { display: flex; justify-content: space-between; margin: 0; }
+  .meta p { margin: 0; }
+  .meta .kind { font-weight: bold; text-transform: uppercase; }
+  .customer { margin: 0 0 3mm; padding-bottom: 2mm; border-bottom: 1px dashed #000; }
+  .customer p { margin: 0; overflow-wrap: anywhere; }
+  .customer .label { font-weight: bold; }
   ul { margin: 0; padding: 0; list-style: none; }
   li { display: grid; grid-template-columns: 1fr auto; margin-bottom: 1.5mm; }
-  .name { grid-column: 1 / -1; overflow-wrap: anywhere; }
-  .calc { padding-left: 2mm; }
+  .name, .ref, .tax { grid-column: 1 / -1; overflow-wrap: anywhere; }
+  .ref, .calc, .tax { padding-left: 2mm; }
   .amount { text-align: right; }
   .total { display: flex; justify-content: space-between; margin-top: 3mm; padding-top: 2mm; border-top: 1px dashed #000; font-size: 15px; font-weight: bold; }
-  .units { margin: 1mm 0 0; }
+  .included { margin: 0; text-align: right; }
+  table { width: 100%; margin-top: 3mm; border-collapse: collapse; }
+  th, td { padding: 0; text-align: right; font-weight: inherit; }
+  th:first-child, td:first-child { text-align: left; }
+  thead th { border-bottom: 1px dashed #000; }
+  .units { margin: 2mm 0 0; }
   footer { margin-top: 4mm; text-align: center; }
 </style>
 </head>
 <body>
 ${header.length ? `<header>${header.join('')}</header>` : ''}
 <div class="meta">
-  <p><span>Ticket n.º ${receipt.number}</span></p>
-  <p><span>${escapeHtml(format.date(receipt.createdAt))}</span></p>
-</div>
+  <p class="kind">${RECEIPT_TITLE}</p>
+  <p>N.º ${ticketNumberLabel(receipt.number)}</p>
+  <p>Fecha de expedición: ${escapeHtml(format.date(receipt.createdAt))}</p>
+</div>${customerBlock}
 <ul>${lines}
 </ul>
 <div class="total"><span>TOTAL</span><span>${escapeHtml(format.money(receipt.totalCents))}</span></div>
+<p class="included">IVA incluido</p>
+<table>
+  <thead><tr><th scope="col">IVA</th><th scope="col">Base</th><th scope="col">Cuota</th></tr></thead>
+  <tbody>${vat}
+  </tbody>
+</table>
 <p class="units">${receipt.units} ${receipt.units === 1 ? 'artículo' : 'artículos'}</p>
 ${shop.footer ? `<footer>${escapeHtml(shop.footer)}</footer>` : ''}
 </body>

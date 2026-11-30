@@ -34,8 +34,22 @@ describe.skipIf(!h)('sales (integration)', () => {
     expect(ticket.number).toBe(1);
     expect(ticket.totalCents).toBe(3 * 60 + 350);
     expect(ticket.lines).toEqual([
-      { productId: water.id, name: 'Agua', quantity: 3, unitPriceCents: 60, unitCostCents: 25 },
-      { productId: coffee.id, name: 'Café', quantity: 1, unitPriceCents: 350, unitCostCents: 180 },
+      {
+        productId: water.id,
+        name: 'Agua',
+        quantity: 3,
+        unitPriceCents: 60,
+        unitCostCents: 25,
+        vatRate: 21,
+      },
+      {
+        productId: coffee.id,
+        name: 'Café',
+        quantity: 1,
+        unitPriceCents: 350,
+        unitCostCents: 180,
+        vatRate: 21,
+      },
     ]);
     expect(await quantityOf(water.id)).toBe(7);
     expect(await quantityOf(coffee.id)).toBe(4);
@@ -62,7 +76,14 @@ describe.skipIf(!h)('sales (integration)', () => {
       ],
     });
     expect(body.lines).toEqual([
-      { productId: product.id, name: 'Pilas', quantity: 5, unitPriceCents: 500, unitCostCents: 0 },
+      {
+        productId: product.id,
+        name: 'Pilas',
+        quantity: 5,
+        unitPriceCents: 500,
+        unitCostCents: 0,
+        vatRate: 21,
+      },
     ]);
     expect(await quantityOf(product.id)).toBe(5);
   });

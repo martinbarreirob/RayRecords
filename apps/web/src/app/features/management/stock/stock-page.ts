@@ -14,7 +14,7 @@ import {
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router } from '@angular/router';
-import type { Product, StockCategory } from '@rayrecords/shared';
+import type { Manufacturer, Product, ProductSales, StockCategory } from '@rayrecords/shared';
 import { ConfirmationService, type MenuItem } from 'primeng/api';
 import { ConfirmDialogModule } from 'primeng/confirmdialog';
 import { Menu, MenuModule } from 'primeng/menu';
@@ -56,11 +56,12 @@ import {
   stockTotals,
   activeFilterCount,
   filterProducts,
-  marginText,
+  netMarginText,
   productCounts,
   toRows,
   type CategoryFilter,
   type LevelFilter,
+  type ManufacturerFilter,
   type ProductRow,
 } from './stock-logic';
 import { Icon } from '../../../core/ui/icon';
@@ -116,7 +117,7 @@ import { injectIsPhone } from '../../../core/ui/viewport';
           type="search"
           autocomplete="off"
           enterkeyhint="search"
-          placeholder="Buscar por nombre, referencia o categoría…"
+          placeholder="Buscar por nombre, referencia, categoría o proveedor…"
           [ngModel]="query()"
           (ngModelChange)="setQuery($event)"
         />
@@ -152,6 +153,21 @@ import { injectIsPhone } from '../../../core/ui/viewport';
               ariaLabelledBy="stock-filter-category"
             />
           </div>
+          @if (manufacturers().length) {
+            <label class="field">
+              <span>Proveedor</span>
+              <select
+                class="select"
+                [ngModel]="manufacturer()"
+                (ngModelChange)="setManufacturer($event)"
+              >
+                <option value="all">Todos</option>
+                @for (maker of manufacturers(); track maker.id) {
+                  <option [value]="maker.id">{{ maker.name }}</option>
+                }
+              </select>
+            </label>
+          }
           <div class="field">
             <span id="stock-filter-level">Estado</span>
             <div class="segmented" role="group" aria-labelledby="stock-filter-level">
@@ -198,8 +214,8 @@ import { injectIsPhone } from '../../../core/ui/viewport';
         <p-table
           [value]="visible()"
           dataKey="id"
-          sortField="name"
-          [sortOrder]="1"
+          [sortField]="sort().field"
+          [sortOrder]="sort().order"
           [paginator]="true"
           [rows]="pageSize()"
           [(first)]="first"
@@ -217,11 +233,14 @@ import { injectIsPhone } from '../../../core/ui/viewport';
               <th class="c-qty num" pSortableColumn="quantity">
                 <span class="th-sort">Cantidad <p-sorticon field="quantity" /></span>
               </th>
+              <th class="c-sold num" pSortableColumn="soldUnits">
+                <span class="th-sort">Vendidos <p-sorticon field="soldUnits" /></span>
+              </th>
               <th class="c-cost num" pSortableColumn="costCents">
-                <span class="th-sort">Coste <p-sorticon field="costCents" /></span>
+                <span class="th-sort">Compra <p-sorticon field="costCents" /></span>
               </th>
               <th class="c-price num" pSortableColumn="priceCents">
-                <span class="th-sort">Precio <p-sorticon field="priceCents" /></span>
+                <span class="th-sort">PVP <p-sorticon field="priceCents" /></span>
               </th>
               <th class="c-margin num" pSortableColumn="marginCents">
                 <span class="th-sort">Margen <p-sorticon field="marginCents" /></span>
@@ -264,6 +283,7 @@ import { injectIsPhone } from '../../../core/ui/viewport';
                 }
                 <span class="qty">{{ units(row.quantity) }}</span>
               </td>
+              <td class="c-sold num">{{ units(row.soldUnits) }}</td>
               <td class="c-cost num">{{ money(row.costCents) }}</td>
               <td class="c-price num">{{ money(row.priceCents) }}</td>
               <td class="c-margin num">{{ margin(row) }}</td>
@@ -299,7 +319,7 @@ import { injectIsPhone } from '../../../core/ui/viewport';
           <ng-template #emptymessage>
             @if (loading()) {
               <tr class="ghost-status">
-                <td colspan="6"><span class="sr-only" role="status">Cargando el stock…</span></td>
+                <td colspan="7"><span class="sr-only" role="status">Cargando el stock…</span></td>
               </tr>
               @for (width of ghostRows; track $index) {
                 <tr class="st-row skel-in" aria-hidden="true">
@@ -308,6 +328,7 @@ import { injectIsPhone } from '../../../core/ui/viewport';
                   </td>
                   <td class="c-cat"><span class="skeleton ghost-pill"></span></td>
                   <td class="c-qty num"><span class="skeleton ghost-num"></span></td>
+                  <td class="c-sold num"><span class="skeleton ghost-num"></span></td>
                   <td class="c-cost num"><span class="skeleton ghost-num"></span></td>
                   <td class="c-price num"><span class="skeleton ghost-num"></span></td>
                   <td class="c-margin num"><span class="skeleton ghost-num"></span></td>
@@ -321,7 +342,7 @@ import { injectIsPhone } from '../../../core/ui/viewport';
               }
             } @else {
               <tr>
-                <td colspan="6" class="empty-cell">
+                <td colspan="7" class="empty-cell">
                   @if (rows().length === 0) {
                     <strong>Todavía no hay productos.</strong>
                     Añade el primero con «Nuevo producto».
@@ -361,7 +382,9 @@ import { injectIsPhone } from '../../../core/ui/viewport';
       [open]="editorOpen()"
       [product]="editing()"
       [categories]="categories()"
+      [manufacturers]="manufacturers()"
       (saved)="onSaved($event)"
+      (categoryCreated)="onCategoryCreated($event)"
       (closed)="editorOpen.set(false)"
     />
     <app-categories-dialog
@@ -378,8 +401,10 @@ import { injectIsPhone } from '../../../core/ui/viewport';
         [(state)]="sheetState"
         [row]="sheetRow()"
         [categories]="categories()"
+        [manufacturers]="manufacturers()"
         [resetOn]="sheetKey()"
         (saved)="onSaved($event)"
+        (categoryCreated)="onCategoryCreated($event)"
         (removed)="remove($event)"
       />
     }
@@ -421,8 +446,8 @@ export class StockPage {
   };
 
   protected readonly money = formatCents;
-  protected margin = (product: Pick<Product, 'priceCents' | 'costCents'>): string =>
-    marginText(product.priceCents, product.costCents);
+  protected margin = (product: Pick<Product, 'priceCents' | 'costCents' | 'vatRate'>): string =>
+    netMarginText(product.priceCents, product.costCents, product.vatRate);
   protected readonly levels = LEVEL_CHOICES;
   protected readonly totals = computed(() => stockTotals(this.visible()));
   protected readonly shownLabel = computed(() => {
@@ -436,6 +461,8 @@ export class StockPage {
   // Data
   private readonly products = signal<Product[]>([]);
   protected readonly categories = signal<StockCategory[]>([]);
+  protected readonly manufacturers = signal<Manufacturer[]>([]);
+  private readonly sales = signal<ProductSales[]>([]);
   protected readonly loading = signal(true);
   protected readonly error = signal('');
 
@@ -443,6 +470,9 @@ export class StockPage {
   protected readonly query = signal('');
   protected readonly category = signal<CategoryFilter>('all');
   protected readonly level = signal<LevelFilter>('all');
+  protected readonly manufacturer = signal<ManufacturerFilter>('all');
+  /** How the table starts sorted: by name, or best sellers first when the address asks for it. */
+  protected readonly sort = signal<{ field: string; order: 1 | -1 }>({ field: 'name', order: 1 });
   protected readonly filtersOpen = signal(false);
 
   // Paging
@@ -465,11 +495,14 @@ export class StockPage {
   protected readonly editing = signal<Product | null>(null);
   protected readonly categoriesOpen = signal(false);
 
-  protected readonly rows = computed(() => toRows(this.products(), this.categories()));
+  protected readonly rows = computed(() =>
+    toRows(this.products(), this.categories(), this.manufacturers(), this.sales()),
+  );
   private readonly filters = computed(() => ({
     query: this.query(),
     category: this.category(),
     level: this.level(),
+    manufacturer: this.manufacturer(),
   }));
   protected readonly visible = computed(() => filterProducts(this.rows(), this.filters()));
   protected readonly counts = computed(() => productCounts(this.products()));
@@ -517,6 +550,12 @@ export class StockPage {
     });
     // "Añadir un producto al stock" from the stock search arrives as ?nuevo=1: open the form once.
     this.route.queryParamMap.pipe(takeUntilDestroyed()).subscribe((params) => {
+      // The dashboard and the manufacturers screen link here with a sort or a filter already on.
+      const order = params.get('orden');
+      if (order === 'vendidos') this.sort.set({ field: 'soldUnits', order: -1 });
+      else if (order === 'menos-vendidos') this.sort.set({ field: 'soldUnits', order: 1 });
+      const maker = params.get('proveedor');
+      if (maker) this.setManufacturer(maker);
       const search = params.get('buscar');
       if (!params.has('nuevo') && search === null) return;
       if (params.has('nuevo')) this.openCreate();
@@ -569,10 +608,21 @@ export class StockPage {
 
   protected load(): void {
     this.loading.set(true);
-    forkJoin({ products: this.api.products(), categories: this.api.stockCategories() }).subscribe({
-      next: ({ products, categories }) => {
+    forkJoin({
+      products: this.api.products(),
+      categories: this.api.stockCategories(),
+      manufacturers: this.api.manufacturers(),
+      sales: this.api.topProducts(),
+    }).subscribe({
+      next: ({ products, categories, manufacturers, sales }) => {
         this.products.set(products);
         this.categories.set(categories);
+        this.manufacturers.set(manufacturers);
+        this.sales.set(sales);
+        const maker = this.manufacturer();
+        if (maker !== 'all' && !manufacturers.some(({ id }) => id === maker)) {
+          this.manufacturer.set('all');
+        }
         // A filter on a category that is gone would hide everything with no way to see why.
         const category = this.category();
         if (
@@ -608,6 +658,11 @@ export class StockPage {
     this.first.set(0);
   }
 
+  protected setManufacturer(value: ManufacturerFilter | null): void {
+    this.manufacturer.set(value || 'all');
+    this.first.set(0);
+  }
+
   protected setLevel(value: LevelFilter): void {
     this.level.set(value);
     this.first.set(0);
@@ -617,6 +672,7 @@ export class StockPage {
     this.query.set('');
     this.category.set('all');
     this.level.set('all');
+    this.manufacturer.set('all');
     this.first.set(0);
   }
 
@@ -649,6 +705,15 @@ export class StockPage {
     this.sheetId.set(row.id);
     this.sheetKey.update((key) => key + 1);
     this.sheetState.set('peek');
+  }
+
+  /** A category made from the product form joins the list, in its place by name. */
+  protected onCategoryCreated(category: StockCategory): void {
+    this.categories.update((categories) =>
+      categories.some(({ id }) => id === category.id)
+        ? categories
+        : [...categories, category].sort((a, b) => a.name.localeCompare(b.name, 'es')),
+    );
   }
 
   /** Shows the saved product at once, without waiting for a reload. */

@@ -80,6 +80,16 @@ export async function ensureIndexes(c: Collections): Promise<void> {
     c.products.createIndexes([
       { key: { name: 1 }, name: 'name' }, // the stock table, sorted by name
       { key: { categoryId: 1 }, name: 'category' }, // releasing products when a category goes
+      { key: { manufacturerId: 1 }, name: 'manufacturer' }, // and when a manufacturer goes
+    ]),
+
+    c.manufacturers.createIndexes([{ key: { nameKey: 1 }, unique: true, name: 'nameKey_unique' }]),
+
+    // Unique: two purchases racing for the same number cannot both get it.
+    c.purchases.createIndexes([
+      { key: { number: 1 }, unique: true, name: 'number_unique' },
+      { key: { date: -1 }, name: 'date' }, // the date filter of the purchases screen
+      { key: { manufacturerId: 1 }, name: 'manufacturer' },
     ]),
 
     c.stockCategories.createIndexes([

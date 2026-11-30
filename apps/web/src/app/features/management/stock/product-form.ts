@@ -1,9 +1,17 @@
 import { Component, computed, effect, inject, input, output, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import type { Product, StockCategory } from '@rayrecords/shared';
+import {
+  VAT_RATES,
+  withVat,
+  type Manufacturer,
+  type Product,
+  type StockCategory,
+} from '@rayrecords/shared';
 import { ApiClient } from '../../../core/api/api-client';
 import { apiErrorMessage } from '../../../core/api/errors';
-import { eurosToCents } from '../../../core/format';
+import { eurosToCents, formatCents } from '../../../core/format';
+import { Icon } from '../../../core/ui/icon';
+import { InfoTip } from '../../../core/ui/info-tip';
 import { prefersNativePickers } from '../../../core/ui/native-pickers';
 import { CategorySelect, type CategoryOption } from '../../categories/category-select';
 import {
@@ -13,7 +21,7 @@ import {
   toCreate,
   type DraftField,
   type ProductDraft,
-  marginText,
+  netMarginText,
 } from './stock-logic';
 
 /**
@@ -24,7 +32,7 @@ import {
  */
 @Component({
   selector: 'app-product-form',
-  imports: [FormsModule, CategorySelect],
+  imports: [FormsModule, CategorySelect, Icon, InfoTip],
   styles: `
     .grid {
       display: grid;
@@ -49,6 +57,39 @@ import {
       font-size: var(--text-xs);
     }
 
+    .label-row {
+      display: flex;
+      align-items: center;
+      gap: var(--space-1);
+      color: var(--muted);
+    }
+
+    .with-action,
+    .new-category {
+      display: flex;
+      gap: var(--space-2);
+    }
+
+    .with-action app-category-select,
+    .new-category .input {
+      flex: 1;
+      min-width: 0;
+    }
+
+    .new-btn {
+      flex: none;
+      padding: 0 var(--space-3);
+    }
+
+    /* A figure the form works out: it reads as a field but cannot be typed in. */
+    .calculated {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      background: var(--surface-2);
+      color: var(--muted);
+    }
+
     :host ::ng-deep .p-select {
       width: 100%;
     }
@@ -63,8 +104,17 @@ import {
       }
 
       .grid .input,
+      .grid .select,
       :host ::ng-deep .p-select {
         min-height: var(--touch-target);
+      }
+
+      .new-category {
+        flex-wrap: wrap;
+      }
+
+      .new-category .input {
+        flex-basis: 100%;
       }
 
       .grid .input,
@@ -76,7 +126,14 @@ import {
   template: `
     <form [id]="formId()" class="grid" novalidate (submit)="save($event)">
       <label class="field two">
-        <span>Nombre</span>
+        <span class="label-row">
+          Nombre
+          <app-info-tip
+            class="start"
+            label="Nombre"
+            text="Cómo se llama el producto. Es lo que sale en ventas y en el ticket."
+          />
+        </span>
         <input
           [id]="fieldId('name')"
           class="input"
@@ -92,7 +149,14 @@ import {
       </label>
 
       <label class="field">
-        <span>Referencia</span>
+        <span class="label-row">
+          Referencia
+          <app-info-tip
+            class="end"
+            label="Referencia"
+            text="Tu código para el producto o su código de barras. Opcional; se imprime en el ticket y sirve para buscarlo."
+          />
+        </span>
         <input
           class="input"
           type="text"
@@ -107,19 +171,89 @@ import {
         />
       </label>
 
-      <div class="field wide">
-        <span [id]="fieldId('category')">Categoría</span>
-        <app-category-select
-          [options]="categoryOptions()"
-          [value]="draft().categoryId"
-          [showClear]="true"
-          (valueChange)="patch('categoryId', $event)"
-          [ariaLabelledBy]="fieldId('category')"
-        />
+      <div class="field two">
+        <span class="label-row">
+          <span [id]="fieldId('category')">Categoría</span>
+          <app-info-tip
+            class="start"
+            label="Categoría"
+            text="Agrupa los productos para filtrarlos en stock y en ventas. Puedes crear una nueva aquí mismo."
+          />
+        </span>
+        @if (creatingCategory()) {
+          <div class="new-category">
+            <input
+              [id]="fieldId('new-category')"
+              class="input"
+              type="text"
+              autocomplete="off"
+              maxlength="40"
+              placeholder="Nombre de la categoría"
+              aria-label="Nombre de la nueva categoría"
+              [ngModel]="newCategory()"
+              (ngModelChange)="newCategory.set($event)"
+              [ngModelOptions]="{ standalone: true }"
+              (keydown.enter)="createCategory($event)"
+              (keydown.escape)="cancelCategory($event)"
+            />
+            <button
+              type="button"
+              class="btn primary"
+              [disabled]="savingCategory() || !newCategory().trim()"
+              (click)="createCategory($event)"
+            >
+              Crear
+            </button>
+            <button type="button" class="btn" (click)="cancelCategory($event)">Cancelar</button>
+          </div>
+        } @else {
+          <div class="with-action">
+            <app-category-select
+              [options]="categoryOptions()"
+              [value]="draft().categoryId"
+              [showClear]="true"
+              (valueChange)="patch('categoryId', $event)"
+              [ariaLabelledBy]="fieldId('category')"
+            />
+            <button type="button" class="btn new-btn" (click)="startCategory()">
+              <app-icon name="plus" />
+              Nueva
+            </button>
+          </div>
+        }
       </div>
 
       <label class="field">
-        <span>Cantidad</span>
+        <span class="label-row">
+          Proveedor
+          <app-info-tip
+            class="end"
+            label="Proveedor"
+            text="A quién le compras este producto. Sirve para registrar compras y ver las ventas por proveedor. Se gestionan en Proveedores."
+          />
+        </span>
+        <select
+          class="select"
+          name="manufacturer"
+          [ngModel]="draft().manufacturerId ?? ''"
+          (ngModelChange)="patch('manufacturerId', $event || null)"
+        >
+          <option value="">Sin proveedor</option>
+          @for (manufacturer of manufacturers(); track manufacturer.id) {
+            <option [value]="manufacturer.id">{{ manufacturer.name }}</option>
+          }
+        </select>
+      </label>
+
+      <label class="field">
+        <span class="label-row">
+          Cantidad
+          <app-info-tip
+            class="start"
+            label="Cantidad"
+            text="Unidades que hay ahora en la tienda. Cada venta las descuenta y cada compra registrada las suma."
+          />
+        </span>
         <input
           [id]="fieldId('quantity')"
           class="input num"
@@ -135,7 +269,13 @@ import {
       </label>
 
       <label class="field">
-        <span>Mínimo</span>
+        <span class="label-row">
+          Mínimo
+          <app-info-tip
+            label="Mínimo"
+            text="Con esa cantidad o menos, el producto se marca como «stock bajo» para que lo repongas. Con 0 no avisa."
+          />
+        </span>
         <input
           [id]="fieldId('minQuantity')"
           class="input num"
@@ -144,7 +284,6 @@ import {
           inputmode="numeric"
           autocomplete="off"
           placeholder="0"
-          [attr.aria-describedby]="fieldId('min-help')"
           [attr.aria-invalid]="invalid() === 'minQuantity' ? 'true' : null"
           [ngModel]="draft().minQuantity"
           (ngModelChange)="patch('minQuantity', $event)"
@@ -152,7 +291,35 @@ import {
       </label>
 
       <label class="field">
-        <span>Coste (€)</span>
+        <span class="label-row">
+          IVA
+          <app-info-tip
+            class="end"
+            label="IVA"
+            text="El tipo de IVA del producto: 21 % el general, 10 % el reducido, 4 % el superreducido. Va incluido en el PVP y se desglosa en el ticket."
+          />
+        </span>
+        <select
+          class="select"
+          name="vatRate"
+          [ngModel]="draft().vatRate"
+          (ngModelChange)="patch('vatRate', $event)"
+        >
+          @for (rate of vatRates; track rate) {
+            <option [ngValue]="rate">{{ rate }} %</option>
+          }
+        </select>
+      </label>
+
+      <label class="field">
+        <span class="label-row">
+          Precio compra (€)
+          <app-info-tip
+            class="start"
+            label="Precio de compra"
+            text="Lo que te cuesta una unidad al comprársela al proveedor, sin IVA. Con él se calcula el beneficio."
+          />
+        </span>
         <input
           [id]="fieldId('cost')"
           class="input num"
@@ -168,8 +335,32 @@ import {
         />
       </label>
 
+      <div class="field">
+        <span class="label-row">
+          <span [id]="fieldId('cost-vat-label')">Precio ud. con IVA</span>
+          <app-info-tip
+            label="Precio por unidad con IVA"
+            text="El precio de compra más su IVA: lo que pagas de verdad por cada unidad. Se calcula solo."
+          />
+        </span>
+        <output
+          class="input num calculated"
+          [attr.aria-labelledby]="fieldId('cost-vat-label')"
+          [attr.for]="fieldId('cost')"
+        >
+          {{ costWithVat() }}
+        </output>
+      </div>
+
       <label class="field">
-        <span>Precio (€)</span>
+        <span class="label-row">
+          PVP (€)
+          <app-info-tip
+            class="end"
+            label="PVP"
+            text="Precio de venta al público: lo que paga el cliente por una unidad, con el IVA incluido."
+          />
+        </span>
         <input
           [id]="fieldId('price')"
           class="input num"
@@ -184,16 +375,19 @@ import {
         />
       </label>
 
-      <small [id]="fieldId('margin')" class="help two margin" aria-live="polite">
+      <small [id]="fieldId('margin')" class="help wide margin" aria-live="polite">
         {{ marginHelp() }}
       </small>
 
-      <small [id]="fieldId('min-help')" class="help wide">
-        Con esa cantidad o menos, el producto se marca como «stock bajo». Con 0 no avisa.
-      </small>
-
       <label class="field wide">
-        <span>Notas</span>
+        <span class="label-row">
+          Notas
+          <app-info-tip
+            class="start"
+            label="Notas"
+            text="Cualquier apunte para ti: tallas, dónde está guardado, a quién preguntar. No se imprime."
+          />
+        </span>
         <textarea
           class="textarea"
           name="notes"
@@ -212,6 +406,8 @@ export class ProductForm {
   /** Product to edit; `null` creates a new one. */
   readonly product = input<Product | null>(null);
   readonly categories = input.required<StockCategory[]>();
+  /** Who the product can be bought from. */
+  readonly manufacturers = input<Manufacturer[]>([]);
   /** The id of the form element, for a submit button outside of it. */
   readonly formId = input('product-form');
   /** Prefix of the field ids, so two forms on one page never share one. */
@@ -220,9 +416,21 @@ export class ProductForm {
   readonly resetOn = input<unknown>(null);
 
   readonly saved = output<Product>();
+  /** A category was created from the form: the host adds it to its own list. */
+  readonly categoryCreated = output<StockCategory>();
+
+  protected readonly vatRates = VAT_RATES;
+  /** Categories made here that the host has not handed back yet. */
+  private readonly created = signal<StockCategory[]>([]);
+  protected readonly creatingCategory = signal(false);
+  protected readonly newCategory = signal('');
+  protected readonly savingCategory = signal(false);
 
   protected readonly categoryOptions = computed<CategoryOption[]>(() =>
-    this.categories().map((category) => ({
+    [
+      ...this.categories(),
+      ...this.created().filter(({ id }) => !this.categories().some((known) => known.id === id)),
+    ].map((category) => ({
       value: category.id,
       label: category.name,
       look: category,
@@ -230,16 +438,22 @@ export class ProductForm {
   );
 
   protected readonly draft = signal<ProductDraft>(EMPTY_DRAFT);
+  /** The purchase price with its VAT, worked out as it is typed; a dash while it cannot be. */
+  protected readonly costWithVat = computed(() => {
+    const { cost, vatRate } = this.draft();
+    const costCents = cost.trim() === '' ? 0 : eurosToCents(cost);
+    return costCents === null || costCents < 0 ? '—' : formatCents(withVat(costCents, vatRate));
+  });
   /** What a unit leaves, worked out as the price and the cost are typed. */
   protected readonly marginHelp = computed(() => {
-    const { price, cost } = this.draft();
+    const { price, cost, vatRate } = this.draft();
     const priceCents = price.trim() === '' ? 0 : eurosToCents(price);
     const costCents = cost.trim() === '' ? 0 : eurosToCents(cost);
     if (priceCents === null || costCents === null)
       return 'Escribe importes válidos para ver el margen.';
     if (costCents === 0)
-      return 'Sin coste: el beneficio de este producto se cuenta como todo el precio.';
-    return `Margen por unidad: ${marginText(priceCents, costCents)}`;
+      return 'Sin precio de compra: el beneficio de este producto se cuenta como todo el PVP.';
+    return `Margen por unidad, sin IVA: ${netMarginText(priceCents, costCents, vatRate)}`;
   });
   readonly error = signal('');
   protected readonly invalid = signal<DraftField | null>(null);
@@ -257,6 +471,46 @@ export class ProductForm {
       this.draft.set(draft);
       this.error.set('');
       this.invalid.set(null);
+      this.creatingCategory.set(false);
+      this.newCategory.set('');
+    });
+  }
+
+  protected startCategory(): void {
+    this.creatingCategory.set(true);
+    // The field only exists once the template has drawn it.
+    setTimeout(() => document.getElementById(this.fieldId('new-category'))?.focus());
+  }
+
+  /** Escape or Cancelar: back to the selector, without closing the dialog around the form. */
+  protected cancelCategory(event: Event): void {
+    event.preventDefault();
+    event.stopPropagation();
+    this.creatingCategory.set(false);
+    this.newCategory.set('');
+  }
+
+  /** Creates the category with the default look and picks it; Enter here never saves the product. */
+  protected createCategory(event: Event): void {
+    event.preventDefault();
+    event.stopPropagation();
+    const name = this.newCategory().trim();
+    if (!name || this.savingCategory()) return;
+    this.savingCategory.set(true);
+    this.api.createStockCategory({ name }).subscribe({
+      next: (category) => {
+        this.savingCategory.set(false);
+        this.created.update((created) => [...created, category]);
+        this.categoryCreated.emit(category);
+        this.patch('categoryId', category.id);
+        this.creatingCategory.set(false);
+        this.newCategory.set('');
+        this.error.set('');
+      },
+      error: (error: unknown) => {
+        this.savingCategory.set(false);
+        this.error.set(apiErrorMessage(error));
+      },
     });
   }
 

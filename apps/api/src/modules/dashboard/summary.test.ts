@@ -102,13 +102,18 @@ describe('summarize', () => {
 
   it('totals the period, the one before it and today', () => {
     // Costs: 75 + 800, the legacy ticket at the current cost (250) and the deleted product (0).
-    expect(summary.totals).toEqual({
+    expect(summary.totals).toMatchObject({
       totalCents: 180 + 1350 + 600 + 1000,
       costCents: 75 + 800 + 250,
       tickets: 4,
       units: 17,
     });
-    expect(summary.previous).toEqual({ totalCents: 760, costCents: 425, tickets: 2, units: 3 });
+    expect(summary.previous).toMatchObject({
+      totalCents: 760,
+      costCents: 425,
+      tickets: 2,
+      units: 3,
+    });
     expect(summary.today).toMatchObject({ totalCents: 1530, costCents: 875, tickets: 2, units: 6 });
   });
 
@@ -178,8 +183,45 @@ describe('summarize', () => {
   it('is all zeros with no sales and no products', () => {
     const blank = summarize([], [], 30, ZONE, NOW);
     expect(blank.days).toHaveLength(30);
-    expect(blank.totals).toEqual({ totalCents: 0, costCents: 0, tickets: 0, units: 0 });
+    expect(blank.totals).toEqual({
+      totalCents: 0,
+      vatCents: 0,
+      costCents: 0,
+      tickets: 0,
+      units: 0,
+    });
+    expect(blank.manufacturers).toEqual([]);
+    expect(blank.purchases).toEqual({ count: 0, units: 0, totalCents: 0 });
+    expect(blank.lowStock).toEqual([]);
     expect(blank.topProducts).toEqual([]);
     expect(blank.stock.products).toBe(0);
+  });
+
+  it('works out the VAT inside the sales, sales by manufacturer and what to restock', () => {
+    const maker = new ObjectId();
+    const bag = product('Bolso', { priceCents: 1210, manufacturerId: maker, quantity: 0 });
+    const book = product('Libro', { priceCents: 1040, vatRate: 4, quantity: 2, minQuantity: 3 });
+    const summary = summarize(
+      [
+        ticket('2026-11-19T09:00:00.000Z', [
+          [bag, 1],
+          [book, 1],
+        ]),
+      ],
+      [bag, book, product('Agua')],
+      7,
+      ZONE,
+      NOW,
+    );
+    // 12,10 at 21 % carries 2,10; a line with no rate (like these) reads as 21 %: 10,40 carries 1,80.
+    expect(summary.totals.vatCents).toBe(210 + 180);
+    expect(summary.manufacturers).toEqual([
+      { manufacturerId: maker.toHexString(), units: 1, totalCents: 1210 },
+      { manufacturerId: null, units: 1, totalCents: 1040 },
+    ]);
+    expect(summary.lowStock.map((p) => [p.name, p.quantity])).toEqual([
+      ['Bolso', 0],
+      ['Libro', 2],
+    ]);
   });
 });

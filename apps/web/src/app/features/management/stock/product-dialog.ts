@@ -1,5 +1,5 @@
 import { Component, input, output, viewChild } from '@angular/core';
-import type { Product, StockCategory } from '@rayrecords/shared';
+import type { Manufacturer, Product, StockCategory } from '@rayrecords/shared';
 import { DialogModule } from 'primeng/dialog';
 import { ProductForm } from './product-form';
 
@@ -47,15 +47,17 @@ import { ProductForm } from './product-form';
       [modal]="true"
       [draggable]="false"
       [dismissableMask]="!form()?.dirty()"
-      [style]="{ width: 'min(560px, 94vw)' }"
+      [style]="{ width: 'min(620px, 94vw)' }"
       [breakpoints]="{ '767px': '100vw' }"
       styleClass="product-dialog"
     >
       <app-product-form
         [product]="product()"
         [categories]="categories()"
+        [manufacturers]="manufacturers()"
         [resetOn]="open()"
         (saved)="saved.emit($event)"
+        (categoryCreated)="categoryCreated.emit($event)"
       />
 
       <ng-template #footer>
@@ -82,8 +84,10 @@ export class ProductDialog {
   /** Product to edit; `null` creates a new one. */
   readonly product = input<Product | null>(null);
   readonly categories = input.required<StockCategory[]>();
+  readonly manufacturers = input<Manufacturer[]>([]);
 
   readonly saved = output<Product>();
+  readonly categoryCreated = output<StockCategory>();
   readonly closed = output<void>();
 
   protected readonly form = viewChild(ProductForm);

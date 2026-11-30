@@ -29,7 +29,9 @@ const shop = {
 describe('receiptHtml', () => {
   it('draws the number, date, lines, units and total', () => {
     const html = receiptHtml(buildReceipt(ticket, shop), 80, format);
-    expect(html).toContain('Ticket n.º 12');
+    expect(html).toContain('Factura simplificada');
+    expect(html).toContain('N.º 000012');
+    expect(html).toContain('Fecha de expedición: 19 nov 2026, 10:30');
     expect(html).toContain('19 nov 2026, 10:30');
     expect(html).toContain('3 × 1,20 €');
     expect(html).toContain('3,60 €');

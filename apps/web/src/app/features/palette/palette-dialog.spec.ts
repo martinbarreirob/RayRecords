@@ -45,10 +45,12 @@ const PRODUCT: Product = {
   name: 'Café molido',
   sku: 'CAF-01',
   categoryId: null,
+  manufacturerId: null,
   quantity: 20,
   minQuantity: 0,
   priceCents: 1290,
   costCents: 0,
+  vatRate: 21,
   createdAt: NOW,
   updatedAt: NOW,
 };

@@ -5,15 +5,20 @@ import type {
   CategorizationRule,
   Category,
   DailyNote,
+  DashboardTile,
   Item,
   List,
   ListTile,
+  Manufacturer,
   NoteCard,
   NoteGroup,
   Product,
+  Purchase,
+  PurchaseLine,
   StockCategory,
   ThemePreference,
   UserRole,
+  VatRate,
   Ticket,
   TicketLine,
   Transaction,
@@ -90,14 +95,30 @@ export type StockCategoryDoc = Omit<StockCategory, 'id' | 'createdAt'> & {
 /** `categoryId` is always stored (as `null`) so uncategorized products can be filtered. */
 export type ProductDoc = Omit<
   Product,
-  'id' | 'categoryId' | 'costCents' | 'createdAt' | 'updatedAt'
+  'id' | 'categoryId' | 'manufacturerId' | 'costCents' | 'vatRate' | 'createdAt' | 'updatedAt'
 > &
   Timestamps & {
     _id: ObjectId;
     categoryId: ObjectId | null;
+    /** Missing on products saved before manufacturers existed: it reads as `null`. */
+    manufacturerId?: ObjectId | null;
     /** Missing on products saved before costs existed: it reads as 0. */
     costCents?: number;
+    /** Missing on products saved before VAT rates existed: it reads as the default rate. */
+    vatRate?: VatRate;
   };
+
+/** `nameKey` is the name without accents or capitals: its unique index stops near-duplicates. */
+export type ManufacturerDoc = Omit<Manufacturer, 'id' | 'createdAt' | 'updatedAt'> &
+  Timestamps & { _id: ObjectId; nameKey: string };
+
+/** Goods received. `number` is consecutive and unique; `date` stays a `YYYY-MM-DD` string. */
+export type PurchaseDoc = Omit<Purchase, 'id' | 'manufacturerId' | 'lines' | 'createdAt'> & {
+  _id: ObjectId;
+  manufacturerId: ObjectId | null;
+  lines: (Omit<PurchaseLine, 'productId'> & { productId: ObjectId })[];
+  createdAt: Date;
+};
 
 /** A sale. `number` is consecutive and unique; the lines copy the name and price of the moment. */
 export type TicketDoc = Omit<Ticket, 'id' | 'lines' | 'createdAt'> & {
@@ -142,6 +163,8 @@ export interface UserDoc {
   };
   /** Arrangement of the lists screen; missing until the user arranges it. */
   listsLayout?: ListTile[];
+  /** Arrangement of the management dashboard; missing or empty until the user arranges it. */
+  dashboardLayout?: DashboardTile[];
   createdAt: Date;
 }
 

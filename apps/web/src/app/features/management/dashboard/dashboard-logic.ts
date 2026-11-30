@@ -1,4 +1,4 @@
-import type { Dashboard, SalesTotals, StockCategory } from '@rayrecords/shared';
+import type { Dashboard, Manufacturer, SalesTotals, StockCategory } from '@rayrecords/shared';
 import { NO_CATEGORY } from '../stock/stock-logic';
 
 export const PERIODS: readonly { days: number; label: string }[] = [
@@ -47,14 +47,20 @@ export function changeLabel(current: number, previous: number, days: number): st
   return `${sign}${Math.abs(change)} % frente a los ${days} días anteriores`;
 }
 
-/** What the sales left once the units were paid for. */
-export function profitOf(totals: SalesTotals): number {
-  return totals.totalCents - totals.costCents;
+/** The sales without their VAT: what the shop really takes in. */
+export function netSales(totals: SalesTotals): number {
+  return totals.totalCents - totals.vatCents;
 }
 
-/** Profit as a whole percentage of the sales; `null` when nothing was sold. */
+/** What the sales left once their VAT was set aside and the units were paid for. */
+export function profitOf(totals: SalesTotals): number {
+  return netSales(totals) - totals.costCents;
+}
+
+/** Profit as a whole percentage of the sales without VAT; `null` when nothing was sold. */
 export function marginPercent(totals: SalesTotals): number | null {
-  return totals.totalCents === 0 ? null : Math.round((profitOf(totals) / totals.totalCents) * 100);
+  const net = netSales(totals);
+  return net === 0 ? null : Math.round((profitOf(totals) / net) * 100);
 }
 
 /** Average ticket, or 0 when there are no tickets. */
@@ -147,6 +153,26 @@ export function categoryRows(
       value: 0,
       ...(category && { category }),
     };
+    current.value += row.totalCents;
+    merged.set(id, current);
+  }
+  return ranked([...merged].map(([id, row]) => ({ id, ...row })).sort((a, b) => b.value - a.value));
+}
+
+/** Who has no manufacturer on the product, in the sales-by-manufacturer list. */
+export const NO_MANUFACTURER = 'Sin proveedor';
+
+/** Sales by manufacturer, largest first; unknown ids read as none. `id` is `none` for that row. */
+export function manufacturerRows(
+  sales: Dashboard['manufacturers'],
+  manufacturers: readonly Manufacturer[],
+): RankRow[] {
+  const byId = new Map(manufacturers.map((manufacturer) => [manufacturer.id, manufacturer]));
+  const merged = new Map<string, { label: string; value: number }>();
+  for (const row of sales) {
+    const manufacturer = row.manufacturerId ? byId.get(row.manufacturerId) : undefined;
+    const id = manufacturer?.id ?? 'none';
+    const current = merged.get(id) ?? { label: manufacturer?.name ?? NO_MANUFACTURER, value: 0 };
     current.value += row.totalCents;
     merged.set(id, current);
   }

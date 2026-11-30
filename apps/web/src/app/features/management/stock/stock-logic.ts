@@ -1,5 +1,13 @@
 import { NO_CATEGORY } from '../../categories/uncategorized';
-import type { CreateProduct, Product, StockCategory } from '@rayrecords/shared';
+import {
+  DEFAULT_VAT_RATE,
+  type CreateProduct,
+  type Manufacturer,
+  type Product,
+  type ProductSales,
+  type StockCategory,
+  type VatRate,
+} from '@rayrecords/shared';
 import { eurosToCents, formatCents } from '../../../core/format';
 import { normalizeText } from '../../../core/text';
 
@@ -11,13 +19,22 @@ export type CategoryFilter = 'all' | 'none' | (string & {});
 
 export type LevelFilter = 'all' | StockLevel;
 
+/** Manufacturer filter: every product, or the ones of one manufacturer id. */
+export type ManufacturerFilter = 'all' | (string & {});
+
 export interface StockFilters {
   query: string;
   category: CategoryFilter;
   level: LevelFilter;
+  manufacturer?: ManufacturerFilter;
 }
 
-export const NO_FILTERS: StockFilters = { query: '', category: 'all', level: 'all' };
+export const NO_FILTERS: StockFilters = {
+  query: '',
+  category: 'all',
+  level: 'all',
+  manufacturer: 'all',
+};
 
 export { NO_CATEGORY };
 
@@ -26,10 +43,14 @@ export interface ProductRow extends Product {
   categoryName: string;
   /** The category itself, for its badge; `null` when the product has none. */
   category: StockCategory | null;
+  /** Who it is bought from; empty when it is not known. */
+  manufacturerName: string;
+  /** Units sold over every ticket. */
+  soldUnits: number;
   level: StockLevel;
   /** Quantity times unit price. */
   valueCents: number;
-  /** Unit price minus unit cost: what one unit leaves. */
+  /** Unit price without its VAT minus unit cost: what one unit leaves. */
   marginCents: number;
 }
 
@@ -50,8 +71,12 @@ export function levelOf(product: Pick<Product, 'quantity' | 'minQuantity'>): Sto
 export function toRows(
   products: readonly Product[],
   categories: readonly StockCategory[],
+  manufacturers: readonly Manufacturer[] = [],
+  sales: readonly ProductSales[] = [],
 ): ProductRow[] {
   const byId = new Map(categories.map((category) => [category.id, category]));
+  const makers = new Map(manufacturers.map((manufacturer) => [manufacturer.id, manufacturer]));
+  const sold = new Map(sales.map((row) => [row.productId, row.units]));
   return products.map((product) => {
     // A category deleted elsewhere reads as none until the list reloads.
     const category = (product.categoryId && byId.get(product.categoryId)) || null;
@@ -59,14 +84,20 @@ export function toRows(
       ...product,
       category,
       categoryName: category?.name ?? NO_CATEGORY,
+      manufacturerName: (product.manufacturerId && makers.get(product.manufacturerId)?.name) || '',
+      soldUnits: sold.get(product.id) ?? 0,
       level: levelOf(product),
       valueCents: product.quantity * product.priceCents,
-      marginCents: product.priceCents - product.costCents,
+      marginCents:
+        Math.round((product.priceCents * 100) / (100 + product.vatRate)) - product.costCents,
     };
   });
 }
 
-/** The search looks at the name, the reference and the category, ignoring accents and case. */
+/**
+ * The search looks at the name, the reference, the category and the manufacturer, ignoring
+ * accents and case.
+ */
 export function filterProducts<T extends ProductRow>(
   rows: readonly T[],
   filters: StockFilters,
@@ -82,8 +113,10 @@ export function filterProducts<T extends ProductRow>(
       return false;
     }
     if (filters.level !== 'all' && row.level !== filters.level) return false;
+    const manufacturer = filters.manufacturer ?? 'all';
+    if (manufacturer !== 'all' && row.manufacturerId !== manufacturer) return false;
     if (needle === '') return true;
-    return [row.name, row.sku ?? '', row.categoryName].some((text) =>
+    return [row.name, row.sku ?? '', row.categoryName, row.manufacturerName].some((text) =>
       normalizeText(text).includes(needle),
     );
   });
@@ -91,7 +124,11 @@ export function filterProducts<T extends ProductRow>(
 
 /** How many filters of the folding panel are on (the search box is not one of them). */
 export function activeFilterCount(filters: StockFilters): number {
-  return Number(filters.category !== 'all') + Number(filters.level !== 'all');
+  return (
+    Number(filters.category !== 'all') +
+    Number(filters.level !== 'all') +
+    Number((filters.manufacturer ?? 'all') !== 'all')
+  );
 }
 
 export interface StockTotals {
@@ -131,10 +168,14 @@ export interface ProductDraft {
   name: string;
   sku: string;
   categoryId: string | null;
+  manufacturerId: string | null;
   quantity: string;
   minQuantity: string;
+  /** The retail price, VAT included. */
   price: string;
+  /** The purchase price, before VAT. */
   cost: string;
+  vatRate: VatRate;
   notes: string;
 }
 
@@ -142,10 +183,12 @@ export const EMPTY_DRAFT: ProductDraft = {
   name: '',
   sku: '',
   categoryId: null,
+  manufacturerId: null,
   quantity: '',
   minQuantity: '',
   price: '',
   cost: '',
+  vatRate: DEFAULT_VAT_RATE,
   notes: '',
 };
 
@@ -154,10 +197,12 @@ export function draftOf(product: Product): ProductDraft {
     name: product.name,
     sku: product.sku ?? '',
     categoryId: product.categoryId,
+    manufacturerId: product.manufacturerId,
     quantity: String(product.quantity),
     minQuantity: product.minQuantity ? String(product.minQuantity) : '',
     price: product.priceCents ? (product.priceCents / 100).toFixed(2).replace('.', ',') : '',
     cost: product.costCents ? (product.costCents / 100).toFixed(2).replace('.', ',') : '',
+    vatRate: product.vatRate,
     notes: product.notes ?? '',
   };
 }
@@ -169,10 +214,12 @@ export interface ProductValues {
   name: string;
   sku: string | null;
   categoryId: string | null;
+  manufacturerId: string | null;
   quantity: number;
   minQuantity: number;
   priceCents: number;
   costCents: number;
+  vatRate: VatRate;
   notes: string | null;
 }
 
@@ -192,11 +239,15 @@ export function readDraft(draft: ProductDraft): DraftResult {
   }
   const priceCents = draft.price.trim() === '' ? 0 : eurosToCents(draft.price);
   if (priceCents === null || priceCents < 0) {
-    return { ok: false, field: 'price', message: 'El precio no es válido; por ejemplo 12,50' };
+    return { ok: false, field: 'price', message: 'El PVP no es válido; por ejemplo 12,50' };
   }
   const costCents = draft.cost.trim() === '' ? 0 : eurosToCents(draft.cost);
   if (costCents === null || costCents < 0) {
-    return { ok: false, field: 'cost', message: 'El coste no es válido; por ejemplo 7,50' };
+    return {
+      ok: false,
+      field: 'cost',
+      message: 'El precio de compra no es válido; por ejemplo 7,50',
+    };
   }
   return {
     ok: true,
@@ -204,10 +255,12 @@ export function readDraft(draft: ProductDraft): DraftResult {
       name,
       sku: draft.sku.trim() || null,
       categoryId: draft.categoryId,
+      manufacturerId: draft.manufacturerId,
       quantity,
       minQuantity,
       priceCents,
       costCents,
+      vatRate: draft.vatRate,
       notes: draft.notes.trim() || null,
     },
   };
@@ -236,4 +289,13 @@ export function marginText(priceCents: number, costCents: number): string {
   const { cents, percent } = unitMargin(priceCents, costCents);
   const amount = formatCents(cents);
   return percent === null ? amount : `${amount} (${percent} %)`;
+}
+
+/**
+ * What one unit leaves once its cost is paid and its VAT handed over: the retail price without
+ * its VAT minus the purchase price (which carries none), in euros and as a share of that net price.
+ */
+export function netMarginText(priceCents: number, costCents: number, vatRate: number): string {
+  const netPrice = Math.round((priceCents * 100) / (100 + vatRate));
+  return marginText(netPrice, costCents);
 }

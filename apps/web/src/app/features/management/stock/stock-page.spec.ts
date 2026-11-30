@@ -20,10 +20,12 @@ function product(id: number, overrides: Partial<Product>): Product {
     id: String(id).padStart(24, '0'),
     name: 'Producto',
     categoryId: null,
+    manufacturerId: null,
     quantity: 5,
     minQuantity: 0,
     priceCents: 100,
     costCents: 0,
+    vatRate: 21,
     createdAt: '2026-11-01T00:00:00.000Z',
     updatedAt: '2026-11-01T00:00:00.000Z',
     ...overrides,
@@ -39,7 +41,15 @@ const products = [
 describe('StockPage', () => {
   function setup(api: Partial<Record<keyof ApiClient, unknown>>): ComponentFixture<StockPage> {
     TestBed.configureTestingModule({
-      providers: [provideRouter([]), providePrimeNgTheme(), { provide: ApiClient, useValue: api }],
+      providers: [
+        provideRouter([]),
+        providePrimeNgTheme(),
+        {
+          provide: ApiClient,
+          // No manufacturers and no sales unless a test says otherwise.
+          useValue: { manufacturers: () => of([]), topProducts: () => of([]), ...api },
+        },
+      ],
     });
     const fixture = TestBed.createComponent(StockPage);
     fixture.detectChanges();
@@ -100,7 +110,12 @@ describe('StockPage', () => {
         providePrimeNgTheme(),
         {
           provide: ApiClient,
-          useValue: { products: () => of(products), stockCategories: () => of(categories) },
+          useValue: {
+            products: () => of(products),
+            stockCategories: () => of(categories),
+            manufacturers: () => of([]),
+            topProducts: () => of([]),
+          },
         },
       ],
     });

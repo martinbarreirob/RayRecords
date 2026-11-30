@@ -73,6 +73,60 @@ describe('buildStock', () => {
     }
   });
 
+  it('gives every category a manufacturer and its products to it', () => {
+    const { manufacturers, products } = build();
+    expect(manufacturers).toHaveLength(SHOP_CATEGORIES.length);
+    expect(new Set(manufacturers.map((manufacturer) => manufacturer.nameKey)).size).toBe(
+      manufacturers.length,
+    );
+    for (const product of products) {
+      expect(product.manufacturerId === null).toBe(product.categoryId === null);
+    }
+    expect(new Set(products.map((product) => product.vatRate))).toEqual(new Set([21, 0]));
+  });
+
+  it('delivers in its purchases exactly what each product started with', () => {
+    const { manufacturers, products, purchases, tickets } = build();
+    expect(purchases.map((purchase) => purchase.number)).toEqual(purchases.map((_, i) => i + 1));
+    const dates = purchases.map((purchase) => purchase.date);
+    expect(dates).toEqual([...dates].sort());
+    expect(purchases.some((purchase) => purchase.manufacturerId === null)).toBe(true);
+    for (const manufacturer of manufacturers) {
+      const own = purchases.filter((purchase) => purchase.manufacturerId?.equals(manufacturer._id));
+      expect(own.length).toBe(2);
+      expect(own.every((purchase) => purchase.manufacturerName === manufacturer.name)).toBe(true);
+    }
+
+    const units = new Map<string, number>();
+    const add = (id: string, quantity: number) => units.set(id, (units.get(id) ?? 0) + quantity);
+    for (const purchase of purchases) {
+      expect(purchase.totalCents).toBe(purchase.baseCents + purchase.vatCents);
+      expect(purchase.baseCents).toBe(
+        purchase.lines.reduce((sum, line) => sum + line.quantity * line.unitCostCents, 0),
+      );
+      for (const line of purchase.lines) add(line.productId.toHexString(), line.quantity);
+    }
+    for (const line of tickets.flatMap((ticket) => ticket.lines)) {
+      add(line.productId.toHexString(), -line.quantity);
+    }
+    for (const product of products) {
+      expect(units.get(product._id.toHexString()) ?? 0).toBe(product.quantity);
+    }
+  });
+
+  it('makes some tickets out to a customer, and copies reference and VAT to every line', () => {
+    const { products, tickets } = build();
+    const invoices = tickets.filter((ticket) => ticket.customer);
+    expect(invoices.length).toBeGreaterThanOrEqual(3);
+    expect(invoices.length).toBeLessThan(tickets.length / 4);
+    const byId = new Map(products.map((product) => [product._id.toHexString(), product]));
+    for (const line of tickets.flatMap((ticket) => ticket.lines)) {
+      const product = byId.get(line.productId.toHexString());
+      expect(line.sku).toBe(product?.sku);
+      expect(line.vatRate).toBe(product?.vatRate);
+    }
+  });
+
   it('gives a clear best seller for the sales screen', () => {
     const { tickets } = build();
     const units = new Map<string, number>();

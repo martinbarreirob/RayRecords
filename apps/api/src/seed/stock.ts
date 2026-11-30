@@ -1,6 +1,14 @@
-import type { StockCategory } from '@rayrecords/shared';
+import { DEFAULT_TIME_ZONE, DEFAULT_VAT_RATE, addDays, todayIn } from '@rayrecords/shared';
+import type { StockCategory, TicketCustomer, VatRate } from '@rayrecords/shared';
 import { ObjectId } from 'mongodb';
-import type { ProductDoc, StockCategoryDoc, TicketDoc } from '../db/documents';
+import type {
+  ManufacturerDoc,
+  ProductDoc,
+  PurchaseDoc,
+  StockCategoryDoc,
+  TicketDoc,
+} from '../db/documents';
+import { purchaseTotals } from '../modules/purchases/routes';
 import { categoryNameKey } from '../modules/stock/routes';
 import type { Rng } from './rng';
 
@@ -15,6 +23,71 @@ const CATEGORY_LOOKS: Record<ShopCategory, Pick<StockCategory, 'icon' | 'color' 
   Joyería: { icon: 'diamond', color: '#f6e1f9', iconColor: '#a21caf' },
   Ropa: { icon: 'shirt', color: '#d9f2ee', iconColor: '#0f766e' },
 };
+
+/** Who each category is bought from (fictional); the products without a category have nobody. */
+const MANUFACTURERS: Record<
+  ShopCategory,
+  Pick<ManufacturerDoc, 'name' | 'contact' | 'phone' | 'email' | 'taxId' | 'notes'>
+> = {
+  Accesorios: {
+    name: 'Complementos Atlántico',
+    contact: 'Lucía Varela',
+    phone: '900 000 101',
+    email: 'pedidos@complementos-atlantico.example',
+    taxId: 'B00000001',
+    notes: 'Pedido mínimo de 150 €. Reparte los martes.',
+  },
+  Bolsos: {
+    name: 'Marroquinería Ubrique Sur',
+    contact: 'Andrés Polo',
+    phone: '900 000 102',
+    email: 'comercial@ubrique-sur.example',
+    taxId: 'B00000002',
+  },
+  Joyería: {
+    name: 'Taller Plata Fina',
+    contact: 'Noa Castro',
+    phone: '900 000 103',
+    email: 'taller@plata-fina.example',
+    taxId: 'B00000003',
+    notes: 'Piezas hechas a mano: tres semanas de plazo.',
+  },
+  Ropa: {
+    name: 'Textil Rías Baixas',
+    contact: 'Iria Souto',
+    phone: '900 000 104',
+    taxId: 'B00000004',
+  },
+};
+
+/** How long before today the opening deliveries of the sample shop arrived. */
+const DELIVERY_DAYS_AGO = 35;
+
+/**
+ * How long ago each manufacturer restocked its popular products (a weight of `RESTOCK_WEIGHT` or
+ * more), in the order of the categories: a third of what they started with came in that delivery.
+ */
+const RESTOCK_DAYS_AGO = [18, 12, 7, 3] as const;
+const RESTOCK_WEIGHT = 7;
+
+/** The products that are not sold at the general rate: a gift card carries no VAT when sold. */
+const VAT_RATES_BY_SKU: Record<string, VatRate> = { 'REG-025': 0 };
+
+/** Who asked for an invoice (fictional): one ticket in every `INVOICE_EVERY` is made out to them. */
+const INVOICE_EVERY = 9;
+const CUSTOMERS: TicketCustomer[] = [
+  { name: 'Estudio Marea S.L.', taxId: 'B00000011', address: 'Rúa do Exemplo 12, 36201 Vigo' },
+  {
+    name: 'Carla Demo Ferreiro',
+    taxId: '00000000T',
+    address: 'Avenida de Proba 4, 2.º B, 15003 A Coruña',
+  },
+  {
+    name: 'Regalos de Empresa Norte S.L.',
+    taxId: 'B00000012',
+    address: 'Praza da Mostra 1, 27001 Lugo',
+  },
+];
 
 /**
  * name, reference, category, units before any sale, low-stock minimum, unit price in cents and
@@ -74,6 +147,12 @@ const OPENING_HOUR = 10;
 const CLOSING_HOUR = 20;
 
 export interface SeededStock {
+  manufacturers: ManufacturerDoc[];
+  /**
+   * The opening deliveries (one per manufacturer and one bought from nobody in particular) and a
+   * later restock per manufacturer. Together they add up to what each product started with.
+   */
+  purchases: PurchaseDoc[];
   categories: StockCategoryDoc[];
   products: ProductDoc[];
   tickets: TicketDoc[];
@@ -94,19 +173,87 @@ export function buildStock(now: Date, rng: Rng): SeededStock {
   }));
   const categoryIds = new Map(categories.map((category) => [category.name, category._id]));
 
+  const manufacturers: ManufacturerDoc[] = SHOP_CATEGORIES.map((category) => ({
+    _id: new ObjectId(),
+    ...MANUFACTURERS[category],
+    nameKey: categoryNameKey(MANUFACTURERS[category].name),
+    createdAt: now,
+    updatedAt: now,
+  }));
+  const manufacturerOf = new Map(
+    SHOP_CATEGORIES.map((category, index) => [category, manufacturers[index]!]),
+  );
+
   const products: ProductDoc[] = ROWS.map(
     ([name, sku, category, quantity, minQuantity, priceCents], index) => ({
       _id: new ObjectId(),
       name,
       sku,
       categoryId: (category && categoryIds.get(category)) || null,
+      manufacturerId: (category && manufacturerOf.get(category)?._id) || null,
       quantity,
       minQuantity,
       priceCents,
       costCents: unitCost(priceCents, index),
+      vatRate: VAT_RATES_BY_SKU[sku] ?? DEFAULT_VAT_RATE,
       createdAt: now,
       updatedAt: now,
     }),
+  );
+
+  // The units before any sale, split between the opening delivery and, for the popular products
+  // of a manufacturer, a later restock.
+  const today = todayIn(DEFAULT_TIME_ZONE, now);
+  const restocked = new Map(
+    products.map((product, index) => [
+      product,
+      product.manufacturerId && ROWS[index]![6] >= RESTOCK_WEIGHT
+        ? Math.floor(product.quantity / 3)
+        : 0,
+    ]),
+  );
+  const purchases: PurchaseDoc[] = [];
+  const deliver = (
+    manufacturer: ManufacturerDoc | null,
+    daysAgo: number,
+    units: (product: ProductDoc) => number,
+    notes?: string,
+  ) => {
+    const lines = products
+      .filter((product) =>
+        manufacturer
+          ? product.manufacturerId?.equals(manufacturer._id)
+          : product.manufacturerId === null,
+      )
+      .map((product) => ({
+        productId: product._id,
+        name: product.name,
+        ...(product.sku !== undefined && { sku: product.sku }),
+        quantity: units(product),
+        unitCostCents: product.costCents ?? 0,
+        vatRate: product.vatRate ?? DEFAULT_VAT_RATE,
+      }))
+      .filter((line) => line.quantity > 0);
+    if (!lines.length) return;
+    const number = purchases.length + 1;
+    purchases.push({
+      _id: new ObjectId(),
+      number,
+      manufacturerId: manufacturer?._id ?? null,
+      manufacturerName: manufacturer?.name ?? '',
+      date: addDays(today, -daysAgo),
+      ...(manufacturer && { reference: `ALB-${String(number).padStart(4, '0')}` }),
+      ...(notes !== undefined && { notes }),
+      lines,
+      ...purchaseTotals(lines),
+      createdAt: now,
+    });
+  };
+  const opening = (product: ProductDoc) => product.quantity - (restocked.get(product) ?? 0);
+  for (const manufacturer of manufacturers) deliver(manufacturer, DELIVERY_DAYS_AGO, opening);
+  deliver(null, DELIVERY_DAYS_AGO, opening, 'Material de regalo, comprado en tienda.');
+  manufacturers.forEach((manufacturer, index) =>
+    deliver(manufacturer, RESTOCK_DAYS_AGO[index]!, (product) => restocked.get(product) ?? 0),
   );
 
   // One entry per unit of weight: picking from it favours the popular products.
@@ -133,20 +280,26 @@ export function buildStock(now: Date, rng: Rng): SeededStock {
     const lines = [...sold].map(([product, quantity]) => ({
       productId: product._id,
       name: product.name,
+      ...(product.sku !== undefined && { sku: product.sku }),
       quantity,
       unitPriceCents: product.priceCents,
       unitCostCents: product.costCents ?? 0,
+      vatRate: product.vatRate ?? DEFAULT_VAT_RATE,
     }));
     tickets.push({
       _id: new ObjectId(),
       number: tickets.length + 1,
       lines,
       totalCents: lines.reduce((sum, line) => sum + line.quantity * line.unitPriceCents, 0),
+      // By position, not by chance, so the sales stay the same.
+      ...(tickets.length % INVOICE_EVERY === INVOICE_EVERY - 1 && {
+        customer: CUSTOMERS[Math.floor(tickets.length / INVOICE_EVERY) % CUSTOMERS.length]!,
+      }),
       createdAt,
     });
   }
 
-  return { categories, products, tickets };
+  return { manufacturers, purchases, categories, products, tickets };
 }
 
 /**

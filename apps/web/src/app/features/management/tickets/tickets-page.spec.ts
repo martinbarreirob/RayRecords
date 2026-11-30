@@ -95,7 +95,7 @@ describe('TicketsPage', () => {
   it('lists the tickets and opens the newest one', () => {
     const { fixture } = setup();
     expect(numbers(fixture)).toEqual(['#3', '#2', '#1']);
-    expect(receiptTitle(fixture)).toBe('Ticket n.º 3');
+    expect(receiptTitle(fixture)).toBe('Ticket n.º 000003');
     expect(el(fixture).querySelector('.shown')?.textContent?.trim()).toContain('3 tickets');
     expect(el(fixture).querySelector('.shown')?.textContent).toContain('17,10');
     // The same count and total also close the list (shown there on a phone).
@@ -151,7 +151,7 @@ describe('TicketsPage', () => {
 
   it('opens the ticket named in the address', () => {
     const { fixture } = setup(() => of(tickets), tickets[2]!.id);
-    expect(receiptTitle(fixture)).toBe('Ticket n.º 1');
+    expect(receiptTitle(fixture)).toBe('Ticket n.º 000001');
   });
 
   it('shows the lines and the total of the chosen ticket', () => {
@@ -159,7 +159,7 @@ describe('TicketsPage', () => {
     el(fixture).querySelectorAll<HTMLButtonElement>('.open')[1]!.click();
     fixture.detectChanges();
 
-    expect(receiptTitle(fixture)).toBe('Ticket n.º 2');
+    expect(receiptTitle(fixture)).toBe('Ticket n.º 000002');
     const lines = [...el(fixture).querySelectorAll('.receipt .lines li')].map((li) =>
       li.textContent?.replace(/\s+/g, ' ').trim(),
     );
@@ -175,7 +175,7 @@ describe('TicketsPage', () => {
     const { fixture } = setup();
     type(fixture, 'pilas');
     expect(numbers(fixture)).toEqual(['#1']);
-    expect(receiptTitle(fixture)).toBe('Ticket n.º 1');
+    expect(receiptTitle(fixture)).toBe('Ticket n.º 000001');
 
     type(fixture, 'zumo');
     expect(el(fixture).querySelector('.list .empty')?.textContent).toContain('Ningún ticket');
@@ -216,7 +216,7 @@ describe('TicketsPage', () => {
     const { fixture } = setup(() => of([]));
     el(fixture).querySelector<HTMLButtonElement>('.segmented button:nth-child(2)')!.click();
     fixture.detectChanges();
-    expect(el(fixture).querySelector('.list .empty')?.textContent).toContain('esas fechas');
+    expect(el(fixture).querySelector('.list .empty')?.textContent).toContain('esos filtros');
   });
 
   it('says where tickets come from when there are none', () => {

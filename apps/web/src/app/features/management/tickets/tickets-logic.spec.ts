@@ -1,7 +1,13 @@
 import type { Ticket } from '@rayrecords/shared';
 import { describe, expect, it } from 'vitest';
 import {
+  csvAmount,
+  csvDate,
   filterTickets,
+  invoiceParam,
+  ticketLinesToCsv,
+  ticketsFileName,
+  ticketsToCsv,
   formatTicketDate,
   isRangeActive,
   orderedRange,
@@ -121,5 +127,71 @@ describe('totals and labels', () => {
   it('says unit or units', () => {
     expect(unitsLabel(1)).toBe('1 unidad');
     expect(unitsLabel(4)).toBe('4 unidades');
+  });
+});
+
+describe('export', () => {
+  const sold: Ticket = {
+    id: 'a'.repeat(24),
+    number: 7,
+    lines: [
+      {
+        productId: 'b'.repeat(24),
+        name: 'Bolso "tote"; lona',
+        sku: 'BOL-2',
+        quantity: 2,
+        unitPriceCents: 605,
+      },
+      { productId: 'c'.repeat(24), name: 'Libro', quantity: 1, unitPriceCents: 1040, vatRate: 4 },
+    ],
+    totalCents: 2250,
+    customer: { name: 'Ana Ruiz', taxId: '00000000T', address: 'Calle Mayor 1' },
+    createdAt: '2026-11-18T09:32:00.000Z',
+  };
+
+  it('writes amounts and dates the way a Spanish spreadsheet reads them', () => {
+    expect(csvAmount(123456)).toBe('1234,56');
+    expect(csvAmount(5)).toBe('0,05');
+    expect(csvDate('2026-11-18T23:30:00.000Z', 'Europe/Madrid')).toEqual(['19/11/2026', '00:30']);
+  });
+
+  it('gives a row per ticket with the base and the VAT of each rate and the customer', () => {
+    const [header, row] = ticketsToCsv([sold], 'Europe/Madrid').split('\r\n');
+    expect(header).toBe(
+      'N.º;Fecha de expedición;Hora;Artículos;Base imponible;IVA;Total;Base 21 %;IVA 21 %;Base 4 %;IVA 4 %;Cliente;NIF cliente;Domicilio cliente',
+    );
+    expect(row).toBe(
+      '000007;18/11/2026;10:32;3;20,00;2,50;22,50;10,00;2,10;10,00;0,40;Ana Ruiz;00000000T;Calle Mayor 1',
+    );
+  });
+
+  it('gives a row per line with its reference, unit price, VAT and total, quoting what needs it', () => {
+    const rows = ticketLinesToCsv([sold], 'Europe/Madrid').split('\r\n');
+    expect(rows[0]).toBe(
+      'N.º ticket;Fecha de expedición;Elemento;Referencia;Precio unidad;% IVA;Cantidad de IVA;Cantidad;Total;Base imponible',
+    );
+    expect(rows[1]).toBe(
+      '000007;18/11/2026;"Bolso ""tote""; lona";BOL-2;6,05;21;2,10;2;12,10;10,00',
+    );
+    expect(rows[2]).toBe('000007;18/11/2026;Libro;;10,40;4;0,40;1;10,40;10,00');
+  });
+
+  it('names the file after what it holds and the days it covers', () => {
+    const today = '2026-11-30';
+    expect(ticketsFileName('tickets', { from: '2026-11-01', to: '2026-11-30' }, today)).toBe(
+      'tickets-2026-11-01_2026-11-30.csv',
+    );
+    expect(ticketsFileName('lineas', { from: '', to: '' }, today)).toBe(
+      'tickets-lineas-2026-11-30.csv',
+    );
+    expect(ticketsFileName('tickets', { from: '2026-11-01', to: '' }, today)).toBe(
+      'tickets-desde-2026-11-01.csv',
+    );
+  });
+
+  it('turns the invoice filter into the request parameter', () => {
+    expect(invoiceParam('all')).toEqual({});
+    expect(invoiceParam('with')).toEqual({ invoice: true });
+    expect(invoiceParam('without')).toEqual({ invoice: false });
   });
 });

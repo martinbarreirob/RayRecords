@@ -179,9 +179,40 @@
   background: var(--surface);
 }
 
-/* The print button takes its own line at the end of the head. */
-.receipt-head .print {
+/* The buttons of the head sit together at its end. */
+.head-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
   margin-left: auto;
+}
+
+/* Who the ticket is made out to, when an invoice was asked for. */
+.customer {
+  flex: none;
+  display: grid;
+  gap: 2px;
+  padding: var(--space-3) var(--space-4);
+  border-bottom: 1px dashed var(--line-strong);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+
+  .muted {
+    font-size: var(--text-xs);
+  }
+}
+
+.c-when .badge {
+  margin-left: var(--space-2);
+}
+
+/* The export menu: a note on what is exported over its two options. */
+.dd-note {
+  max-width: 240px;
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  color: var(--muted);
+  font-size: var(--text-xs);
 }
 
 .receipt-head {
@@ -232,13 +263,42 @@
 
 .receipt-foot {
   flex: none;
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
+  display: grid;
   gap: var(--space-3);
   padding: var(--space-4);
   border-top: 1px dashed var(--line-strong);
   font-size: var(--text-sm);
+
+  .foot-total {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--space-1) var(--space-3);
+  }
+
+  /* Base and VAT of each rate. */
+  .vat {
+    width: 100%;
+    border-collapse: collapse;
+    color: var(--muted);
+    font-size: var(--text-xs);
+
+    th,
+    td {
+      padding: 2px 0;
+      font-weight: 400;
+      text-align: left;
+    }
+
+    .num {
+      text-align: right;
+    }
+
+    thead th {
+      border-bottom: 1px solid var(--line-soft);
+    }
+  }
 
   .total {
     color: var(--muted);
@@ -453,6 +513,8 @@
   }
 
   .sheet-actions {
+    display: grid;
+    gap: var(--space-2);
     padding: 0 var(--space-4) calc(var(--space-5) + env(safe-area-inset-bottom, 0px));
 
     .btn {

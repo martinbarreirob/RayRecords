@@ -1,13 +1,17 @@
 import type { Routes } from '@angular/router';
 import { providePrimeNgTheme } from '../../core/theme/provide-primeng';
 
-/** The management area: dashboard, stock, sales and tickets, each loaded on first visit. */
+/**
+ * The management area: dashboard, stock, sales, tickets, purchases and manufacturers, each loaded
+ * on first visit.
+ */
 export const MANAGEMENT_ROUTES: Routes = [
   { path: '', pathMatch: 'full', redirectTo: 'dashboard' },
   {
     path: 'dashboard',
     title: 'Dashboard · Gestión · RayRecords',
     loadComponent: () => import('./dashboard/dashboard-page').then((m) => m.DashboardPage),
+    providers: [providePrimeNgTheme()],
   },
   {
     path: 'stock',
@@ -19,11 +23,25 @@ export const MANAGEMENT_ROUTES: Routes = [
     path: 'ventas',
     title: 'Ventas · Gestión · RayRecords',
     loadComponent: () => import('./sales/sales-page').then((m) => m.SalesPage),
+    providers: [providePrimeNgTheme()],
   },
   {
     path: 'tickets',
     title: 'Tickets · Gestión · RayRecords',
     loadComponent: () => import('./tickets/tickets-page').then((m) => m.TicketsPage),
+    providers: [providePrimeNgTheme()],
+  },
+  {
+    path: 'compras',
+    title: 'Compras · Gestión · RayRecords',
+    loadComponent: () => import('./purchases/purchases-page').then((m) => m.PurchasesPage),
+    providers: [providePrimeNgTheme()],
+  },
+  {
+    path: 'proveedores',
+    title: 'Proveedores · Gestión · RayRecords',
+    loadComponent: () =>
+      import('./manufacturers/manufacturers-page').then((m) => m.ManufacturersPage),
     providers: [providePrimeNgTheme()],
   },
 ];

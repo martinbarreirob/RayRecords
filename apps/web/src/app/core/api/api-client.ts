@@ -17,17 +17,21 @@ import type {
   CreateAccount,
   CreateItem,
   CreateList,
+  CreateManufacturer,
   CreateProduct,
+  CreatePurchase,
   CreateRule,
   CreateStockCategory,
   CreateTicket,
   Dashboard,
+  DashboardLayout,
   ImportBatch,
   ImportResult,
   Item,
   List,
   ListsLayout,
   LoginInput,
+  Manufacturer,
   MonthlyCategoryTotal,
   CreateNoteCard,
   CreateNoteGroup,
@@ -38,6 +42,7 @@ import type {
   NoteGroup,
   Product,
   ProductSales,
+  Purchase,
   SetTransactionCategory,
   StockCategory,
   Ticket,
@@ -47,12 +52,14 @@ import type {
   UpdateAccount,
   UpdateItem,
   UpdateList,
+  UpdateManufacturer,
   UpdateNoteCard,
   UpdateNoteGroup,
   UpdateProduct,
   UpdateRule,
   UpdateCategory,
   UpdateStockCategory,
+  UpdateTicket,
   UpdateUser,
   User,
 } from '@rayrecords/shared';
@@ -69,6 +76,16 @@ export interface TicketsQuery {
   limit?: number;
   from?: string;
   to?: string;
+  /** `true` keeps the tickets made out to a customer, `false` the rest. */
+  invoice?: boolean;
+}
+
+export interface PurchasesQuery {
+  limit?: number;
+  from?: string;
+  to?: string;
+  /** Only the purchases of this manufacturer. */
+  manufacturer?: string;
 }
 
 /**
@@ -192,13 +209,33 @@ export abstract class ApiClient {
   /** Turns a cart into a ticket and takes the units out of the stock; 409 if there is not enough. */
   abstract createTicket(input: CreateTicket): Observable<Ticket>;
   /**
-   * Newest first; the server caps `limit` at 200. `from` and `to` are days (`YYYY-MM-DD`, both
-   * included) in the app's time zone.
+   * Newest first; the server caps `limit` at 5000 (the screen asks for 200, an export for all of
+   * a range). `from` and `to` are days (`YYYY-MM-DD`, both included) in the app's time zone.
    */
   abstract tickets(query?: TicketsQuery): Observable<Ticket[]>;
+  /** Makes a ticket out to a customer (an invoice was asked for), or removes them with `null`. */
+  abstract updateTicket(id: string, input: UpdateTicket): Observable<Ticket>;
   /** Units sold per product over every ticket, best seller first. */
   abstract topProducts(): Observable<ProductSales[]>;
 
+  /** Who the shop buys from, sorted by name. */
+  abstract manufacturers(): Observable<Manufacturer[]>;
+  abstract createManufacturer(input: CreateManufacturer): Observable<Manufacturer>;
+  /** `null` clears an optional field. */
+  abstract updateManufacturer(id: string, input: UpdateManufacturer): Observable<Manufacturer>;
+  /** Its products stay, without a manufacturer; its purchases keep its name. */
+  abstract deleteManufacturer(id: string): Observable<void>;
+
+  /** Goods received, newest first; `from` and `to` are the days they arrived. */
+  abstract purchases(query?: PurchasesQuery): Observable<Purchase[]>;
+  /** Records a delivery: its units go into the stock and its costs onto the products. */
+  abstract createPurchase(input: CreatePurchase): Observable<Purchase>;
+  /** Undoes a purchase and takes its units back out; 409 if some were already sold. */
+  abstract deletePurchase(id: string): Observable<void>;
+
   /** The management dashboard for the last 7, 30 or 90 days. */
   abstract dashboard(days: number): Observable<Dashboard>;
+  /** The arrangement of the dashboard; no tiles means the default one. */
+  abstract dashboardLayout(): Observable<DashboardLayout>;
+  abstract saveDashboardLayout(layout: DashboardLayout): Observable<DashboardLayout>;
 }

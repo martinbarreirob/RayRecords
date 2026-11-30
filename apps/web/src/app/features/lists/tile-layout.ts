@@ -1,11 +1,28 @@
-import type { ListTile, TileSpan } from '@rayrecords/shared';
+import type { ListTile } from '@rayrecords/shared';
 
 /**
- * Pure logic of the arrangement of the lists screen: a grid of columns and equal rows where each
- * tile takes one or two cells per axis. The arrangement is only an ordered list of tiles with a
- * size; the grid packs them (each one in the first gap it fits, like `grid-auto-flow: dense`), so
- * moving or resizing one makes the rest flow into the room there is. No Angular or DOM.
+ * Pure logic of an arrangement of tiles: a grid of columns and equal rows where each tile takes
+ * some cells per axis (one or two on the lists screen; the dashboard allows more). The arrangement
+ * is only an ordered list of tiles with a size; the grid packs them (each one in the first gap it
+ * fits, like `grid-auto-flow: dense`), so moving or resizing one makes the rest flow into the room
+ * there is. No Angular or DOM.
  */
+
+/** What the packing needs of a tile, whatever it shows. */
+export interface GridTile {
+  id: string;
+  w: number;
+  h: number;
+}
+
+/** The most cells a tile takes on each axis. */
+export interface MaxSpan {
+  w: number;
+  h: number;
+}
+
+/** The lists screen: a tile is one or two cells per axis. */
+export const LIST_MAX_SPAN: MaxSpan = { w: 2, h: 2 };
 
 /** Columns of the grid on a laptop and up; a tile takes half of them at most. */
 export const GRID_COLUMNS = 4;
@@ -14,22 +31,20 @@ export const TILE_ROW = 176;
 /** How many of the first lists get a 2 x 2 tile while the user has not arranged anything. */
 export const AUTO_LARGE = 2;
 
-export type TileSize = Pick<ListTile, 'w' | 'h'>;
-
-/** A tile with its place in the grid (column and row, from 0). */
-export interface PlacedTile extends ListTile {
-  col: number;
-  row: number;
-}
+export type TileSize = Pick<GridTile, 'w' | 'h'>;
 
 export interface Cell {
   col: number;
   row: number;
 }
 
-/** A span that fits the grid: one or two cells, never more columns than there are. */
-function span(value: number, max = 2): TileSpan {
-  return Math.min(max, Math.max(1, Math.round(value))) >= 2 ? 2 : 1;
+/** A tile with its place in the grid (column and row, from 0). */
+export type Placed<T extends GridTile> = T & Cell;
+export type PlacedTile = Placed<ListTile>;
+
+/** A span that fits: a whole number of cells from one to `max`. */
+function span(value: number, max: number): number {
+  return Math.min(max, Math.max(1, Math.round(value)));
 }
 
 /**
@@ -61,7 +76,10 @@ export function resolveTiles(
  * Where each tile goes: in order, each in the first gap (row by row, left to right) it fits in. A
  * tile wider than the grid is cut to its width.
  */
-export function packTiles(tiles: readonly ListTile[], columns = GRID_COLUMNS): PlacedTile[] {
+export function packTiles<T extends GridTile>(
+  tiles: readonly T[],
+  columns = GRID_COLUMNS,
+): Placed<T>[] {
   const taken: boolean[][] = [];
   const free = (col: number, row: number, w: number, h: number): boolean => {
     for (let r = row; r < row + h; r++) {
@@ -78,7 +96,7 @@ export function packTiles(tiles: readonly ListTile[], columns = GRID_COLUMNS): P
           const line = (taken[r] ??= []);
           for (let c = col; c < col + w; c++) line[c] = true;
         }
-        return { ...tile, w: w as TileSpan, col, row };
+        return { ...tile, w, col, row };
       }
     }
   });
@@ -89,12 +107,12 @@ export function packTiles(tiles: readonly ListTile[], columns = GRID_COLUMNS): P
  * the order is tried and the one that leaves the tile closest to the cell wins. A tie keeps the
  * tile where it is (so a drag does not flicker between equal places), then the earliest place.
  */
-export function moveTile(
-  tiles: readonly ListTile[],
+export function moveTile<T extends GridTile>(
+  tiles: readonly T[],
   id: string,
   target: Cell,
   columns = GRID_COLUMNS,
-): ListTile[] {
+): T[] {
   const from = tiles.findIndex((tile) => tile.id === id);
   const moving = tiles[from];
   if (!moving) return [...tiles];
@@ -114,7 +132,7 @@ export function moveTile(
 }
 
 /** The arrangement with tile `id` one place earlier (`-1`) or later (`1`) in the order. */
-export function shiftTile(tiles: readonly ListTile[], id: string, by: -1 | 1): ListTile[] {
+export function shiftTile<T extends GridTile>(tiles: readonly T[], id: string, by: -1 | 1): T[] {
   const from = tiles.findIndex((tile) => tile.id === id);
   const to = from + by;
   if (from < 0 || to < 0 || to >= tiles.length) return [...tiles];
@@ -123,19 +141,20 @@ export function shiftTile(tiles: readonly ListTile[], id: string, by: -1 | 1): L
   return next;
 }
 
-/** The arrangement with tile `id` at another size (cut to one or two cells per axis). */
-export function resizeTile(
-  tiles: readonly ListTile[],
+/** The arrangement with tile `id` at another size (cut to between one cell and `max` per axis). */
+export function resizeTile<T extends GridTile>(
+  tiles: readonly T[],
   id: string,
-  size: { w: number; h: number },
-): ListTile[] {
+  size: TileSize,
+  max: MaxSpan = LIST_MAX_SPAN,
+): T[] {
   return tiles.map((tile) =>
-    tile.id === id ? { ...tile, w: span(size.w), h: span(size.h) } : tile,
+    tile.id === id ? { ...tile, w: span(size.w, max.w), h: span(size.h, max.h) } : tile,
   );
 }
 
 /** True when both arrangements have the same tiles, in the same order, at the same sizes. */
-export function sameTiles(a: readonly ListTile[], b: readonly ListTile[]): boolean {
+export function sameTiles(a: readonly GridTile[], b: readonly GridTile[]): boolean {
   return (
     a.length === b.length &&
     a.every((tile, i) => tile.id === b[i]!.id && tile.w === b[i]!.w && tile.h === b[i]!.h)
@@ -151,8 +170,13 @@ export interface GridMetrics {
   gap: number;
 }
 
-export function gridMetrics(width: number, columns: number, gap: number): GridMetrics {
-  return { columns, cell: (width - gap * (columns - 1)) / columns, row: TILE_ROW, gap };
+export function gridMetrics(
+  width: number,
+  columns: number,
+  gap: number,
+  row = TILE_ROW,
+): GridMetrics {
+  return { columns, cell: (width - gap * (columns - 1)) / columns, row, gap };
 }
 
 /** Top-left corner of a cell, from the top-left corner of the grid. */
@@ -172,12 +196,18 @@ export function cellNear(point: { x: number; y: number }, w: number, m: GridMetr
 
 /**
  * The size a tile takes when its corner is dragged by (`dx`, `dy`) from the size it started with:
- * a cell more once the pointer is half a cell beyond, one or two cells per axis.
+ * a cell more once the pointer is half a cell beyond, from one cell to `max` per axis.
  */
-export function sizeAfterDrag(start: TileSize, dx: number, dy: number, m: GridMetrics): TileSize {
+export function sizeAfterDrag(
+  start: TileSize,
+  dx: number,
+  dy: number,
+  m: GridMetrics,
+  max: MaxSpan = LIST_MAX_SPAN,
+): TileSize {
   return {
-    w: span(start.w + dx / (m.cell + m.gap), Math.min(2, m.columns)),
-    h: span(start.h + dy / (m.row + m.gap)),
+    w: span(start.w + dx / (m.cell + m.gap), Math.min(max.w, m.columns)),
+    h: span(start.h + dy / (m.row + m.gap), max.h),
   };
 }
 

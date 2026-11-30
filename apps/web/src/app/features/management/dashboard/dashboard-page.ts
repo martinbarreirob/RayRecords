@@ -1,10 +1,19 @@
-import { Component, computed, inject, signal } from '@angular/core';
+import { Component, DestroyRef, computed, inject, signal } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { RouterLink } from '@angular/router';
-import type { Dashboard, StockCategory } from '@rayrecords/shared';
-import { forkJoin, type Subscription } from 'rxjs';
+import type {
+  Dashboard,
+  DashboardTile,
+  DashboardWidget,
+  Manufacturer,
+  StockCategory,
+} from '@rayrecords/shared';
+import { EMPTY, Subject, catchError, concatMap, forkJoin, tap, type Subscription } from 'rxjs';
 import { ApiClient } from '../../../core/api/api-client';
 import { apiErrorMessage } from '../../../core/api/errors';
 import { formatCents, formatUnits } from '../../../core/format';
+import { Dropdown } from '../../../core/ui/dropdown';
+import { Icon } from '../../../core/ui/icon';
 import { PageHeader } from '../../../core/ui/page-header';
 import { CategoryBadge } from '../../categories/category-badge';
 import { UNCATEGORIZED_LOOK } from '../../categories/uncategorized';
@@ -21,19 +30,25 @@ import {
   changeLabel,
   dayBars,
   longDay,
+  manufacturerRows,
   productRows,
   shortDay,
   type DayBar,
 } from './dashboard-logic';
+import { WidgetGrid } from './widget-grid';
+import { WIDGET_NAMES, addWidget, hiddenWidgets, resolveLayout } from './widget-layout';
 
 /**
- * The management area at a glance: what was sold in the chosen period and how it compares with
- * the one before, the sales day by day, the best sellers, the sales by category, the state of
- * the stock with what to restock, and the last tickets. Everything comes from one request.
+ * The management area at a glance, as a grid of widgets the user arranges: which ones are shown,
+ * in what order and at what size (see `widget-grid.ts`; the arrangement is kept on the account).
+ * The widgets cover what was sold in the chosen period and how it compares with the one before,
+ * the sales day by day, the best sellers, the sales by category and by manufacturer, the state of
+ * the stock with what to restock, the purchases and the last tickets. The figures come from one
+ * request; the rows of a widget lead to the screen that explains them.
  */
 @Component({
   selector: 'app-dashboard-page',
-  imports: [RouterLink, PageHeader, CategoryBadge],
+  imports: [RouterLink, PageHeader, CategoryBadge, WidgetGrid, Dropdown, Icon],
   host: { class: 'page' },
   styleUrls: ['./dashboard-page.scss', './dashboard-charts.scss'],
   template: `
@@ -43,276 +58,440 @@ import {
       [split]="true"
       [hideEyebrowOnMobile]="true"
     >
-      <div class="segmented" role="group" aria-label="Periodo">
-        @for (period of periods; track period.days) {
-          <button
-            type="button"
-            [attr.aria-pressed]="days() === period.days"
-            (click)="setDays(period.days)"
-          >
-            {{ period.label }}
-          </button>
+      @if (arranging()) {
+        <app-dropdown class="add-widget" label="Añadir un widget">
+          <app-icon trigger name="plus" />
+          <span trigger>Añadir widget</span>
+          <div panel class="dd-menu widget-menu" role="menu" aria-label="Widgets disponibles">
+            @for (widget of hidden(); track widget.id) {
+              <button
+                type="button"
+                data-pick
+                role="menuitem"
+                class="dd-opt widget-opt"
+                (click)="add(widget.id)"
+              >
+                <strong>{{ widget.name }}</strong>
+                <small>{{ widget.description }}</small>
+              </button>
+            } @empty {
+              <p class="widget-none">Ya están todos los widgets en el dashboard.</p>
+            }
+          </div>
+        </app-dropdown>
+        @if (customized()) {
+          <button type="button" class="btn ghost" (click)="resetLayout()">Restablecer</button>
         }
-      </div>
+        <button type="button" class="btn primary" (click)="arranging.set(false)">
+          <app-icon name="check" />
+          Hecho
+        </button>
+      } @else {
+        <div class="segmented" role="group" aria-label="Periodo">
+          @for (period of periods; track period.days) {
+            <button
+              type="button"
+              [attr.aria-pressed]="days() === period.days"
+              (click)="setDays(period.days)"
+            >
+              {{ period.label }}
+            </button>
+          }
+        </div>
+        <button type="button" class="btn arrange" (click)="arranging.set(true)">
+          <app-icon name="layout-grid" />
+          Editar distribución
+        </button>
+      }
     </app-page-header>
 
     @if (error(); as message) {
       <p class="alert" role="alert">{{ message }}</p>
     }
+    @if (layoutError(); as message) {
+      <p class="alert" role="alert">No se pudo guardar la distribución: {{ message }}</p>
+    }
+    @if (arranging()) {
+      <p class="arrange-hint">
+        Arrastra un widget para cambiarlo de sitio, tira de su esquina para cambiar su tamaño y
+        quítalo con su aspa. Con «Añadir widget» eliges qué más mostrar.
+      </p>
+    }
 
     @if (data(); as d) {
-      <div class="board" [class.is-refreshing]="loading()" [attr.aria-busy]="loading()">
-        <!-- Headline figures -->
-        <section class="tile">
-          <h2>Ventas · {{ days() }} días</h2>
-          <p class="figure num">{{ money(d.totals.totalCents) }}</p>
-          <p class="detail">{{ change() }}</p>
-          <p class="detail">
-            {{ count(d.totals.tickets) }} {{ d.totals.tickets === 1 ? 'ticket' : 'tickets' }} ·
-            ticket medio {{ money(average()) }}
-          </p>
-        </section>
-        <section class="tile">
-          <h2>Beneficio · {{ days() }} días</h2>
-          <p class="figure num">{{ money(profit()) }}</p>
-          <p class="detail">{{ profitDetail() }}</p>
-          @if (profitChange(); as text) {
-            <p class="detail">{{ text }}</p>
-          }
-        </section>
-        <section class="tile">
-          <h2>Hoy</h2>
-          <p class="figure num">{{ money(d.today.totalCents) }}</p>
-          <p class="detail">
-            {{ d.today.tickets }} {{ d.today.tickets === 1 ? 'ticket' : 'tickets' }} ·
-            {{ count(d.today.units) }} {{ d.today.units === 1 ? 'unidad' : 'unidades' }}
-          </p>
-        </section>
-        <section class="tile">
-          <h2>Valor del stock</h2>
-          <p class="figure num">{{ money(d.stock.valueCents) }}</p>
-          <p class="detail">
-            {{ count(d.stock.products) }} productos · {{ count(d.stock.units) }} unidades
-          </p>
-          @if (d.stock.costValueCents > 0) {
-            <p class="detail">A coste {{ money(d.stock.costValueCents) }}</p>
-          }
-        </section>
-
-        <!-- Sales day by day -->
-        <section class="card daily" aria-labelledby="dash-daily">
-          <header class="card-head">
-            <h2 id="dash-daily">Ventas por día</h2>
-            <p class="readout" aria-hidden="true">
-              @if (hovered(); as day) {
-                <strong class="num">{{ money(day.totalCents) }}</strong>
-                {{ long(day.date) }} · {{ day.tickets }}
-                {{ day.tickets === 1 ? 'ticket' : 'tickets' }}
-              } @else if (best(); as top) {
-                Mejor día: <strong class="num">{{ money(top.totalCents) }}</strong> el
-                {{ short(top.date) }}
-              }
-            </p>
-          </header>
-          @if (d.totals.tickets) {
-            <div class="plot" aria-hidden="true">
-              <span class="plot-max num">{{ money(maxDay()) }}</span>
-              <div class="bars" [class.hovering]="hovered()" (mouseleave)="hovered.set(null)">
-                @for (bar of bars(); track bar.date) {
-                  <span
-                    class="slot"
-                    [class.active]="hovered()?.date === bar.date"
-                    (mouseenter)="hovered.set(bar)"
-                  >
-                    <span class="bar" [style.height.%]="bar.height"></span>
-                    @if (hovered()?.date === bar.date) {
-                      <span class="tip num" [style.bottom]="'calc(' + bar.height + '% + 6px)'">
-                        {{ money(bar.totalCents) }}
-                      </span>
+      <app-widget-grid
+        class="board"
+        [class.is-refreshing]="loading()"
+        [attr.aria-busy]="loading()"
+        [tiles]="tiles()"
+        [names]="names"
+        [editing]="arranging()"
+        (tilesChange)="saveLayout($event)"
+      >
+        <ng-template let-tile>
+          @switch (tile.id) {
+            @case ('sales') {
+              <section class="tile">
+                <h2>Ventas · {{ days() }} días</h2>
+                <p class="figure num">{{ money(d.totals.totalCents) }}</p>
+                <p class="detail">{{ change() }}</p>
+                <p class="detail">
+                  {{ count(d.totals.tickets) }}
+                  {{ d.totals.tickets === 1 ? 'ticket' : 'tickets' }} · ticket medio
+                  {{ money(average()) }}
+                </p>
+              </section>
+            }
+            @case ('profit') {
+              <section class="tile">
+                <h2>Beneficio · {{ days() }} días</h2>
+                <p class="figure num">{{ money(profit()) }}</p>
+                <p class="detail">{{ profitDetail() }}</p>
+                @if (profitChange(); as text) {
+                  <p class="detail">{{ text }}</p>
+                }
+              </section>
+            }
+            @case ('today') {
+              <section class="tile">
+                <h2>Hoy</h2>
+                <p class="figure num">{{ money(d.today.totalCents) }}</p>
+                <p class="detail">
+                  {{ d.today.tickets }} {{ d.today.tickets === 1 ? 'ticket' : 'tickets' }} ·
+                  {{ count(d.today.units) }} {{ d.today.units === 1 ? 'unidad' : 'unidades' }}
+                </p>
+              </section>
+            }
+            @case ('stockValue') {
+              <section class="tile">
+                <h2>Valor del stock</h2>
+                <p class="figure num">{{ money(d.stock.valueCents) }}</p>
+                <p class="detail">
+                  {{ count(d.stock.products) }} productos · {{ count(d.stock.units) }} unidades
+                </p>
+                @if (d.stock.costValueCents > 0) {
+                  <p class="detail">A coste {{ money(d.stock.costValueCents) }}</p>
+                }
+              </section>
+            }
+            @case ('purchases') {
+              <section class="tile">
+                <h2>Compras · {{ days() }} días</h2>
+                <p class="figure num">{{ money(d.purchases.totalCents) }}</p>
+                <p class="detail">
+                  {{ d.purchases.count }} {{ d.purchases.count === 1 ? 'compra' : 'compras' }} ·
+                  {{ count(d.purchases.units) }}
+                  {{ d.purchases.units === 1 ? 'unidad' : 'unidades' }}
+                </p>
+                <p class="detail"><a routerLink="/gestion/compras">Ver compras</a></p>
+              </section>
+            }
+            @case ('daily') {
+              <section class="card daily" aria-labelledby="dash-daily">
+                <header class="card-head">
+                  <h2 id="dash-daily">Ventas por día</h2>
+                  <p class="readout" aria-hidden="true">
+                    @if (hovered(); as day) {
+                      <strong class="num">{{ money(day.totalCents) }}</strong>
+                      {{ long(day.date) }} · {{ day.tickets }}
+                      {{ day.tickets === 1 ? 'ticket' : 'tickets' }}
+                    } @else if (best(); as top) {
+                      Mejor día: <strong class="num">{{ money(top.totalCents) }}</strong> el
+                      {{ short(top.date) }}
                     }
-                  </span>
+                  </p>
+                </header>
+                @if (d.totals.tickets) {
+                  <div class="plot" aria-hidden="true">
+                    <span class="plot-max num">{{ money(maxDay()) }}</span>
+                    <div class="bars" [class.hovering]="hovered()" (mouseleave)="hovered.set(null)">
+                      @for (bar of bars(); track bar.date) {
+                        <span
+                          class="slot"
+                          [class.active]="hovered()?.date === bar.date"
+                          (mouseenter)="hovered.set(bar)"
+                        >
+                          <span class="bar" [style.height.%]="bar.height"></span>
+                          @if (hovered()?.date === bar.date) {
+                            <span
+                              class="tip num"
+                              [style.bottom]="'calc(' + bar.height + '% + 6px)'"
+                            >
+                              {{ money(bar.totalCents) }}
+                            </span>
+                          }
+                        </span>
+                      }
+                    </div>
+                    <div class="axis">
+                      @for (label of axis(); track $index) {
+                        <span>{{ label }}</span>
+                      }
+                    </div>
+                  </div>
+                  <!-- The same figures for whoever cannot see the bars. -->
+                  <div class="sr-only">
+                    <table>
+                      <caption>
+                        Ventas de cada día del periodo
+                      </caption>
+                      <thead>
+                        <tr>
+                          <th scope="col">Día</th>
+                          <th scope="col">Ventas</th>
+                          <th scope="col">Tickets</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        @for (bar of bars(); track bar.date) {
+                          <tr>
+                            <th scope="row">{{ long(bar.date) }}</th>
+                            <td>{{ money(bar.totalCents) }}</td>
+                            <td>{{ bar.tickets }}</td>
+                          </tr>
+                        }
+                      </tbody>
+                    </table>
+                  </div>
+                } @else {
+                  <p class="none">
+                    Sin ventas en este periodo.
+                    <a routerLink="/gestion/ventas">Hacer una venta</a>
+                  </p>
                 }
-              </div>
-              <div class="axis">
-                @for (label of axis(); track $index) {
-                  <span>{{ label }}</span>
+              </section>
+            }
+            @case ('topStock') {
+              <section class="card stock" aria-labelledby="dash-stock">
+                <header class="card-head">
+                  <h2 id="dash-stock">Stock de los más vendidos</h2>
+                  <a routerLink="/gestion/stock" [queryParams]="{ orden: 'vendidos' }">
+                    Ver stock
+                  </a>
+                </header>
+                @if (d.stock.products) {
+                  <div class="state-bar" aria-hidden="true">
+                    @for (slice of slices(); track slice.id) {
+                      @if (slice.count) {
+                        <span [class]="'seg ' + slice.id" [style.flex-grow]="slice.count"></span>
+                      }
+                    }
+                  </div>
+                  <ul class="legend">
+                    @for (slice of slices(); track slice.id) {
+                      <li>
+                        <span [class]="'dot ' + slice.id" aria-hidden="true"></span>
+                        {{ slice.label }}
+                        <strong class="num">{{ slice.count }}</strong>
+                      </li>
+                    }
+                  </ul>
                 }
-              </div>
-            </div>
-            <!-- The same figures for whoever cannot see the bars. -->
-            <div class="sr-only">
-              <table>
-                <caption>
-                  Ventas de cada día del periodo
-                </caption>
-                <thead>
-                  <tr>
-                    <th scope="col">Día</th>
-                    <th scope="col">Ventas</th>
-                    <th scope="col">Tickets</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  @for (bar of bars(); track bar.date) {
-                    <tr>
-                      <th scope="row">{{ long(bar.date) }}</th>
-                      <td>{{ money(bar.totalCents) }}</td>
-                      <td>{{ bar.tickets }}</td>
-                    </tr>
-                  }
-                </tbody>
-              </table>
-            </div>
-          } @else {
-            <p class="none">
-              Sin ventas en este periodo.
-              <a routerLink="/gestion/ventas">Hacer una venta</a>
-            </p>
-          }
-        </section>
-
-        <!-- Stock of the best sellers -->
-        <section class="card stock" aria-labelledby="dash-stock">
-          <header class="card-head">
-            <h2 id="dash-stock">Stock de los más vendidos</h2>
-            <a routerLink="/gestion/stock">Ver stock</a>
-          </header>
-          @if (d.stock.products) {
-            <div class="state-bar" aria-hidden="true">
-              @for (slice of slices(); track slice.id) {
-                @if (slice.count) {
-                  <span [class]="'seg ' + slice.id" [style.flex-grow]="slice.count"></span>
+                @if (d.topStock.length) {
+                  <ul class="stock-rank scroll">
+                    @for (product of d.topStock; track product.id) {
+                      <li>
+                        <a
+                          class="name row-link"
+                          routerLink="/gestion/tickets"
+                          [queryParams]="{ buscar: product.name }"
+                          [attr.aria-label]="'Ver los tickets con ' + product.name"
+                        >
+                          {{ product.name }}
+                        </a>
+                        @if (product.quantity === 0) {
+                          <span class="badge danger">Agotado</span>
+                        } @else if (
+                          product.minQuantity > 0 && product.quantity <= product.minQuantity
+                        ) {
+                          <span class="badge warning">Quedan {{ product.quantity }}</span>
+                        } @else {
+                          <span class="left num">{{ product.quantity }} en stock</span>
+                        }
+                      </li>
+                    }
+                  </ul>
+                } @else if (d.stock.products) {
+                  <p class="none">
+                    Sin ventas en este periodo.
+                    <a routerLink="/gestion/ventas">Hacer una venta</a>
+                  </p>
+                } @else {
+                  <p class="none">
+                    Todavía no hay productos.
+                    <a routerLink="/gestion/stock">Añadir productos</a>
+                  </p>
                 }
-              }
-            </div>
-            <ul class="legend">
-              @for (slice of slices(); track slice.id) {
-                <li>
-                  <span [class]="'dot ' + slice.id" aria-hidden="true"></span>
-                  {{ slice.label }}
-                  <strong class="num">{{ slice.count }}</strong>
-                </li>
-              }
-            </ul>
-          }
-          @if (d.topStock.length) {
-            <ul class="stock-rank">
-              @for (product of d.topStock; track product.id) {
-                <li>
-                  <span class="name">{{ product.name }}</span>
-                  @if (product.quantity === 0) {
-                    <span class="badge danger">Agotado</span>
-                  } @else if (product.minQuantity > 0 && product.quantity <= product.minQuantity) {
-                    <span class="badge warning">Quedan {{ product.quantity }}</span>
-                  } @else {
-                    <span class="left num">{{ product.quantity }} en stock</span>
-                  }
-                </li>
-              }
-            </ul>
-          } @else if (d.stock.products) {
-            <p class="none">
-              Sin ventas en este periodo.
-              <a routerLink="/gestion/ventas">Hacer una venta</a>
-            </p>
-          } @else {
-            <p class="none">
-              Todavía no hay productos.
-              <a routerLink="/gestion/stock">Añadir productos</a>
-            </p>
-          }
-        </section>
-
-        <!-- Best sellers -->
-        <section class="card third top" aria-labelledby="dash-top">
-          <header class="card-head">
-            <h2 id="dash-top">Más vendidos</h2>
-            <span class="muted">unidades</span>
-          </header>
-          @if (products().length) {
-            <ol class="rank">
-              @for (row of products(); track row.id) {
-                <li>
-                  <app-category-badge [look]="row.category ?? uncategorized" />
-                  <span class="rank-label">{{ row.label }}</span>
-                  <strong class="num">{{ count(row.value) }}</strong>
-                  <span class="track" aria-hidden="true">
-                    <span class="fill" [style.width.%]="row.width"></span>
-                  </span>
-                </li>
-              }
-            </ol>
-          } @else {
-            <p class="none">Sin ventas en este periodo.</p>
-          }
-        </section>
-
-        <!-- Sales by category -->
-        <section class="card third cats" aria-labelledby="dash-cats">
-          <header class="card-head">
-            <h2 id="dash-cats">Ventas por categoría</h2>
-            <span class="muted">importe</span>
-          </header>
-          @if (categories().length) {
-            <ol class="rank">
-              @for (row of categories(); track row.id) {
-                <li>
-                  <app-category-badge [look]="row.category ?? uncategorized" />
-                  <span class="rank-label">{{ row.label }}</span>
-                  <strong class="num">{{ money(row.value) }}</strong>
-                  <span class="track" aria-hidden="true">
-                    <span class="fill" [style.width.%]="row.width"></span>
-                  </span>
-                </li>
-              }
-            </ol>
-          } @else {
-            <p class="none">Sin ventas en este periodo.</p>
-          }
-        </section>
-
-        <!-- Last tickets -->
-        <section class="card third recent-card" aria-labelledby="dash-recent">
-          <header class="card-head">
-            <h2 id="dash-recent">Últimos tickets</h2>
-            <a routerLink="/gestion/tickets">Ver todos</a>
-          </header>
-          @if (d.recentTickets.length) {
-            <table class="table recent" aria-labelledby="dash-recent">
-              <tbody>
-                @for (ticket of d.recentTickets; track ticket.id) {
-                  <tr>
-                    <td>
-                      <a
-                        class="number num"
-                        routerLink="/gestion/tickets"
-                        [queryParams]="{ ticket: ticket.id }"
-                        [attr.aria-label]="'Ver el ticket número ' + ticket.number"
-                      >
-                        #{{ ticket.number }}
-                      </a>
-                    </td>
-                    <td class="when">{{ when(ticket.createdAt) }}</td>
-                    <td class="num c-total">{{ money(ticket.totalCents) }}</td>
-                  </tr>
+              </section>
+            }
+            @case ('topProducts') {
+              <section class="card top" aria-labelledby="dash-top">
+                <header class="card-head">
+                  <h2 id="dash-top">Más vendidos</h2>
+                  <a routerLink="/gestion/stock" [queryParams]="{ orden: 'vendidos' }">
+                    Ver en stock
+                  </a>
+                </header>
+                @if (products().length) {
+                  <ol class="rank scroll">
+                    @for (row of products(); track row.id) {
+                      <li>
+                        <app-category-badge [look]="row.category ?? uncategorized" />
+                        <a
+                          class="rank-label row-link"
+                          routerLink="/gestion/stock"
+                          [queryParams]="{ buscar: row.label, orden: 'vendidos' }"
+                        >
+                          {{ row.label }}
+                        </a>
+                        <strong class="num">{{ count(row.value) }} uds.</strong>
+                        <span class="track" aria-hidden="true">
+                          <span class="fill" [style.width.%]="row.width"></span>
+                        </span>
+                      </li>
+                    }
+                  </ol>
+                } @else {
+                  <p class="none">Sin ventas en este periodo.</p>
                 }
-              </tbody>
-            </table>
-          } @else {
-            <p class="none">Todavía no hay tickets.</p>
+              </section>
+            }
+            @case ('categories') {
+              <section class="card cats" aria-labelledby="dash-cats">
+                <header class="card-head">
+                  <h2 id="dash-cats">Ventas por categoría</h2>
+                  <span class="muted">importe</span>
+                </header>
+                @if (categories().length) {
+                  <ol class="rank scroll">
+                    @for (row of categories(); track row.id) {
+                      <li>
+                        <app-category-badge [look]="row.category ?? uncategorized" />
+                        <span class="rank-label">{{ row.label }}</span>
+                        <strong class="num">{{ money(row.value) }}</strong>
+                        <span class="track" aria-hidden="true">
+                          <span class="fill" [style.width.%]="row.width"></span>
+                        </span>
+                      </li>
+                    }
+                  </ol>
+                } @else {
+                  <p class="none">Sin ventas en este periodo.</p>
+                }
+              </section>
+            }
+            @case ('manufacturers') {
+              <section class="card makers" aria-labelledby="dash-makers">
+                <header class="card-head">
+                  <h2 id="dash-makers">Ventas por proveedor</h2>
+                  <a routerLink="/gestion/proveedores">Proveedores</a>
+                </header>
+                @if (makers().length) {
+                  <ol class="rank plain scroll">
+                    @for (row of makers(); track row.id) {
+                      <li>
+                        @if (row.id === 'none') {
+                          <span class="rank-label">{{ row.label }}</span>
+                        } @else {
+                          <a
+                            class="rank-label row-link"
+                            routerLink="/gestion/stock"
+                            [queryParams]="{ proveedor: row.id, orden: 'vendidos' }"
+                          >
+                            {{ row.label }}
+                          </a>
+                        }
+                        <strong class="num">{{ money(row.value) }}</strong>
+                        <span class="track" aria-hidden="true">
+                          <span class="fill" [style.width.%]="row.width"></span>
+                        </span>
+                      </li>
+                    }
+                  </ol>
+                } @else {
+                  <p class="none">Sin ventas en este periodo.</p>
+                }
+              </section>
+            }
+            @case ('lowStock') {
+              <section class="card low" aria-labelledby="dash-low">
+                <header class="card-head">
+                  <h2 id="dash-low">Para reponer</h2>
+                  <a routerLink="/gestion/compras" [queryParams]="{ nueva: 1 }">
+                    Registrar compra
+                  </a>
+                </header>
+                @if (d.lowStock.length) {
+                  <ul class="stock-rank scroll">
+                    @for (product of d.lowStock; track product.id) {
+                      <li>
+                        <a
+                          class="name row-link"
+                          routerLink="/gestion/stock"
+                          [queryParams]="{ buscar: product.name }"
+                        >
+                          {{ product.name }}
+                        </a>
+                        @if (product.quantity === 0) {
+                          <span class="badge danger">Agotado</span>
+                        } @else {
+                          <span class="badge warning">Quedan {{ product.quantity }}</span>
+                        }
+                      </li>
+                    }
+                  </ul>
+                } @else {
+                  <p class="none">Nada que reponer: ningún producto está en su mínimo.</p>
+                }
+              </section>
+            }
+            @case ('recentTickets') {
+              <section class="card recent-card" aria-labelledby="dash-recent">
+                <header class="card-head">
+                  <h2 id="dash-recent">Últimos tickets</h2>
+                  <a routerLink="/gestion/tickets">Ver todos</a>
+                </header>
+                @if (d.recentTickets.length) {
+                  <div class="scroll">
+                    <table class="table recent" aria-labelledby="dash-recent">
+                      <tbody>
+                        @for (ticket of d.recentTickets; track ticket.id) {
+                          <tr>
+                            <td>
+                              <a
+                                class="number num"
+                                routerLink="/gestion/tickets"
+                                [queryParams]="{ ticket: ticket.id }"
+                                [attr.aria-label]="'Ver el ticket número ' + ticket.number"
+                              >
+                                #{{ ticket.number }}
+                              </a>
+                            </td>
+                            <td class="when">{{ when(ticket.createdAt) }}</td>
+                            <td class="num c-total">{{ money(ticket.totalCents) }}</td>
+                          </tr>
+                        }
+                      </tbody>
+                    </table>
+                  </div>
+                } @else {
+                  <p class="none">Todavía no hay tickets.</p>
+                }
+              </section>
+            }
           }
-        </section>
-      </div>
+        </ng-template>
+      </app-widget-grid>
     } @else if (loading()) {
       <p class="sr-only" role="status">Cargando el dashboard…</p>
-      <div class="board skel-in" aria-hidden="true">
+      <div class="ghosts skel-in" aria-hidden="true">
         @for (tile of [1, 2, 3, 4]; track tile) {
-          <span class="skeleton ghost tile"></span>
+          <span class="skeleton ghost"></span>
         }
-        <span class="skeleton ghost daily"></span>
-        <span class="skeleton ghost stock"></span>
-        @for (card of [1, 2, 3]; track card) {
-          <span class="skeleton ghost third"></span>
+        <span class="skeleton ghost wide"></span>
+        <span class="skeleton ghost tall"></span>
+        @for (card of [1, 2, 3, 4]; track card) {
+          <span class="skeleton ghost tall"></span>
         }
       </div>
     }
@@ -322,6 +501,7 @@ export class DashboardPage {
   private readonly api = inject(ApiClient);
 
   protected readonly periods = PERIODS;
+  protected readonly names = WIDGET_NAMES;
   protected readonly money = formatCents;
   protected readonly uncategorized = UNCATEGORIZED_LOOK;
   protected readonly short = shortDay;
@@ -331,11 +511,23 @@ export class DashboardPage {
   protected readonly days = signal(30);
   protected readonly data = signal<Dashboard | null>(null);
   private readonly stockCategories = signal<StockCategory[]>([]);
+  private readonly manufacturers = signal<Manufacturer[]>([]);
   protected readonly loading = signal(true);
   protected readonly error = signal('');
   /** The day under the pointer in the daily chart. */
   protected readonly hovered = signal<DayBar | null>(null);
   private request: Subscription | undefined;
+
+  // Arrangement
+  /** The widgets are being moved, resized, added and taken off. */
+  protected readonly arranging = signal(false);
+  /** What the user saved; empty while they have not arranged anything. */
+  private readonly layout = signal<DashboardTile[]>([]);
+  protected readonly layoutError = signal('');
+  private readonly layoutSaves = new Subject<DashboardTile[]>();
+  protected readonly tiles = computed(() => resolveLayout(this.layout()));
+  protected readonly hidden = computed(() => hiddenWidgets(this.tiles()));
+  protected readonly customized = computed(() => this.layout().length > 0);
 
   protected readonly bars = computed(() => dayBars(this.data()?.days ?? []));
   protected readonly axis = computed(() => axisDays(this.data()?.days ?? []));
@@ -346,6 +538,9 @@ export class DashboardPage {
   );
   protected readonly categories = computed(() =>
     categoryRows(this.data()?.categories ?? [], this.stockCategories()),
+  );
+  protected readonly makers = computed(() =>
+    manufacturerRows(this.data()?.manufacturers ?? [], this.manufacturers()),
   );
   protected readonly slices = computed(() => {
     const stock = this.data()?.stock;
@@ -379,6 +574,26 @@ export class DashboardPage {
   });
 
   constructor() {
+    // One save at a time, in the order they were asked for: the last arrangement is the last written.
+    this.layoutSaves
+      .pipe(
+        concatMap((tiles) =>
+          this.api.saveDashboardLayout({ tiles }).pipe(
+            tap(() => this.layoutError.set('')),
+            catchError((error: unknown) => {
+              this.layoutError.set(apiErrorMessage(error));
+              return EMPTY;
+            }),
+          ),
+        ),
+        takeUntilDestroyed(inject(DestroyRef)),
+      )
+      .subscribe();
+    // Without its arrangement the dashboard shows the default one.
+    this.api.dashboardLayout().subscribe({
+      next: (layout) => this.layout.set(layout.tiles),
+      error: () => undefined,
+    });
     this.load();
   }
 
@@ -392,6 +607,21 @@ export class DashboardPage {
     this.load();
   }
 
+  /** The screen already shows the arrangement, so it is kept before the API answers. */
+  protected saveLayout(tiles: DashboardTile[]): void {
+    this.layout.set(tiles);
+    this.layoutSaves.next(tiles);
+  }
+
+  protected add(id: DashboardWidget): void {
+    this.saveLayout(addWidget(this.tiles(), id));
+  }
+
+  /** Back to the default arrangement: nothing saved. */
+  protected resetLayout(): void {
+    this.saveLayout([]);
+  }
+
   /** The previous figures stay on screen, dimmed, while the new period arrives. */
   private load(): void {
     this.request?.unsubscribe();
@@ -400,10 +630,12 @@ export class DashboardPage {
     this.request = forkJoin({
       dashboard: this.api.dashboard(this.days()),
       categories: this.api.stockCategories(),
+      manufacturers: this.api.manufacturers(),
     }).subscribe({
-      next: ({ dashboard, categories }) => {
+      next: ({ dashboard, categories, manufacturers }) => {
         this.data.set(dashboard);
         this.stockCategories.set(categories);
+        this.manufacturers.set(manufacturers);
         this.error.set('');
         this.loading.set(false);
       },

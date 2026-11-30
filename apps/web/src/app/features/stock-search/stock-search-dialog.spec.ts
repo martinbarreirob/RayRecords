@@ -12,10 +12,12 @@ const product = (id: string, name: string, quantity: number): Product => ({
   id: id.repeat(24),
   name,
   categoryId: null,
+  manufacturerId: null,
   quantity,
   minQuantity: 0,
   priceCents: 250,
   costCents: 0,
+  vatRate: 21,
   createdAt: '2026-11-01T10:00:00.000Z',
   updatedAt: '2026-11-01T10:00:00.000Z',
 });

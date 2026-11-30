@@ -11,6 +11,8 @@ import {
   longDay,
   marginPercent,
   profitOf,
+  manufacturerRows,
+  netSales,
   productRows,
   shortDay,
   stockSlices,
@@ -19,6 +21,7 @@ import {
 const day = (date: string, totalCents: number): Dashboard['days'][number] => ({
   date,
   totalCents,
+  vatCents: 0,
   costCents: 0,
   tickets: totalCents ? 1 : 0,
   units: totalCents ? 2 : 0,
@@ -62,8 +65,12 @@ describe('change against the period before', () => {
 
 describe('averageTicket', () => {
   it('divides the money by the tickets, and is 0 with none', () => {
-    expect(averageTicket({ totalCents: 1000, costCents: 0, tickets: 3, units: 9 })).toBe(333);
-    expect(averageTicket({ totalCents: 0, costCents: 0, tickets: 0, units: 0 })).toBe(0);
+    expect(
+      averageTicket({ totalCents: 1000, vatCents: 0, costCents: 0, tickets: 3, units: 9 }),
+    ).toBe(333);
+    expect(averageTicket({ totalCents: 0, vatCents: 0, costCents: 0, tickets: 0, units: 0 })).toBe(
+      0,
+    );
   });
 });
 
@@ -181,14 +188,47 @@ describe('stockSlices', () => {
 
 describe('profit', () => {
   it('is what the sales left after the cost, and its share of the sales', () => {
-    const totals = { totalCents: 5000, costCents: 1900, tickets: 3, units: 7 };
+    const totals = { totalCents: 5000, vatCents: 0, costCents: 1900, tickets: 3, units: 7 };
     expect(profitOf(totals)).toBe(3100);
     expect(marginPercent(totals)).toBe(62);
   });
 
+  it('sets the VAT of the sales aside before working out the profit and the margin', () => {
+    const totals = { totalCents: 12100, vatCents: 2100, costCents: 6000, tickets: 2, units: 4 };
+    expect(netSales(totals)).toBe(10000);
+    expect(profitOf(totals)).toBe(4000);
+    expect(marginPercent(totals)).toBe(40);
+  });
+
   it('has no margin when nothing was sold', () => {
-    const none = { totalCents: 0, costCents: 0, tickets: 0, units: 0 };
+    const none = { totalCents: 0, vatCents: 0, costCents: 0, tickets: 0, units: 0 };
     expect(profitOf(none)).toBe(0);
     expect(marginPercent(none)).toBeNull();
+  });
+});
+
+describe('manufacturerRows', () => {
+  const maker = {
+    id: 'm'.repeat(24),
+    name: 'Textil Norte',
+    createdAt: '2026-11-01T00:00:00.000Z',
+    updatedAt: '2026-11-01T00:00:00.000Z',
+  };
+
+  it('names each manufacturer, largest first, and gathers the unknown under "Sin proveedor"', () => {
+    const rows = manufacturerRows(
+      [
+        { manufacturerId: null, units: 1, totalCents: 500 },
+        { manufacturerId: maker.id, units: 5, totalCents: 4000 },
+        { manufacturerId: 'x'.repeat(24), units: 2, totalCents: 700 },
+      ],
+      [maker],
+    );
+    expect(rows.map((row) => [row.id, row.label, row.value])).toEqual([
+      [maker.id, 'Textil Norte', 4000],
+      ['none', 'Sin proveedor', 1200],
+    ]);
+    expect(rows[0]?.width).toBe(100);
+    expect(rows[1]?.width).toBe(30);
   });
 });

@@ -25,7 +25,10 @@ export interface SeedCounts {
   noteGroups: number;
   products: number;
   stockCategories: number;
+  manufacturers: number;
+  purchases: number;
   tickets: number;
+  invoices: number;
   accounts: number;
   transactions: number;
 }
@@ -58,6 +61,8 @@ export async function seedData(c: Collections, now = new Date()): Promise<SeedCo
   const { tickets } = stock;
   await c.stockCategories.insertMany(stock.categories);
   await c.products.insertMany(stock.products);
+  await c.manufacturers.insertMany(stock.manufacturers);
+  await c.purchases.insertMany(stock.purchases);
   await c.tickets.insertMany(tickets);
 
   // Accounts and transactions
@@ -116,7 +121,10 @@ export async function seedData(c: Collections, now = new Date()): Promise<SeedCo
     noteGroups: catalog.noteGroups.length,
     products: stock.products.length,
     stockCategories: stock.categories.length,
+    manufacturers: stock.manufacturers.length,
+    purchases: stock.purchases.length,
     tickets: tickets.length,
+    invoices: tickets.filter((ticket) => ticket.customer).length,
     accounts: 1,
     transactions: checkingDocs.length,
   };
@@ -131,7 +139,9 @@ export function formatSeedCounts(n: SeedCounts): string {
     `  events:        ${n.events} (the «Eventos» list)`,
     `  notes:         ${n.notes} (in ${n.noteGroups} group)`,
     `  products:      ${n.products} (in ${n.stockCategories} categories)`,
-    `  tickets:       ${n.tickets}`,
+    `  manufacturers: ${n.manufacturers}`,
+    `  purchases:     ${n.purchases}`,
+    `  tickets:       ${n.tickets} (${n.invoices} with an invoice)`,
     `  accounts:      ${n.accounts}`,
     `  transactions:  ${n.transactions}`,
   ].join('\n');

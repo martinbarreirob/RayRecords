@@ -37,6 +37,8 @@ const UI_ICONS = [
   'file',
   'grip-vertical',
   'help-circle',
+  'info-circle',
+  'file-invoice',
   'layout-grid',
   'layout-kanban',
   'table',

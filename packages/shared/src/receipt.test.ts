@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { EMPTY_SHOP, buildReceipt } from './receipt';
+import { EMPTY_SHOP, buildReceipt, ticketNumberLabel } from './receipt';
 import type { Ticket } from './schemas/sales';
 
 const ticket: Ticket = {
@@ -51,5 +51,54 @@ describe('buildReceipt', () => {
       taxId: 'B12345678',
       footer: 'Gracias',
     });
+  });
+});
+
+describe('buildReceipt: VAT and customer', () => {
+  const mixed: Ticket = {
+    ...ticket,
+    lines: [
+      {
+        productId: 'b'.repeat(24),
+        name: 'Bolso',
+        sku: ' BOL-1 ',
+        quantity: 2,
+        unitPriceCents: 605,
+      },
+      { productId: 'c'.repeat(24), name: 'Libro', quantity: 1, unitPriceCents: 1040, vatRate: 4 },
+    ],
+    totalCents: 2250,
+  };
+
+  it('reads a line with no rate as the default one and works out its VAT', () => {
+    const [bag, book] = buildReceipt(mixed, EMPTY_SHOP).lines;
+    expect(bag).toMatchObject({ sku: 'BOL-1', vatRate: 21, vatCents: 210, totalCents: 1210 });
+    expect(book).toMatchObject({ sku: '', vatRate: 4, vatCents: 40, totalCents: 1040 });
+  });
+
+  it('breaks the total down by rate, adding up to it', () => {
+    const receipt = buildReceipt(mixed, EMPTY_SHOP);
+    expect(receipt.vat).toEqual([
+      { rate: 21, baseCents: 1000, vatCents: 210, totalCents: 1210 },
+      { rate: 4, baseCents: 1000, vatCents: 40, totalCents: 1040 },
+    ]);
+    expect(receipt.baseCents).toBe(2000);
+    expect(receipt.vatCents).toBe(250);
+    expect(receipt.baseCents + receipt.vatCents).toBe(receipt.totalCents);
+  });
+
+  it('carries the customer only when the ticket has one', () => {
+    expect(buildReceipt(mixed, EMPTY_SHOP).customer).toBeNull();
+    const customer = { name: ' Ana Ruiz ', taxId: ' 00000000T ', address: ' Calle Mayor 1 ' };
+    expect(buildReceipt({ ...mixed, customer }, EMPTY_SHOP).customer).toEqual({
+      name: 'Ana Ruiz',
+      taxId: '00000000T',
+      address: 'Calle Mayor 1',
+    });
+  });
+
+  it('pads the ticket number', () => {
+    expect(ticketNumberLabel(42)).toBe('000042');
+    expect(ticketNumberLabel(1234567)).toBe('1234567');
   });
 });
