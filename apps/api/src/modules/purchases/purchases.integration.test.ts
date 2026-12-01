@@ -54,7 +54,9 @@ describe.skipIf(!h)('manufacturers and purchases (integration)', () => {
       manufacturerId: 'f'.repeat(24),
     });
     expect(unknown.status).toBe(400);
-    expect((await call('POST', '/stock/products', { name: 'Reloj', vatRate: 7 })).status).toBe(400);
+    expect((await call('POST', '/stock/products', { name: 'Reloj', vatRate: 101 })).status).toBe(400);
+    expect((await call('POST', '/stock/products', { name: 'Reloj', vatRate: 7.5 })).status).toBe(400);
+    expect((await call('POST', '/stock/products', { name: 'Reloj', vatRate: 23 })).status).toBe(201);
 
     // Deleting the manufacturer leaves the product, without one.
     expect((await call('DELETE', `/manufacturers/${maker.id}`)).status).toBe(204);
