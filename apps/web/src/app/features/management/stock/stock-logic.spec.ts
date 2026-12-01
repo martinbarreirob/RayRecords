@@ -7,6 +7,7 @@ import {
   NO_FILTERS,
   activeFilterCount,
   draftOf,
+  emptyDraft,
   filterProducts,
   levelOf,
   marginText,
@@ -160,7 +161,7 @@ describe('readDraft', () => {
       minQuantity: '',
       price: '3,50',
       cost: '1,40',
-      vatRate: 10,
+      vatRate: '10',
       notes: '',
     });
     expect(result).toEqual({
@@ -178,6 +179,18 @@ describe('readDraft', () => {
         notes: null,
       },
     });
+  });
+
+  it('reads any whole VAT rate from 0 to 100 and rejects the rest', () => {
+    const read = (vatRate: string) => readDraft({ ...EMPTY_DRAFT, name: 'A', vatRate });
+    expect(read(' 23 ')).toMatchObject({ ok: true, values: { vatRate: 23 } });
+    expect(read('0')).toMatchObject({ ok: true, values: { vatRate: 0 } });
+    for (const bad of ['', 'x', '7,5', '-1', '101'])
+      expect(read(bad)).toMatchObject({ ok: false, field: 'vatRate' });
+  });
+
+  it('starts an empty draft from a given rate', () => {
+    expect(emptyDraft(23).vatRate).toBe('23');
   });
 
   it('points at the first field that is wrong', () => {

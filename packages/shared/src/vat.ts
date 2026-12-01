@@ -3,15 +3,16 @@
  * its bundle. Retail prices include VAT; purchase costs do not.
  */
 
-/** The VAT rates a product can carry, as whole percentages: general, reduced, super-reduced, exempt. */
-export const VAT_RATES = [21, 10, 4, 0] as const;
-export type VatRate = (typeof VAT_RATES)[number];
+/** A VAT rate as a whole percentage, from 0 (exempt) to 100. Rates differ by country and product. */
+export type VatRate = number;
+
+export const MAX_VAT_RATE = 100;
 
 /** What a product gets when nothing is said, and how sales made before rates existed are read. */
 export const DEFAULT_VAT_RATE: VatRate = 21;
 
 export function isVatRate(value: number): value is VatRate {
-  return (VAT_RATES as readonly number[]).includes(value);
+  return Number.isInteger(value) && value >= 0 && value <= MAX_VAT_RATE;
 }
 
 /** A net amount with its VAT added. */

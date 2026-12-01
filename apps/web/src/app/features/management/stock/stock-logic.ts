@@ -1,6 +1,7 @@
 import { NO_CATEGORY } from '../../categories/uncategorized';
 import {
   DEFAULT_VAT_RATE,
+  isVatRate,
   type CreateProduct,
   type Manufacturer,
   type Product,
@@ -175,7 +176,8 @@ export interface ProductDraft {
   price: string;
   /** The purchase price, before VAT. */
   cost: string;
-  vatRate: VatRate;
+  /** Whole percentage, as typed. */
+  vatRate: string;
   notes: string;
 }
 
@@ -188,9 +190,22 @@ export const EMPTY_DRAFT: ProductDraft = {
   minQuantity: '',
   price: '',
   cost: '',
-  vatRate: DEFAULT_VAT_RATE,
+  vatRate: String(DEFAULT_VAT_RATE),
   notes: '',
 };
+
+/** An empty draft that starts with the VAT rate the last saved product used. */
+export function emptyDraft(vatRate: number): ProductDraft {
+  return { ...EMPTY_DRAFT, vatRate: String(vatRate) };
+}
+
+/** Parses a typed VAT rate: a whole percentage from 0 to 100, or `null`. */
+export function parseVatRate(text: string): VatRate | null {
+  const trimmed = text.trim();
+  if (!/^\d{1,3}$/.test(trimmed)) return null;
+  const rate = Number(trimmed);
+  return isVatRate(rate) ? rate : null;
+}
 
 export function draftOf(product: Product): ProductDraft {
   return {
@@ -202,12 +217,12 @@ export function draftOf(product: Product): ProductDraft {
     minQuantity: product.minQuantity ? String(product.minQuantity) : '',
     price: product.priceCents ? (product.priceCents / 100).toFixed(2).replace('.', ',') : '',
     cost: product.costCents ? (product.costCents / 100).toFixed(2).replace('.', ',') : '',
-    vatRate: product.vatRate,
+    vatRate: String(product.vatRate),
     notes: product.notes ?? '',
   };
 }
 
-export type DraftField = 'name' | 'quantity' | 'minQuantity' | 'price' | 'cost';
+export type DraftField = 'name' | 'quantity' | 'minQuantity' | 'vatRate' | 'price' | 'cost';
 
 /** Values ready to send. Empty `sku` and `notes` come as `null`, which clears them when editing. */
 export interface ProductValues {
@@ -237,6 +252,10 @@ export function readDraft(draft: ProductDraft): DraftResult {
   if (minQuantity === null) {
     return { ok: false, field: 'minQuantity', message: 'El mínimo debe ser un número entero' };
   }
+  const vatRate = parseVatRate(draft.vatRate);
+  if (vatRate === null) {
+    return { ok: false, field: 'vatRate', message: 'El IVA debe ser un número entero de 0 a 100' };
+  }
   const priceCents = draft.price.trim() === '' ? 0 : eurosToCents(draft.price);
   if (priceCents === null || priceCents < 0) {
     return { ok: false, field: 'price', message: 'El PVP no es válido; por ejemplo 12,50' };
@@ -260,7 +279,7 @@ export function readDraft(draft: ProductDraft): DraftResult {
       minQuantity,
       priceCents,
       costCents,
-      vatRate: draft.vatRate,
+      vatRate,
       notes: draft.notes.trim() || null,
     },
   };

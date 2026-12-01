@@ -32,7 +32,7 @@ describe('vat', () => {
   });
 
   it('knows the rates a product can carry', () => {
-    expect([21, 10, 4, 0].every(isVatRate)).toBe(true);
-    expect(isVatRate(7)).toBe(false);
+    expect([23, 21, 10, 7, 4, 0, 100].every(isVatRate)).toBe(true);
+    expect([-1, 101, 7.5, Number.NaN].some(isVatRate)).toBe(false);
   });
 });

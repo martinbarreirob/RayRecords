@@ -1,7 +1,7 @@
 import { Component, computed, effect, inject, input, output, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import {
-  VAT_RATES,
+  DEFAULT_VAT_RATE,
   withVat,
   type Manufacturer,
   type Product,
@@ -10,6 +10,7 @@ import {
 import { ApiClient } from '../../../core/api/api-client';
 import { apiErrorMessage } from '../../../core/api/errors';
 import { eurosToCents, formatCents } from '../../../core/format';
+import { readStored, writeStored } from '../../../core/storage';
 import { Icon } from '../../../core/ui/icon';
 import { InfoTip } from '../../../core/ui/info-tip';
 import { prefersNativePickers } from '../../../core/ui/native-pickers';
@@ -17,12 +18,22 @@ import { CategorySelect, type CategoryOption } from '../../categories/category-s
 import {
   EMPTY_DRAFT,
   draftOf,
+  emptyDraft,
+  parseVatRate,
   readDraft,
   toCreate,
   type DraftField,
   type ProductDraft,
   netMarginText,
 } from './stock-logic';
+
+const VAT_RATE_KEY = 'rayrecords.stock.vatRate';
+
+/** The VAT rate of the last product saved in this browser, or the default one. */
+function lastVatRate(): number {
+  const stored = readStored(VAT_RATE_KEY);
+  return (stored === null ? null : parseVatRate(stored)) ?? DEFAULT_VAT_RATE;
+}
 
 /**
  * The fields of a product, with their validation and saving. It is shared by the desktop dialog
@@ -292,23 +303,26 @@ import {
 
       <label class="field">
         <span class="label-row">
-          IVA
+          IVA (%)
           <app-info-tip
             class="end"
             label="IVA"
-            text="El tipo de IVA del producto: 21 % el general, 10 % el reducido, 4 % el superreducido. Va incluido en el PVP y se desglosa en el ticket."
+            text="El tipo de IVA del producto, en % y número entero: 21 el general en España, 23 en Portugal, o uno reducido. Va incluido en el PVP y se desglosa en el ticket. El último que uses queda como valor por defecto."
           />
         </span>
-        <select
-          class="select"
+        <input
+          [id]="fieldId('vatRate')"
+          class="input num"
+          type="text"
           name="vatRate"
+          inputmode="numeric"
+          autocomplete="off"
+          maxlength="3"
+          placeholder="21"
+          [attr.aria-invalid]="invalid() === 'vatRate' ? 'true' : null"
           [ngModel]="draft().vatRate"
           (ngModelChange)="patch('vatRate', $event)"
-        >
-          @for (rate of vatRates; track rate) {
-            <option [ngValue]="rate">{{ rate }} %</option>
-          }
-        </select>
+        />
       </label>
 
       <label class="field">
@@ -419,7 +433,6 @@ export class ProductForm {
   /** A category was created from the form: the host adds it to its own list. */
   readonly categoryCreated = output<StockCategory>();
 
-  protected readonly vatRates = VAT_RATES;
   /** Categories made here that the host has not handed back yet. */
   private readonly created = signal<StockCategory[]>([]);
   protected readonly creatingCategory = signal(false);
@@ -440,17 +453,21 @@ export class ProductForm {
   protected readonly draft = signal<ProductDraft>(EMPTY_DRAFT);
   /** The purchase price with its VAT, worked out as it is typed; a dash while it cannot be. */
   protected readonly costWithVat = computed(() => {
-    const { cost, vatRate } = this.draft();
+    const { cost, vatRate: typedRate } = this.draft();
+    const vatRate = parseVatRate(typedRate);
     const costCents = cost.trim() === '' ? 0 : eurosToCents(cost);
-    return costCents === null || costCents < 0 ? '—' : formatCents(withVat(costCents, vatRate));
+    return costCents === null || costCents < 0 || vatRate === null
+      ? '—'
+      : formatCents(withVat(costCents, vatRate));
   });
   /** What a unit leaves, worked out as the price and the cost are typed. */
   protected readonly marginHelp = computed(() => {
-    const { price, cost, vatRate } = this.draft();
+    const { price, cost, vatRate: typedRate } = this.draft();
+    const vatRate = parseVatRate(typedRate);
     const priceCents = price.trim() === '' ? 0 : eurosToCents(price);
     const costCents = cost.trim() === '' ? 0 : eurosToCents(cost);
-    if (priceCents === null || costCents === null)
-      return 'Escribe importes válidos para ver el margen.';
+    if (priceCents === null || costCents === null || vatRate === null)
+      return 'Escribe importes e IVA válidos para ver el margen.';
     if (costCents === 0)
       return 'Sin precio de compra: el beneficio de este producto se cuenta como todo el PVP.';
     return `Margen por unidad, sin IVA: ${netMarginText(priceCents, costCents, vatRate)}`;
@@ -466,7 +483,7 @@ export class ProductForm {
     effect(() => {
       this.resetOn();
       const product = this.product();
-      const draft = product ? draftOf(product) : EMPTY_DRAFT;
+      const draft = product ? draftOf(product) : emptyDraft(lastVatRate());
       this.initial.set(JSON.stringify(draft));
       this.draft.set(draft);
       this.error.set('');
@@ -551,6 +568,8 @@ export class ProductForm {
     request.subscribe({
       next: (saved) => {
         this.saving.set(false);
+        // Only a new product sets the default: editing an old one must not change it.
+        if (!product) writeStored(VAT_RATE_KEY, String(saved.vatRate));
         this.saved.emit(saved);
       },
       error: (error: unknown) => {
