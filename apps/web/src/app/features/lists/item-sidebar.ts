@@ -94,7 +94,7 @@ interface Area {
       bottom: 0;
       z-index: var(--z-popover);
       box-sizing: border-box;
-      overflow: auto;
+      overflow: hidden;
       border-left: 1px solid var(--line);
       background: var(--surface);
       box-shadow: var(--shadow-lg);
@@ -103,6 +103,18 @@ interface Area {
       &.leaving {
         animation: slide-out 0.16s ease-in forwards;
         pointer-events: none;
+      }
+
+      /* A long card scrolls in its own column: the properties stay where they are. */
+      .content {
+        grid-template-rows: minmax(0, 1fr);
+        height: 100%;
+      }
+
+      .main,
+      .props {
+        overflow-y: auto;
+        overscroll-behavior: contain;
       }
     }
 
@@ -159,7 +171,7 @@ interface Area {
     }
 
     .description {
-      flex: 1 1 auto;
+      flex: 1 0 auto;
       min-height: 220px;
     }
 
