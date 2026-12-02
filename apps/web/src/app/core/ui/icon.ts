@@ -21,7 +21,8 @@ import { TABLER_ICONS, type IconName } from './tabler-icons.generated';
       height: 1em;
       fill: none;
       stroke: currentColor;
-      stroke-width: 1.75;
+      /* A parent can thicken it (a picked menu option): --icon-stroke. */
+      stroke-width: var(--icon-stroke, 1.75);
       stroke-linecap: round;
       stroke-linejoin: round;
     }

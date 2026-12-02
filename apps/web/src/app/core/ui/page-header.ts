@@ -1,4 +1,5 @@
 import { Component, input, output } from '@angular/core';
+import { RouterLink } from '@angular/router';
 
 /**
  * Header shared by every main screen: the title with a small line next to it (a date, the month
@@ -7,6 +8,7 @@ import { Component, input, output } from '@angular/core';
  */
 @Component({
   selector: 'app-page-header',
+  imports: [RouterLink],
   styles: `
     :host {
       display: block;
@@ -51,6 +53,16 @@ import { Component, input, output } from '@angular/core';
       font-size: var(--text-sm);
     }
 
+    /* The screen this one hangs from, as in Listas / name of the list. */
+    .crumb {
+      color: var(--muted);
+      font-size: var(--text-base);
+    }
+
+    .crumb a {
+      color: var(--muted);
+    }
+
     .page-actions {
       display: flex;
       flex-wrap: wrap;
@@ -80,10 +92,12 @@ import { Component, input, output } from '@angular/core';
 
       /*
        * The section tabs of the shell already name the screen, so the h1 stays only for screen
-       * readers (and the eyebrow too when hideEyebrowOnMobile is set).
+       * readers (and the eyebrow too when hideEyebrowOnMobile is set). A sub-screen (with a crumb)
+       * keeps its title: the tab names only the parent.
        */
-      h1,
-      .title-block.compact {
+      .title-block:not(.with-crumb) h1,
+      .title-block.compact:not(.with-crumb),
+      .title-block.compact.with-crumb .page-eyebrow {
         position: absolute;
         width: 1px;
         height: 1px;
@@ -126,7 +140,16 @@ import { Component, input, output } from '@angular/core';
   `,
   template: `
     <header class="page-header">
-      <div class="title-block" [class.compact]="hideEyebrowOnMobile() || !eyebrow()">
+      <div
+        class="title-block"
+        [class.compact]="hideEyebrowOnMobile() || !eyebrow()"
+        [class.with-crumb]="!!crumb()"
+      >
+        @if (crumb()) {
+          <span class="crumb"
+            ><a [routerLink]="crumbLink()">{{ crumb() }}</a> /</span
+          >
+        }
         <h1>
           @if (titleLink()) {
             <button type="button" class="title-link" (click)="titlePressed.emit()">
@@ -149,6 +172,12 @@ import { Component, input, output } from '@angular/core';
 export class PageHeader {
   readonly title = input.required<string>();
   readonly eyebrow = input('');
+  /**
+   * The screen this one belongs to, shown before the title as a link back ("Tickets / Formato de
+   * ticket"). With it the title stays visible on a phone too: the area tab names the parent only.
+   */
+  readonly crumb = input('');
+  readonly crumbLink = input('');
   /** Renders the title as a button that emits `titlePressed` (a way back to the section). */
   readonly titleLink = input(false);
   readonly titlePressed = output<void>();

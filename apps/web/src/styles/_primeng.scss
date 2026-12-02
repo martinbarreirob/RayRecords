@@ -130,7 +130,46 @@
 }
 
 .p-select-overlay {
+  display: flex;
+  flex-direction: column;
   margin-top: 4px;
+
+  // The "create one" entry is given as the header of the select, which PrimeNG draws over the
+  // search box: it goes under it, as the first thing of the list.
+  > .select-create {
+    order: 1;
+  }
+
+  > .p-select-list-container {
+    order: 2;
+  }
+}
+
+/* The entry of a dropdown that creates a new option (a category, a manufacturer) from it. */
+.select-create {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0.35rem 0.35rem 0;
+  padding: 0.5rem 0.65rem;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text);
+  font-size: var(--text-base);
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+
+  &:hover,
+  &:focus-visible {
+    background: var(--surface-2);
+  }
+
+  app-icon {
+    color: var(--muted);
+  }
 }
 
 .p-select-option {

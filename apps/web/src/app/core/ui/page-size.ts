@@ -4,10 +4,13 @@ export const DEFAULT_PAGE_SIZE = 20;
 export const MIN_PAGE_SIZE = 10;
 
 /**
- * How many rows fit in `available` pixels when each is `rowHeight` tall. Never less than
- * `MIN_PAGE_SIZE`: on a short window the page scrolls rather than the table shrinking away.
+ * How many whole rows fit in `available` pixels when each is `rowHeight` tall. Never less than
+ * `min` (`MIN_PAGE_SIZE` unless the screen asks for another): on a short window the page scrolls
+ * rather than the table shrinking away. A screen that uses its own `min` must keep room for that
+ * many rows, or the last one is cut.
  */
-export function fitPageSize(available: number, rowHeight: number): number {
+export function fitPageSize(available: number, rowHeight: number, min = MIN_PAGE_SIZE): number {
   if (!(rowHeight > 0) || !(available > 0)) return DEFAULT_PAGE_SIZE;
-  return Math.max(MIN_PAGE_SIZE, Math.floor(available / rowHeight));
+  // Half a pixel of slack: zoomed windows measure rows in fractions.
+  return Math.max(min, Math.floor((available + 0.5) / rowHeight));
 }

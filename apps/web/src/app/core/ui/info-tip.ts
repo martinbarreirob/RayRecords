@@ -5,8 +5,9 @@ let nextId = 0;
 
 /**
  * A small "i" next to a label that explains it: the text shows in a bubble while the pointer is
- * over the icon or the icon has the focus, and a tap toggles it (touch screens have no hover).
- * The bubble is the button's description, so a screen reader reads it with the button.
+ * over the icon, and a click or a tap toggles it (touch screens have no hover). The icon is left
+ * out of the tab order, so Tab goes from one field of a form straight to the next. The bubble is
+ * the button's description, so a screen reader reads it with the button.
  */
 @Component({
   selector: 'app-info-tip',
@@ -81,6 +82,7 @@ let nextId = 0;
   template: `
     <button
       type="button"
+      tabindex="-1"
       [attr.aria-label]="'Qué es: ' + label()"
       [attr.aria-describedby]="id"
       [attr.aria-expanded]="open()"

@@ -18,6 +18,11 @@ export function eurosToCents(text: string): number | null {
   return Number.isFinite(value) ? Math.round(value * 100) : null;
 }
 
+/** Cents as the text of a euro field, the inverse of `eurosToCents`: 750 is "7,50". */
+export function centsToField(cents: number): string {
+  return (cents / 100).toFixed(2).replace('.', ',');
+}
+
 const units = new Intl.NumberFormat('es-ES');
 
 /** A whole count with thousands grouping: "1.234". */

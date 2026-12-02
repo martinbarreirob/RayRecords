@@ -125,6 +125,44 @@
   resize: vertical;
 }
 
+/*
+ * Float label: the label sits on the top edge of the field and the field holds a placeholder (an
+ * example of what goes in it). The control comes first and the label after it:
+ *   <label class="float-field"><input class="input" placeholder="Nombre del negocio" /><span class="float-label">Título</span></label>
+ */
+.float-field {
+  position: relative;
+  display: block;
+
+  > .input {
+    min-height: 3.25rem;
+    padding-top: 1.15rem;
+  }
+
+  > .textarea {
+    padding-top: 1.45rem;
+  }
+
+  > .float-label {
+    position: absolute;
+    top: 0.4rem;
+    left: calc(var(--space-3) + 1px);
+    right: var(--space-3);
+    overflow: hidden;
+    color: var(--muted);
+    font-size: var(--text-2xs);
+    font-weight: 500;
+    line-height: 1.25;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    pointer-events: none;
+  }
+
+  > :focus ~ .float-label {
+    color: var(--accent);
+  }
+}
+
 .field {
   display: flex;
   flex-direction: column;
