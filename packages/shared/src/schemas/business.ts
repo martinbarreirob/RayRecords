@@ -1,5 +1,10 @@
 import { z } from 'zod';
-import { LOGO_MAX_STORED_BYTES } from '../receipt';
+import {
+  LOGO_MAX_STORED_BYTES,
+  MAX_GIFT_DAYS,
+  MAX_VOUCHER_DAYS,
+  RECEIPT_TEXT_MAX,
+} from '../receipt';
 
 /** A logo as an inline PNG; the base64 of the largest allowed file is the longest it can be. */
 const LOGO_DATA_URL_MAX =
@@ -11,9 +16,19 @@ const LOGO_DATA_URL_MAX =
  */
 export const BusinessSchema = z.object({
   name: z.string().trim().max(80),
-  address: z.string().trim().max(200),
+  /** Markdown: several lines are kept. */
+  address: z.string().trim().max(RECEIPT_TEXT_MAX),
   taxId: z.string().trim().max(32),
-  footer: z.string().trim().max(120),
+  /** Markdown, like the address. */
+  footer: z.string().trim().max(RECEIPT_TEXT_MAX),
+  /** Days a gift receipt is accepted for an exchange; 0 for no limit. */
+  giftDays: z.number().int().min(0).max(MAX_GIFT_DAYS),
+  /** A note printed on the gift receipt, in Markdown. */
+  giftNote: z.string().trim().max(RECEIPT_TEXT_MAX),
+  /** Days a voucher can be spent; 0 for no limit. */
+  voucherDays: z.number().int().min(0).max(MAX_VOUCHER_DAYS),
+  /** A note printed on the voucher, in Markdown. */
+  voucherNote: z.string().trim().max(RECEIPT_TEXT_MAX),
   logo: z.union([
     z.literal(''),
     z

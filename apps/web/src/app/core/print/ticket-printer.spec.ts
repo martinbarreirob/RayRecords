@@ -40,6 +40,10 @@ describe('TicketPrinter', () => {
       address: '',
       taxId: '',
       footer: '',
+      giftDays: 15,
+      giftNote: '',
+      voucherDays: 180,
+      voucherNote: '',
     });
     TestBed.inject(PrintSettingsStore).save({ width: 58, text: 'consolas' });
     TestBed.inject(TicketPrinter).print(ticket);
@@ -51,6 +55,40 @@ describe('TicketPrinter', () => {
     expect(frame.srcdoc).toContain('size: 58mm auto');
     expect(frame.srcdoc).toContain('Consolas');
     expect(frame.srcdoc).toContain('N.º 000012');
+  });
+
+  it('prints a gift ticket as two copies in one job, the second without prices', async () => {
+    TestBed.inject(TicketPrinter).print({ ...ticket, giftCode: 'RG-7K3Q9X' });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(document.querySelectorAll('iframe')).toHaveLength(1);
+    const html = document.querySelector('iframe')!.srcdoc;
+    expect(html).toContain('Factura simplificada');
+    expect(html).toContain('Ticket regalo</p>');
+    expect(html).toContain('RG-7K3Q9X');
+  });
+
+  it('prints the voucher of an exchange with the sale, but not on a reprint', async () => {
+    const exchange: Ticket = {
+      ...ticket,
+      totalCents: -500,
+      voucherIssued: { code: 'VL-4M8T2Q', amountCents: 500, expiresAt: null },
+    };
+    const printer = TestBed.inject(TicketPrinter);
+    printer.print(exchange);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(document.querySelector('iframe')!.srcdoc).toContain('<title>Factura simplificada');
+    expect(document.querySelector('iframe')!.srcdoc).toContain('<p class="kind">Vale</p>');
+    document.querySelectorAll('iframe').forEach((frame) => frame.remove());
+
+    printer.print(exchange, { reprint: true });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(document.querySelector('iframe')!.srcdoc).not.toContain('<p class="kind">Vale</p>');
+  });
+
+  it('prints a plain ticket as a single copy', async () => {
+    TestBed.inject(TicketPrinter).print(ticket);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(document.querySelector('iframe')!.srcdoc).not.toContain('Fecha de compra');
   });
 
   it('prints the frame once it has loaded and removes it afterwards', async () => {
@@ -84,6 +122,10 @@ describe('TicketPrinter', () => {
       address: '',
       taxId: '',
       footer: '',
+      giftDays: 15,
+      giftNote: '',
+      voucherDays: 180,
+      voucherNote: '',
     });
     TestBed.inject(TicketPrinter).print(ticket);
     await vi.advanceTimersByTimeAsync(0);

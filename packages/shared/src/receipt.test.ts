@@ -1,5 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { EMPTY_SHOP, buildReceipt, ticketNumberLabel } from './receipt';
+import {
+  EMPTY_SHOP,
+  buildReceipt,
+  ticketDueCents,
+  ticketNumberLabel,
+  exactTicketNumber,
+  normalizeCode,
+  unitsLeft,
+  voucherState,
+  expiryAfter,
+} from './receipt';
 import type { Ticket } from './schemas/sales';
 
 const ticket: Ticket = {
@@ -42,6 +52,10 @@ describe('buildReceipt', () => {
       address: ' Calle Mayor 1 ',
       taxId: ' B12345678 ',
       footer: ' Gracias ',
+      giftDays: 15,
+      giftNote: ' Cambios con este ticket ',
+      voucherDays: 180,
+      voucherNote: ' No canjeable por dinero ',
     });
     expect(receipt.lines[0]?.name).toBe('Agua 50 cl');
     expect(receipt.shop).toEqual({
@@ -50,7 +64,30 @@ describe('buildReceipt', () => {
       address: 'Calle Mayor 1',
       taxId: 'B12345678',
       footer: 'Gracias',
+      giftDays: 15,
+      giftNote: 'Cambios con este ticket',
+      voucherDays: 180,
+      voucherNote: 'No canjeable por dinero',
     });
+  });
+});
+
+describe('buildReceipt: gift', () => {
+  it('has no gift on a plain ticket', () => {
+    expect(buildReceipt(ticket, EMPTY_SHOP).gift).toBeNull();
+  });
+
+  it('carries the code and the last day of the exchange period', () => {
+    const gift = { ...ticket, giftCode: 'RG-7K3Q9X' };
+    expect(buildReceipt(gift, { ...EMPTY_SHOP, giftDays: 15 }).gift).toEqual({
+      code: 'RG-7K3Q9X',
+      until: '2026-12-04T10:30:00.000Z',
+    });
+  });
+
+  it('has no limit with 0 days', () => {
+    const gift = { ...ticket, giftCode: 'RG-7K3Q9X' };
+    expect(buildReceipt(gift, { ...EMPTY_SHOP, giftDays: 0 }).gift?.until).toBeNull();
   });
 });
 
@@ -100,5 +137,132 @@ describe('buildReceipt: VAT and customer', () => {
   it('pads the ticket number', () => {
     expect(ticketNumberLabel(42)).toBe('000042');
     expect(ticketNumberLabel(1234567)).toBe('1234567');
+  });
+});
+
+describe('buildReceipt: exchange', () => {
+  const exchange: Ticket = {
+    ...ticket,
+    lines: [{ productId: 'c'.repeat(24), name: 'Café', quantity: 1, unitPriceCents: 250 }],
+    returns: [
+      {
+        productId: 'b'.repeat(24),
+        name: ' Agua 50 cl ',
+        quantity: 2,
+        unitPriceCents: 120,
+        restock: true,
+      },
+    ],
+    exchangeOf: { ticketId: 'a'.repeat(24), number: 5 },
+    totalCents: 10,
+  };
+
+  it('is not an exchange on a plain ticket', () => {
+    const receipt = buildReceipt(ticket, EMPTY_SHOP);
+    expect(receipt.exchangeOf).toBeNull();
+    expect(receipt.returns).toEqual([]);
+    expect(receipt.returnedCents).toBe(0);
+  });
+
+  it('values the returns at the price paid and keeps the total', () => {
+    const receipt = buildReceipt(exchange, EMPTY_SHOP);
+    expect(receipt.exchangeOf).toEqual({ number: 5 });
+    expect(receipt.returns.map((line) => [line.name, line.quantity, line.totalCents])).toEqual([
+      ['Agua 50 cl', 2, 240],
+    ]);
+    expect(receipt.newCents).toBe(250);
+    expect(receipt.returnedCents).toBe(240);
+    expect(receipt.totalCents).toBe(10);
+    // Only what is sold counts as units; the VAT is the new sales minus the returns.
+    expect(receipt.units).toBe(1);
+    expect(receipt.vat.reduce((sum, row) => sum + row.totalCents, 0)).toBe(10);
+  });
+});
+
+describe('expiryAfter', () => {
+  const at = (iso: string) => new Date(iso);
+
+  it('is the days set later, at the same hour', () => {
+    expect(expiryAfter(at('2026-12-02T10:00:00.000Z'), 180)?.toISOString()).toBe(
+      '2027-05-31T10:00:00.000Z',
+    );
+    expect(expiryAfter(at('2028-02-28T10:00:00.000Z'), 1)?.toISOString()).toBe(
+      '2028-02-29T10:00:00.000Z',
+    );
+  });
+
+  it('never ends with 0 days', () => {
+    expect(expiryAfter(at('2026-12-02T10:00:00.000Z'), 0)).toBeNull();
+  });
+});
+
+describe('buildReceipt: vouchers', () => {
+  it('says what a voucher paid and what the till took', () => {
+    const paid: Ticket = {
+      ...ticket,
+      voucherPaid: { code: 'VL-AAAAAA', amountCents: 400, balanceCents: 0 },
+    };
+    const receipt = buildReceipt(paid, EMPTY_SHOP);
+    expect(receipt.voucherPaid).toEqual({ code: 'VL-AAAAAA', amountCents: 400, balanceCents: 0 });
+    // The voucher is a means of payment: the total and its VAT stay whole.
+    expect(receipt.totalCents).toBe(610);
+    expect(receipt.dueCents).toBe(210);
+    expect(ticketDueCents(paid)).toBe(210);
+  });
+
+  it('carries the voucher an exchange issued, with nothing to pay', () => {
+    const issued: Ticket = {
+      ...ticket,
+      totalCents: -500,
+      voucherIssued: { code: 'VL-BBBBBB', amountCents: 500, expiresAt: null },
+    };
+    const receipt = buildReceipt(issued, EMPTY_SHOP);
+    expect(receipt.voucherIssued).toEqual({ code: 'VL-BBBBBB', amountCents: 500, expiresAt: null });
+    expect(receipt.dueCents).toBe(0);
+    expect(buildReceipt(ticket, EMPTY_SHOP).voucherIssued).toBeNull();
+  });
+});
+
+describe('exactTicketNumber', () => {
+  it('reads a number typed alone, as shown or with a hash', () => {
+    expect(exactTicketNumber('51')).toBe(51);
+    expect(exactTicketNumber(' #000051 ')).toBe(51);
+    expect(exactTicketNumber('# 7')).toBe(7);
+  });
+
+  it('is null for anything else', () => {
+    expect(exactTicketNumber('')).toBeNull();
+    expect(exactTicketNumber('0')).toBeNull();
+    expect(exactTicketNumber('51 cafe')).toBeNull();
+    expect(exactTicketNumber('RG-7K3Q9X')).toBeNull();
+  });
+});
+
+describe('normalizeCode', () => {
+  it('upper-cases the code and puts the dash back', () => {
+    for (const text of ['VL-7K3Q9X', 'vl7k3q9x', ' vl 7k3q9x ', '7k3q9x']) {
+      expect(normalizeCode(text, 'VL')).toBe('VL-7K3Q9X');
+    }
+  });
+});
+
+describe('unitsLeft', () => {
+  it('takes what was already returned off the quantity, never below zero', () => {
+    expect(unitsLeft({ quantity: 3 })).toBe(3);
+    expect(unitsLeft({ quantity: 3, returnedQuantity: 1 })).toBe(2);
+    expect(unitsLeft({ quantity: 3, returnedQuantity: 5 })).toBe(0);
+  });
+});
+
+describe('voucherState', () => {
+  const now = Date.parse('2026-12-02T12:00:00.000Z');
+
+  it('is spent without balance, expired past its date and ok otherwise', () => {
+    expect(voucherState({ balanceCents: 0, expiresAt: null }, now)).toBe('spent');
+    expect(voucherState({ balanceCents: 100, expiresAt: '2026-12-01T00:00:00.000Z' }, now)).toBe(
+      'expired',
+    );
+    expect(voucherState({ balanceCents: 100, expiresAt: new Date(now + 1) }, now)).toBe('ok');
+    expect(voucherState({ balanceCents: 100, expiresAt: null }, now)).toBe('ok');
   });
 });

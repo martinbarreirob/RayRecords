@@ -1,11 +1,17 @@
 import { ticketNumberLabel, type PaperWidth, type Receipt } from '@rayrecords/shared';
 import { DOTS_PER_MM, type PrintableLogo } from './printable-logo';
+import { escapeHtml, receiptMarkdown } from './receipt-markdown';
 
 /** How the numbers and the date of a receipt are written (the printer does not know the locale). */
 export interface ReceiptFormat {
   money: (cents: number) => string;
   date: (iso: string) => string;
+  /** The date without the time (the gift receipt's purchase and exchange dates); `date` if missing. */
+  day?: (iso: string) => string;
 }
+
+/** The logo takes at most this share of the printable width, so it does not crowd the header. */
+export const LOGO_WIDTH_SHARE = 0.8;
 
 /** Printable width of each roll, in mm: the paper minus the margins the heads cannot reach. */
 export const PRINTABLE_MM: Record<PaperWidth, number> = { 58: 48, 80: 72 };
@@ -37,22 +43,33 @@ export interface ReceiptOptions {
   text?: ReceiptText;
   /** The logo's black-and-white copy, drawn one pixel per dot of the head instead of the shop's. */
   printLogo?: PrintableLogo;
+  /**
+   * What goes on paper, in order: the copy the customer keeps (`customer`, the default), the gift
+   * copy without prices (`gift`) and the voucher an exchange left (`voucher`). Each one is its own
+   * page, so the driver cuts between them.
+   */
+  copies?: ReceiptCopy[];
 }
 
-const ESCAPES: Record<string, string> = {
-  '&': '&amp;',
-  '<': '&lt;',
-  '>': '&gt;',
-  '"': '&quot;',
-  "'": '&#39;',
-};
+export type ReceiptCopy = 'customer' | 'gift' | 'voucher';
 
-function escapeHtml(text: string): string {
-  return text.replace(/[&<>"']/g, (char) => ESCAPES[char]!);
+/** The copies a ticket prints: always the customer's, then the gift one and the voucher if it has them. */
+export function copiesOf(receipt: Pick<Receipt, 'gift' | 'voucherIssued'>): ReceiptCopy[] {
+  return [
+    'customer',
+    ...(receipt.gift ? (['gift'] as const) : []),
+    ...(receipt.voucherIssued ? (['voucher'] as const) : []),
+  ];
 }
 
 /** What a receipt is called: a sales ticket is, in law, a simplified invoice. */
 export const RECEIPT_TITLE = 'Factura simplificada';
+
+/** The title of the gift copy: it is not a tax document, only a proof of what was bought. */
+export const GIFT_TITLE = 'Ticket regalo';
+
+/** The title of the voucher copy: a balance to spend in the shop, not money. */
+export const VOUCHER_TITLE = 'Vale';
 
 /**
  * The receipt as a standalone HTML page sized to a thermal roll: `@page` takes the roll's width and
@@ -68,9 +85,11 @@ export function receiptHtml(
   receipt: Receipt,
   width: PaperWidth,
   format: ReceiptFormat,
-  { text = DEFAULT_RECEIPT_TEXT, printLogo }: ReceiptOptions = {},
+  { text = DEFAULT_RECEIPT_TEXT, printLogo, copies = ['customer'] }: ReceiptOptions = {},
 ): string {
   const { shop } = receipt;
+  const money = (cents: number) => escapeHtml(format.money(cents));
+  const day = format.day ?? format.date;
   const logo = !shop.logo
     ? ''
     : printLogo
@@ -79,28 +98,59 @@ export function receiptHtml(
   const header = [
     logo,
     shop.name && `<h1>${escapeHtml(shop.name)}</h1>`,
-    shop.address && `<p>${escapeHtml(shop.address)}</p>`,
+    shop.address && `<div class="md">${receiptMarkdown(shop.address)}</div>`,
     shop.taxId && `<p>NIF ${escapeHtml(shop.taxId)}</p>`,
   ].filter(Boolean);
+  // The same on every copy: drawn once.
+  const headerHtml = header.length ? `<header>${header.join('')}</header>` : '';
+  const footerHtml = shop.footer
+    ? `<footer class="md">${receiptMarkdown(shop.footer)}</footer>`
+    : '';
+  const unitsHtml = `<p class="units">${receipt.units} ${receipt.units === 1 ? 'artículo' : 'artículos'}</p>`;
+  const note = (text: string) =>
+    text ? `<div class="note md">${receiptMarkdown(text)}</div>` : '';
+  const sums = (label: string, value: string, cls = '') =>
+    `<div class="sums${cls && ` ${cls}`}"><span>${label}</span><span>${value}</span></div>`;
 
-  const lines = receipt.lines
-    .map(
-      (line) => `
+  /** One item: its name and reference, then what the copy shows of it (prices, or only units). */
+  const item = (line: { name: string; sku: string }, rest: string) => `
     <li>
       <span class="name">${escapeHtml(line.name)}</span>${
         line.sku ? `\n      <span class="ref">Ref. ${escapeHtml(line.sku)}</span>` : ''
-      }
-      <span class="calc">${line.quantity} × ${escapeHtml(format.money(line.unitPriceCents))}</span>
-      <span class="amount">${escapeHtml(format.money(line.totalCents))}</span>
-      <span class="tax">IVA ${line.vatRate} %: ${escapeHtml(format.money(line.vatCents))}</span>
-    </li>`,
+      }${rest}
+    </li>`;
+  const calc = (line: { quantity: number; unitPriceCents: number }) =>
+    `\n      <span class="calc">${line.quantity} × ${money(line.unitPriceCents)}</span>`;
+
+  const lines = receipt.lines
+    .map((line) =>
+      item(
+        line,
+        `${calc(line)}
+      <span class="amount">${money(line.totalCents)}</span>
+      <span class="tax">IVA ${line.vatRate} %: ${money(line.vatCents)}</span>`,
+      ),
     )
     .join('');
+
+  const returned = receipt.returns
+    .map((line) =>
+      item(line, `${calc(line)}\n      <span class="amount">−${money(line.totalCents)}</span>`),
+    )
+    .join('');
+  const exchangeBlock = receipt.exchangeOf
+    ? `
+<p class="sub">Devolución del ticket n.º ${ticketNumberLabel(receipt.exchangeOf.number)}</p>
+<ul>${returned}
+</ul>
+${sums('Artículos nuevos', money(receipt.newCents))}
+${sums('Devuelto', `−${money(receipt.returnedCents)}`)}`
+    : '';
 
   const vat = receipt.vat
     .map(
       (row) => `
-    <tr><td>${row.rate} %</td><td>${escapeHtml(format.money(row.baseCents))}</td><td>${escapeHtml(format.money(row.vatCents))}</td></tr>`,
+    <tr><td>${row.rate} %</td><td>${money(row.baseCents)}</td><td>${money(row.vatCents)}</td></tr>`,
     )
     .join('');
 
@@ -115,11 +165,18 @@ export function receiptHtml(
 </div>`
     : '';
 
+  /** Each copy: its title and how it is drawn. */
+  const COPIES: Record<ReceiptCopy, { title: string; draw: () => string }> = {
+    customer: { title: RECEIPT_TITLE, draw: customerCopy },
+    gift: { title: GIFT_TITLE, draw: giftCopy },
+    voucher: { title: VOUCHER_TITLE, draw: voucherCopy },
+  };
+
   return `<!doctype html>
 <html lang="es">
 <head>
 <meta charset="utf-8">
-<title>${RECEIPT_TITLE} n.º ${ticketNumberLabel(receipt.number)}</title>
+<title>${COPIES[copies[0] ?? 'customer'].title} n.º ${ticketNumberLabel(receipt.number)}</title>
 <style>
   @page { size: ${width}mm auto; margin: 0; }
   * { box-sizing: border-box; }
@@ -130,7 +187,7 @@ export function receiptHtml(
     padding: 4mm 0;
     font: ${TEXT_FONTS[text]};
   }
-  .logo { display: block; max-width: 100%; height: auto; margin: 0 auto 2mm; }
+  .logo { display: block; max-width: ${LOGO_WIDTH_SHARE * 100}%; height: auto; margin: 0 auto 2mm; }
   .logo.print { image-rendering: pixelated; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   h1 { margin: 0 0 1mm; font-size: 15px; text-align: center; }
   header p { margin: 0; text-align: center; }
@@ -153,26 +210,127 @@ export function receiptHtml(
   thead th { border-bottom: 1px dashed #000; }
   .units { margin: 2mm 0 0; }
   footer { margin-top: 4mm; text-align: center; }
+  .sub { margin: 3mm 0 1mm; font-weight: bold; }
+  .sums { display: flex; justify-content: space-between; }
+  .copy + .copy { break-before: page; page-break-before: always; }
+  .code { margin: 0 0 3mm; text-align: center; font-size: 18px; font-weight: bold; letter-spacing: 1px; }
+  .code span { display: block; font-size: 12px; letter-spacing: 0; }
+  .note { margin: 3mm 0 0; text-align: center; overflow-wrap: anywhere; }
+  .md p { margin: 0; overflow-wrap: anywhere; }
+  .md p + p { margin-top: 1mm; }
+  .md .md-h { font-size: 1.15em; font-weight: bold; }
+  .md .md-li + p:not(.md-li), .md p:not(.md-li) + .md-li { margin-top: 1mm; }
+  .md .md-li + .md-li { margin-top: 0; }
+  .md hr { margin: 1.5mm 0; border: 0; border-top: 1px dashed #000; }
+  .payment { margin-top: 2mm; }
+  .sums span:first-child { overflow-wrap: anywhere; }
+  .sums.due { margin-top: 1mm; font-weight: bold; }
 </style>
 </head>
 <body>
-${header.length ? `<header>${header.join('')}</header>` : ''}
+${copies.map((copy) => `<section class="copy">${COPIES[copy].draw()}</section>`).join('\n')}
+</body>
+</html>`;
+
+  /** The copy the customer keeps: every price, the VAT and, with an invoice, who it is made out to. */
+  function customerCopy(): string {
+    return `
+${headerHtml}
 <div class="meta">
   <p class="kind">${RECEIPT_TITLE}</p>
   <p>N.º ${ticketNumberLabel(receipt.number)}</p>
-  <p>Fecha de expedición: ${escapeHtml(format.date(receipt.createdAt))}</p>
+  <p>Fecha de expedición: ${escapeHtml(format.date(receipt.createdAt))}</p>${
+    receipt.exchangeOf ? '\n  <p class="kind">Cambio</p>' : ''
+  }${receipt.gift ? `\n  <p>Ticket regalo: ${escapeHtml(receipt.gift.code)}</p>` : ''}
 </div>${customerBlock}
 <ul>${lines}
-</ul>
-<div class="total"><span>TOTAL</span><span>${escapeHtml(format.money(receipt.totalCents))}</span></div>
-<p class="included">IVA incluido</p>
+</ul>${exchangeBlock}
+<div class="total"><span>TOTAL</span><span>${money(receipt.totalCents)}</span></div>
+<p class="included">IVA incluido</p>${payment()}
 <table>
   <thead><tr><th scope="col">IVA</th><th scope="col">Base</th><th scope="col">Cuota</th></tr></thead>
   <tbody>${vat}
   </tbody>
 </table>
-<p class="units">${receipt.units} ${receipt.units === 1 ? 'artículo' : 'artículos'}</p>
-${shop.footer ? `<footer>${escapeHtml(shop.footer)}</footer>` : ''}
-</body>
-</html>`;
+${unitsHtml}
+${footerHtml}`;
+  }
+
+  /**
+   * How the total was settled when a voucher is involved: what one paid and what it kept, or the
+   * voucher an exchange issued for what was left in the customer's favour. Then what the till took.
+   */
+  function payment(): string {
+    const { voucherPaid, voucherIssued } = receipt;
+    const rows: string[] = [];
+    if (voucherPaid) {
+      rows.push(
+        sums(
+          `Pagado con vale ${escapeHtml(voucherPaid.code)}`,
+          `−${money(voucherPaid.amountCents)}`,
+        ),
+        sums('Saldo que queda en el vale', money(voucherPaid.balanceCents)),
+      );
+    }
+    if (voucherIssued) {
+      rows.push(
+        sums(
+          `A favor del cliente, en vale ${escapeHtml(voucherIssued.code)}`,
+          money(voucherIssued.amountCents),
+        ),
+      );
+    }
+    if (!rows.length) return '';
+    rows.push(sums('A pagar', money(receipt.dueCents), 'due'));
+    return `
+<div class="payment">${rows.join('')}</div>`;
+  }
+
+  /**
+   * The voucher: what is left in the customer's favour after an exchange, under a code to give at
+   * the till. Its amount, until when it is accepted and the ticket that issued it.
+   */
+  function voucherCopy(): string {
+    const voucher = receipt.voucherIssued;
+    if (!voucher) return '';
+    return `
+${headerHtml}
+<div class="meta">
+  <p class="kind">${VOUCHER_TITLE}</p>
+  <p>Emitido con el ticket n.º ${ticketNumberLabel(receipt.number)}</p>
+  <p>Fecha: ${escapeHtml(day(receipt.createdAt))}</p>
+  <p>${voucher.expiresAt ? `Válido hasta el ${escapeHtml(day(voucher.expiresAt))}` : 'Sin caducidad'}</p>
+</div>
+<p class="code"><span>Código</span>${escapeHtml(voucher.code)}</p>
+<div class="total"><span>IMPORTE</span><span>${money(voucher.amountCents)}</span></div>
+<p class="note">Se puede gastar en una o varias compras hasta agotar el saldo.</p>
+${note(shop.voucherNote)}
+${footerHtml}`;
+  }
+
+  /**
+   * The gift copy: what was bought and how to find the ticket, with no price, VAT, total or customer
+   * on it, so whoever is given it never sees what it cost. It says until when it is accepted.
+   */
+  function giftCopy(): string {
+    const { gift } = receipt;
+    const giftLines = receipt.lines
+      .map((line) => item(line, `\n      <span class="amount">× ${line.quantity}</span>`))
+      .join('');
+    return `
+${headerHtml}
+<div class="meta">
+  <p class="kind">${GIFT_TITLE}</p>
+  <p>N.º ${ticketNumberLabel(receipt.number)}</p>
+  <p>Fecha de compra: ${escapeHtml(day(receipt.createdAt))}</p>${
+    gift?.until ? `\n  <p>Cambios hasta el ${escapeHtml(day(gift.until))}</p>` : ''
+  }
+</div>
+${gift ? `<p class="code"><span>Código</span>${escapeHtml(gift.code)}</p>` : ''}
+<ul>${giftLines}
+</ul>
+${unitsHtml}
+${note(shop.giftNote)}
+${footerHtml}`;
+  }
 }

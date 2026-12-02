@@ -19,7 +19,16 @@ function fakePng(width: number, height: number, bytes = 64): string {
 
 describe.skipIf(!h)('business of the account (integration)', () => {
   const { call } = h ?? ({} as Harness);
-  const texts = { name: ' Ray ', address: 'C/ Mayor 1', taxId: 'B123', footer: 'Gracias' };
+  const texts = {
+    name: ' Ray ',
+    address: 'C/ Mayor 1',
+    taxId: 'B123',
+    footer: 'Gracias',
+    giftDays: 15,
+    giftNote: '',
+    voucherDays: 180,
+    voucherNote: '',
+  };
   const logo = pngToDataUrl(Buffer.from(demoBusiness().logo!.buffer));
 
   afterAll(async () => {
@@ -29,7 +38,17 @@ describe.skipIf(!h)('business of the account (integration)', () => {
   it('starts empty', async () => {
     const res = await call('GET', '/business');
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({ name: '', address: '', taxId: '', footer: '', logo: '' });
+    expect(res.body).toEqual({
+      name: '',
+      address: '',
+      taxId: '',
+      footer: '',
+      giftDays: 15,
+      giftNote: '',
+      voucherDays: 180,
+      voucherNote: '',
+      logo: '',
+    });
   });
 
   it('saves the texts trimmed and the logo, and gives them back', async () => {
@@ -46,6 +65,35 @@ describe.skipIf(!h)('business of the account (integration)', () => {
   it('removes the logo when it is saved empty, keeping the texts', async () => {
     const saved = await call('PUT', '/business', { ...texts, logo: '' });
     expect(saved.body).toMatchObject({ name: 'Ray', logo: '' });
+  });
+
+  it('saves the gift receipt settings and refuses a period out of range', async () => {
+    const gift = { ...texts, giftDays: 30, giftNote: ' Cambios con este ticket ', logo: '' };
+    const saved = await call('PUT', '/business', gift);
+    expect(saved.body).toMatchObject({ giftDays: 30, giftNote: 'Cambios con este ticket' });
+    expect((await call('GET', '/business')).body).toMatchObject({ giftDays: 30 });
+    for (const giftDays of [-1, 366, 1.5]) {
+      expect((await call('PUT', '/business', { ...gift, giftDays })).status).toBe(400);
+    }
+    await call('PUT', '/business', { ...texts, logo: '' });
+  });
+
+  it('keeps texts of several lines in Markdown and the voucher period in days', async () => {
+    const footer = '**Gracias**\n\nCambios en 15 días\n- con ticket';
+    const saved = await call('PUT', '/business', {
+      ...texts,
+      address: 'Calle 1\n28013 Madrid',
+      footer,
+      voucherDays: 90,
+      logo: '',
+    });
+    expect(saved.body).toMatchObject({ address: 'Calle 1\n28013 Madrid', footer, voucherDays: 90 });
+    for (const voucherDays of [-1, 1826, 2.5]) {
+      expect((await call('PUT', '/business', { ...texts, voucherDays, logo: '' })).status).toBe(
+        400,
+      );
+    }
+    await call('PUT', '/business', { ...texts, logo: '' });
   });
 
   it('refuses what is not a PNG, is too heavy or too big, and a request without a session', async () => {

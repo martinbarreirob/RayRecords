@@ -6,6 +6,10 @@
   --search-width: 320px;
   --date-width: 170px;
   --receipt-min: 280px;
+  /* The chosen ticket is never shorter than this, even with one line. */
+  --receipt-min-height: 26rem;
+  /* Height of the header row of the list; its scrollbar starts below it. */
+  --thead-height: 36px;
 }
 
 .alert {
@@ -76,7 +80,11 @@
   }
 }
 
-/* List on the left, the chosen ticket on the right. */
+/*
+ * List on the left, the chosen ticket on the right. On a computer both reach the bottom of the
+ * window (`--fit-top`, set by `appFitViewport`) and scroll inside: the list its rows under a
+ * header that stays, the ticket its lines.
+ */
 .layout {
   display: grid;
   grid-template-columns: minmax(0, 3fr) minmax(var(--receipt-min), 2fr);
@@ -85,11 +93,48 @@
 }
 
 .list {
+  display: flex;
+  flex-direction: column;
   min-width: 0;
   overflow: hidden;
   border: 1px solid var(--line);
   border-radius: var(--radius-lg);
   background: var(--surface);
+}
+
+.table-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+@media (width >= 768px) {
+  .layout {
+    height: max(20rem, calc(100dvh - var(--fit-top, 0px) - var(--page-pad-bottom)));
+  }
+
+  .list {
+    max-height: 100%;
+    align-self: start;
+  }
+
+  /* A fixed height, so the scrollbar can start under it: it runs along the rows only. */
+  .table thead th {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    height: var(--thead-height);
+    background: var(--surface);
+  }
+
+  .table-scroll::-webkit-scrollbar-track {
+    margin-top: var(--thead-height);
+  }
+
+  .receipt {
+    max-height: 100%;
+  }
 }
 
 .list > .empty {
@@ -162,21 +207,40 @@
 }
 
 /*
- * The receipt stays in view while the list scrolls and never grows past the window (less the page
- * header and the toolbar): the head and the total stay put and the lines scroll between them, so
- * a ticket with many articles still shows its total.
+ * The receipt never grows past the layout: the head and the total stay put and the lines scroll
+ * between them, so a ticket with many articles still shows its total.
  */
 .receipt {
-  position: sticky;
-  top: var(--space-4);
   display: flex;
   flex-direction: column;
-  max-height: calc(100dvh - 20rem);
+  min-height: min(var(--receipt-min-height), 100%);
   min-width: 0;
   overflow: hidden;
   border: 1px solid var(--line);
   border-radius: var(--radius-lg);
   background: var(--surface);
+}
+
+/* The number with its issue date right after it, no label. */
+.head-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--space-2);
+  min-width: 0;
+}
+
+/* The gift code, on its own row under the number. */
+.head-gift {
+  flex-basis: 100%;
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+
+  strong {
+    font-weight: 600;
+    letter-spacing: 0.02em;
+  }
 }
 
 /* The buttons of the head sit together at its end. */
@@ -268,6 +332,10 @@
   padding: var(--space-4);
   border-top: 1px dashed var(--line-strong);
   font-size: var(--text-sm);
+
+  .voucher-info {
+    margin: 0;
+  }
 
   .foot-total {
     display: flex;

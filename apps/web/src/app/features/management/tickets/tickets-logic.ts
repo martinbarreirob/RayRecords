@@ -21,18 +21,24 @@ export interface TicketRow extends Ticket {
   when: string;
 }
 
+/** One formatter per time zone: building one is far slower than using it. */
+const DATE_FORMATS = new Map<string, Intl.DateTimeFormat>();
+
 /** "18 nov 2026, 10:32" in the app's time zone (or the one given). */
 export function formatTicketDate(iso: string, timeZone: string = DEFAULT_TIME_ZONE): string {
-  return new Intl.DateTimeFormat('es-ES', {
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-    timeZone,
-  })
-    .format(new Date(iso))
-    .replace(/\./g, '');
+  let format = DATE_FORMATS.get(timeZone);
+  if (!format) {
+    format = new Intl.DateTimeFormat('es-ES', {
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      timeZone,
+    });
+    DATE_FORMATS.set(timeZone, format);
+  }
+  return format.format(new Date(iso)).replace(/\./g, '');
 }
 
 export function toTicketRows(tickets: readonly Ticket[], timeZone?: string): TicketRow[] {
@@ -43,16 +49,24 @@ export function toTicketRows(tickets: readonly Ticket[], timeZone?: string): Tic
   }));
 }
 
+/** How long the search waits after the last keystroke before it asks the server for a number. */
+export const LOOKUP_DELAY_MS = 300;
+
 /**
- * Search by ticket number ("12" or "#12" finds number 12 and 112) or by a product on it,
- * ignoring accents and case.
+ * Search by ticket number as it is shown ("51", "#51" or "000051" find number 51; "51" also finds
+ * 151 and 510), by the code of a gift ticket ("RG-7K3Q9X", with or without the dash) or by a
+ * product on it, ignoring accents and case.
  */
 export function filterTickets<T extends Ticket>(tickets: readonly T[], query: string): T[] {
   const needle = normalizeText(query).replace(/^#\s*/, '');
   if (needle === '') return [...tickets];
+  const code = needle.replace(/-/g, '');
   return tickets.filter(
     (ticket) =>
-      String(ticket.number).includes(needle) ||
+      ticketNumberLabel(ticket.number).includes(needle) ||
+      (code.length >= 3 &&
+        !!ticket.giftCode &&
+        normalizeText(ticket.giftCode).replace(/-/g, '').includes(code)) ||
       ticket.lines.some((line) => normalizeText(line.name).includes(needle)),
   );
 }

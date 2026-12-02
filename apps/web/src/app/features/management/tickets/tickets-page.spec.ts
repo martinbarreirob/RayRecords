@@ -36,7 +36,18 @@ describe('TicketsPage', () => {
   function setup(load: () => unknown = () => of(tickets), opened?: string) {
     const api = {
       tickets: vi.fn((_query?: TicketsQuery) => load()),
-      business: () => of({ logo: '', name: '', address: '', taxId: '', footer: '' }),
+      business: () =>
+        of({
+          logo: '',
+          name: '',
+          address: '',
+          taxId: '',
+          footer: '',
+          giftDays: 15,
+          giftNote: '',
+          voucherDays: 180,
+          voucherNote: '',
+        }),
     };
     const printer = { print: vi.fn() };
     TestBed.configureTestingModule({
@@ -74,15 +85,36 @@ describe('TicketsPage', () => {
     button.click();
     expect(printer.print).toHaveBeenCalledWith(
       expect.objectContaining({ id: tickets[0]!.id, number: 3 }),
+      { reprint: true },
     );
   });
 
-  it('opens the print settings from the toolbar', () => {
-    const { fixture } = setup();
-    expect(document.querySelector('.print-settings-dialog')).toBeNull();
-    el(fixture).querySelector<HTMLButtonElement>('.edit-receipt')!.click();
+  it('makes the open ticket a gift afterwards and prints it with its code', () => {
+    const gift = { ...tickets[0]!, giftCode: 'RG-7K3Q9X' };
+    const { fixture, api, printer } = setup();
+    const updateTicket = vi.fn(() => of(gift));
+    (api as unknown as Record<string, unknown>)['updateTicket'] = updateTicket;
+    const button = [...el(fixture).querySelectorAll<HTMLButtonElement>('.receipt button')].find(
+      (node) => node.textContent?.trim() === 'Hacer regalo',
+    )!;
+    button.click();
     fixture.detectChanges();
-    expect(document.querySelector('.print-settings-dialog')).not.toBeNull();
+
+    expect(updateTicket).toHaveBeenCalledWith(tickets[0]!.id, { gift: true });
+    expect(printer.print).toHaveBeenCalledWith(gift, { reprint: true });
+    // Now it is a gift: the button is gone and the row says so.
+    expect(
+      [...el(fixture).querySelectorAll<HTMLButtonElement>('.receipt button')].some(
+        (node) => node.textContent?.trim() === 'Hacer regalo',
+      ),
+    ).toBe(false);
+    expect(el(fixture).querySelector('.list')?.textContent).toContain('Regalo');
+  });
+
+  it('links the ticket format screen from the toolbar', () => {
+    const { fixture } = setup();
+    const link = el(fixture).querySelector<HTMLAnchorElement>('a.edit-receipt')!;
+    expect(link.getAttribute('href')).toBe('/gestion/tickets/formato');
   });
 
   it('announces the loading until the tickets arrive', () => {
@@ -94,7 +126,7 @@ describe('TicketsPage', () => {
 
   it('lists the tickets and opens the newest one', () => {
     const { fixture } = setup();
-    expect(numbers(fixture)).toEqual(['#3', '#2', '#1']);
+    expect(numbers(fixture)).toEqual(['000003', '000002', '000001']);
     expect(receiptTitle(fixture)).toBe('Ticket n.º 000003');
     expect(el(fixture).querySelector('.shown')?.textContent?.trim()).toContain('3 tickets');
     expect(el(fixture).querySelector('.shown')?.textContent).toContain('17,10');
@@ -168,13 +200,62 @@ describe('TicketsPage', () => {
     expect(lines[0]).toContain('3,60');
     expect(el(fixture).querySelector('.receipt-foot')?.textContent).toContain('7 unidades');
     expect(el(fixture).querySelector('.receipt-foot strong')?.textContent).toContain('5,10');
-    expect(el(fixture).querySelector('tr.selected .open')?.textContent?.trim()).toBe('#2');
+    expect(el(fixture).querySelector('tr.selected .open')?.textContent?.trim()).toBe('000002');
+  });
+
+  it('shows the date next to the number, unlabelled, and the gift code under them', () => {
+    const { fixture } = setup(() => of([{ ...tickets[0]!, giftCode: 'RG-7K3Q9X' }]));
+    const head = el(fixture).querySelector<HTMLElement>('.receipt-head')!;
+    expect(head.querySelector('.head-title h2')?.textContent).toContain('000003');
+    expect(head.querySelector('.head-title .muted')?.textContent?.trim()).not.toContain(
+      'Fecha de expedición',
+    );
+    expect(head.querySelector('.head-gift .muted')?.textContent?.trim()).toBe('Ticket regalo');
+    expect(head.querySelector('.head-gift strong')?.textContent?.trim()).toBe('RG-7K3Q9X');
+  });
+
+  it('finds a ticket by its full number, and asks the server for one not loaded', async () => {
+    const old = { ...tickets[2]!, id: 'f'.repeat(24), number: 51 };
+    const { fixture, api } = setup();
+    api.tickets.mockImplementation((query?: TicketsQuery) =>
+      of(query?.number === 51 ? [old] : tickets),
+    );
+    type(fixture, '000002');
+    expect(numbers(fixture)).toEqual(['000002']);
+    expect(api.tickets).toHaveBeenCalledTimes(1);
+
+    type(fixture, '000051');
+    await vi.waitFor(() => expect(api.tickets).toHaveBeenCalledWith({ number: 51, limit: 1 }));
+    fixture.detectChanges();
+    expect(numbers(fixture)).toEqual(['000051']);
+
+    type(fixture, '');
+    expect(numbers(fixture)).toEqual(['000003', '000002', '000001']);
+  });
+
+  it('shows a change made to a ticket found by its number', async () => {
+    const old = { ...tickets[2]!, id: 'f'.repeat(24), number: 51 };
+    const { fixture, api } = setup();
+    api.tickets.mockImplementation((query?: TicketsQuery) =>
+      of(query?.number === 51 ? [old] : tickets),
+    );
+    (api as unknown as Record<string, unknown>)['updateTicket'] = vi.fn(() =>
+      of({ ...old, giftCode: 'RG-7K3Q9X' }),
+    );
+    type(fixture, '000051');
+    await vi.waitFor(() => expect(api.tickets).toHaveBeenCalledWith({ number: 51, limit: 1 }));
+    fixture.detectChanges();
+    [...el(fixture).querySelectorAll<HTMLButtonElement>('.receipt button')]
+      .find((node) => node.textContent?.trim() === 'Hacer regalo')!
+      .click();
+    fixture.detectChanges();
+    expect(el(fixture).querySelector('.head-gift')?.textContent).toContain('RG-7K3Q9X');
   });
 
   it('searches by product and keeps a visible ticket open', () => {
     const { fixture } = setup();
     type(fixture, 'pilas');
-    expect(numbers(fixture)).toEqual(['#1']);
+    expect(numbers(fixture)).toEqual(['000001']);
     expect(receiptTitle(fixture)).toBe('Ticket n.º 000001');
 
     type(fixture, 'zumo');

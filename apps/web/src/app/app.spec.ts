@@ -27,7 +27,18 @@ describe('App', () => {
           useValue: {
             lists: () => of([]),
             updateMe,
-            business: () => of({ logo: '', name: '', address: '', taxId: '', footer: '' }),
+            business: () =>
+              of({
+                logo: '',
+                name: '',
+                address: '',
+                taxId: '',
+                footer: '',
+                giftDays: 15,
+                giftNote: '',
+                voucherDays: 180,
+                voucherNote: '',
+              }),
           },
         },
       ],

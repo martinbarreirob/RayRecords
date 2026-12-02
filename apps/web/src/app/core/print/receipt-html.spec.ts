@@ -1,6 +1,6 @@
 import { buildReceipt, type Ticket } from '@rayrecords/shared';
 import { describe, expect, it } from 'vitest';
-import { receiptHtml, type ReceiptFormat } from './receipt-html';
+import { copiesOf, receiptHtml, type ReceiptFormat } from './receipt-html';
 
 const format: ReceiptFormat = {
   money: (cents) => `${(cents / 100).toFixed(2).replace('.', ',')} €`,
@@ -24,6 +24,10 @@ const shop = {
   address: 'Calle Mayor 1',
   taxId: 'B123',
   footer: 'Gracias',
+  giftDays: 15,
+  giftNote: '',
+  voucherDays: 180,
+  voucherNote: '',
 };
 
 describe('receiptHtml', () => {
@@ -43,15 +47,27 @@ describe('receiptHtml', () => {
     const full = receiptHtml(buildReceipt(ticket, shop), 80, format);
     expect(full).toContain('<h1>Tienda Ray</h1>');
     expect(full).toContain('NIF B123');
-    expect(full).toContain('<footer>Gracias</footer>');
+    expect(full).toContain('<footer class="md"><p>Gracias</p></footer>');
+    // The logo takes at most 80 % of the roll, a little under the full width.
+    expect(full).toContain('.logo { display: block; max-width: 80%;');
 
     const bare = receiptHtml(
-      buildReceipt(ticket, { logo: '', name: '', address: '', taxId: '', footer: '' }),
+      buildReceipt(ticket, {
+        logo: '',
+        name: '',
+        address: '',
+        taxId: '',
+        footer: '',
+        giftDays: 15,
+        giftNote: '',
+        voucherDays: 180,
+        voucherNote: '',
+      }),
       80,
       format,
     );
     expect(bare).not.toContain('<header>');
-    expect(bare).not.toContain('<footer>');
+    expect(bare).not.toContain('<footer');
   });
 
   it('draws the logo above the title, only when it is an inline image', () => {
@@ -105,5 +121,158 @@ describe('receiptHtml', () => {
   it('says "artículo" for a single unit', () => {
     const one = { ...ticket, lines: [ticket.lines[1]!], totalCents: 250 };
     expect(receiptHtml(buildReceipt(one, shop), 80, format)).toContain('1 artículo');
+  });
+
+  describe('exchange', () => {
+    const exchange: Ticket = {
+      ...ticket,
+      lines: [ticket.lines[1]!],
+      returns: [
+        {
+          productId: 'b'.repeat(24),
+          name: 'Disco',
+          quantity: 1,
+          unitPriceCents: 100,
+          restock: true,
+        },
+      ],
+      exchangeOf: { ticketId: 'e'.repeat(24), number: 9 },
+      totalCents: 150,
+    };
+
+    it('lists what was given back, with what is new and what was returned', () => {
+      const html = receiptHtml(buildReceipt(exchange, shop), 80, format);
+      expect(html).toContain('Cambio');
+      expect(html).toContain('Devolución del ticket n.º 000009');
+      expect(html).toContain('Disco');
+      expect(html).toContain('−1,00 €');
+      expect(html).toContain('Artículos nuevos');
+      expect(html).toContain('2,50 €');
+      expect(html).toContain('1,50 €');
+    });
+
+    it('does not print the returns on the gift copy', () => {
+      const html = receiptHtml(
+        buildReceipt({ ...exchange, giftCode: 'RG-AAAAAA' }, shop),
+        80,
+        format,
+        {
+          copies: ['gift'],
+        },
+      );
+      expect(html).not.toContain('Devolución');
+      expect(html).not.toContain('Disco');
+    });
+
+    it('prints nothing of the sort on a plain ticket', () => {
+      expect(receiptHtml(buildReceipt(ticket, shop), 80, format)).not.toContain('Devolución');
+    });
+  });
+
+  describe('voucher', () => {
+    const day = { ...format, day: () => '2 jun 2027' };
+    const issued: Ticket = {
+      ...ticket,
+      totalCents: -2500,
+      voucherIssued: {
+        code: 'VL-4M8T2Q',
+        amountCents: 2500,
+        expiresAt: '2027-06-02T10:00:00.000Z',
+      },
+    };
+    const voucherShop = { ...shop, voucherNote: 'No canjeable por dinero' };
+
+    it('prints the voucher with its code, amount, expiry and note, and no lines', () => {
+      const html = receiptHtml(buildReceipt(issued, voucherShop), 80, day, { copies: ['voucher'] });
+      expect(html).toContain('<title>Vale');
+      expect(html).toContain('VL-4M8T2Q');
+      expect(html).toContain('IMPORTE');
+      expect(html).toContain('25,00 €');
+      expect(html).toContain('Válido hasta el 2 jun 2027');
+      expect(html).toContain('No canjeable por dinero');
+      expect(html).toContain('Emitido con el ticket n.º 000012');
+      expect(html).not.toContain('Café');
+    });
+
+    it('says when it does not expire', () => {
+      const forever = { ...issued, voucherIssued: { ...issued.voucherIssued!, expiresAt: null } };
+      const html = receiptHtml(buildReceipt(forever, shop), 80, day, { copies: ['voucher'] });
+      expect(html).toContain('Sin caducidad');
+    });
+
+    it('tells on the customer copy what was left in a voucher and that nothing is paid', () => {
+      const html = receiptHtml(buildReceipt(issued, shop), 80, format);
+      expect(html).toContain('A favor del cliente, en vale VL-4M8T2Q');
+      expect(html).toContain('A pagar');
+      expect(html).toContain('0,00 €');
+    });
+
+    it('tells what a voucher paid, what it kept and what the till took', () => {
+      const paid: Ticket = {
+        ...ticket,
+        voucherPaid: { code: 'VL-AAAAAA', amountCents: 400, balanceCents: 100 },
+      };
+      const html = receiptHtml(buildReceipt(paid, shop), 80, format);
+      expect(html).toContain('Pagado con vale VL-AAAAAA');
+      expect(html).toContain('−4,00 €');
+      expect(html).toContain('Saldo que queda en el vale');
+      expect(html).toContain('1,00 €');
+      expect(html).toContain('2,10 €');
+    });
+
+    it('lists the copies a ticket prints', () => {
+      expect(copiesOf(buildReceipt(ticket, shop))).toEqual(['customer']);
+      expect(copiesOf(buildReceipt({ ...issued, giftCode: 'RG-AAAAAA' }, shop))).toEqual([
+        'customer',
+        'gift',
+        'voucher',
+      ]);
+    });
+  });
+
+  describe('gift copy', () => {
+    const giftTicket: Ticket = { ...ticket, giftCode: 'RG-7K3Q9X' };
+    const giftShop = { ...shop, giftDays: 15, giftNote: 'Cambios con este ticket' };
+    const day = { ...format, day: () => '19 nov 2026' };
+    const copies = (html: string) => html.split('<section class="copy').length - 1;
+
+    it('prints the customer copy alone by default', () => {
+      const html = receiptHtml(buildReceipt(giftTicket, giftShop), 80, format);
+      expect(copies(html)).toBe(1);
+      expect(html).toContain('Factura simplificada');
+      expect(html).toContain('Ticket regalo: RG-7K3Q9X');
+    });
+
+    it('draws the gift copy with the items and the code but no prices', () => {
+      const html = receiptHtml(buildReceipt(giftTicket, giftShop), 80, day, { copies: ['gift'] });
+      expect(html).toContain('Ticket regalo');
+      expect(html).toContain('RG-7K3Q9X');
+      expect(html).toContain('Fecha de compra: 19 nov 2026');
+      expect(html).toContain('Cambios hasta el 19 nov 2026');
+      expect(html).toContain('Cambios con este ticket');
+      expect(html).toContain('× 3');
+      expect(html).toContain('Café');
+      expect(html).not.toContain('Factura simplificada');
+      for (const price of ['1,20', '3,60', '6,10', 'TOTAL', 'IVA']) {
+        expect(html).not.toContain(price);
+      }
+    });
+
+    it('leaves out the invoice customer and the limit when there is none', () => {
+      const customer = { name: 'Ana', taxId: 'X1', address: 'Calle 2' };
+      const receipt = buildReceipt({ ...giftTicket, customer }, { ...giftShop, giftDays: 0 });
+      const html = receiptHtml(receipt, 80, day, { copies: ['gift'] });
+      expect(html).not.toContain('Ana');
+      expect(html).not.toContain('Cambios hasta');
+    });
+
+    it('puts a page break between the two copies', () => {
+      const html = receiptHtml(buildReceipt(giftTicket, giftShop), 80, format, {
+        copies: ['customer', 'gift'],
+      });
+      expect(copies(html)).toBe(2);
+      expect(html).toContain('.copy + .copy { break-before: page;');
+      expect(html.indexOf('Factura simplificada')).toBeLessThan(html.indexOf('Fecha de compra'));
+    });
   });
 });

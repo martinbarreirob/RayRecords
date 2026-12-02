@@ -15,6 +15,7 @@ import {
   DEFAULT_TIME_ZONE,
   EMPTY_SHOP,
   buildReceipt,
+  exactTicketNumber,
   ticketNumberLabel,
   todayIn,
   type Ticket,
@@ -32,6 +33,7 @@ import { TicketCustomerDialog } from './ticket-customer-dialog';
 import {
   ALL_DATES,
   EXPORT_LIMIT,
+  LOOKUP_DELAY_MS,
   INVOICE_CHOICES,
   RANGE_PRESETS,
   TICKETS_LIMIT,
@@ -54,12 +56,13 @@ import {
 } from './tickets-logic';
 import { Icon } from '../../../core/ui/icon';
 import { injectIsPhone } from '../../../core/ui/viewport';
+import { FitViewport } from '../../../core/ui/fit-viewport';
 import { AddButton } from '../../../core/ui/add-button';
 import { StockSearchService } from '../../../core/stock-search/stock-search.service';
 import { TicketPrinter } from '../../../core/print/ticket-printer';
 import { ConfirmationService } from 'primeng/api';
 import { ConfirmDialogModule } from 'primeng/confirmdialog';
-import { PrintSettingsDialog } from './print-settings-dialog';
+import { RouterLink } from '@angular/router';
 
 /**
  * The tickets generated in sales, newest first, with the chosen one opened next to the list as a
@@ -75,7 +78,8 @@ import { PrintSettingsDialog } from './print-settings-dialog';
     AddButton,
     PageHeader,
     DateField,
-    PrintSettingsDialog,
+    FitViewport,
+    RouterLink,
     ConfirmDialogModule,
     Dropdown,
     TicketCustomerDialog,
@@ -114,10 +118,10 @@ import { PrintSettingsDialog } from './print-settings-dialog';
           </button>
         </div>
       </app-dropdown>
-      <button type="button" class="btn edit-receipt" (click)="settingsOpen.set(true)">
+      <a class="btn edit-receipt" routerLink="/gestion/tickets/formato">
         <app-icon name="pencil" />
         Formato de ticket
-      </button>
+      </a>
       <app-add-button label="Nueva venta" (pressed)="stockSearch.show()" />
     </app-page-header>
 
@@ -221,7 +225,7 @@ import { PrintSettingsDialog } from './print-settings-dialog';
       }
     </section>
 
-    <div class="layout">
+    <div class="layout" appFitViewport>
       <section class="list" aria-label="Lista de tickets" [attr.aria-busy]="loading()">
         @if (loading() && !rows().length) {
           <p class="sr-only" role="status">Cargando tickets…</p>
@@ -231,43 +235,51 @@ import { PrintSettingsDialog } from './print-settings-dialog';
             }
           </ul>
         } @else if (visible().length) {
-          <table class="table">
-            <thead>
-              <tr>
-                <th scope="col">N.º</th>
-                <th scope="col">Fecha</th>
-                <th scope="col" class="num c-units">Artículos</th>
-                <th scope="col" class="num">Total</th>
-              </tr>
-            </thead>
-            <tbody>
-              @for (row of visible(); track row.id) {
-                <tr [class.selected]="row.id === selected()?.id" (click)="select(row)">
-                  <td>
-                    <button
-                      type="button"
-                      class="open"
-                      [attr.aria-pressed]="row.id === selected()?.id"
-                      [attr.aria-label]="'Ver el ticket número ' + row.number"
-                      (click)="select(row); $event.stopPropagation()"
-                    >
-                      #{{ row.number }}
-                    </button>
-                  </td>
-                  <td class="c-when">
-                    {{ row.when }}
-                    @if (row.customer) {
-                      <span class="badge" [title]="'Factura a nombre de ' + row.customer.name">
-                        Factura
-                      </span>
-                    }
-                  </td>
-                  <td class="num c-units">{{ row.units }}</td>
-                  <td class="num c-total">{{ money(row.totalCents) }}</td>
+          <div class="table-scroll">
+            <table class="table">
+              <thead>
+                <tr>
+                  <th scope="col">N.º</th>
+                  <th scope="col">Fecha</th>
+                  <th scope="col" class="num c-units">Artículos</th>
+                  <th scope="col" class="num">Total</th>
                 </tr>
-              }
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                @for (row of visible(); track row.id) {
+                  <tr [class.selected]="row.id === selected()?.id" (click)="select(row)">
+                    <td>
+                      <button
+                        type="button"
+                        class="open"
+                        [attr.aria-pressed]="row.id === selected()?.id"
+                        [attr.aria-label]="'Ver el ticket número ' + numberLabel(row.number)"
+                        (click)="select(row); $event.stopPropagation()"
+                      >
+                        {{ numberLabel(row.number) }}
+                      </button>
+                    </td>
+                    <td class="c-when">
+                      {{ row.when }}
+                      @if (row.customer) {
+                        <span class="badge" [title]="'Factura a nombre de ' + row.customer.name">
+                          Factura
+                        </span>
+                      }
+                      @if (row.voucherIssued) {
+                        <span class="badge" [title]="'Vale ' + row.voucherIssued.code">Vale</span>
+                      }
+                      @if (row.giftCode) {
+                        <span class="badge" [title]="'Ticket regalo ' + row.giftCode">Regalo</span>
+                      }
+                    </td>
+                    <td class="num c-units">{{ row.units }}</td>
+                    <td class="num c-total">{{ money(row.totalCents) }}</td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
           @if (capped()) {
             <p class="capped muted">Se muestran los {{ limit }} tickets más recientes.</p>
           }
@@ -296,11 +308,11 @@ import { PrintSettingsDialog } from './print-settings-dialog';
           [state]="sheetOpen() ? 'expanded' : 'closed'"
           (stateChange)="sheetOpen.set($event !== 'closed')"
           [collapsible]="false"
-          [label]="ticket ? 'Ticket n.º ' + ticket.number : 'Ticket'"
+          [label]="ticket ? 'Ticket n.º ' + numberLabel(ticket.number) : 'Ticket'"
         >
           <span sheetHeader class="sheet-title">
             @if (ticket) {
-              <span class="sheet-name">Ticket n.º {{ ticket.number }}</span>
+              <span class="sheet-name">Ticket n.º {{ numberLabel(ticket.number) }}</span>
               <span class="muted">{{ ticket.when }}</span>
             }
           </span>
@@ -308,14 +320,7 @@ import { PrintSettingsDialog } from './print-settings-dialog';
             <div class="receipt-sheet">
               <ng-container *ngTemplateOutlet="lines; context: { $implicit: ticket }" />
               <div class="sheet-actions">
-                <button type="button" class="btn" (click)="customerOpen.set(true)">
-                  <app-icon name="file-invoice" />
-                  {{ ticket.customer ? 'Datos de factura' : 'Pide factura' }}
-                </button>
-                <button type="button" class="btn" (click)="printer.print(ticket)">
-                  <app-icon name="printer" />
-                  Imprimir
-                </button>
+                <ng-container *ngTemplateOutlet="actions; context: { $implicit: ticket }" />
               </div>
             </div>
           }
@@ -324,18 +329,19 @@ import { PrintSettingsDialog } from './print-settings-dialog';
         <aside class="receipt" aria-live="polite" aria-label="Ticket seleccionado">
           @if (selected(); as ticket) {
             <header class="receipt-head">
-              <h2>Ticket n.º {{ numberLabel(ticket.number) }}</h2>
-              <span class="muted">Fecha de expedición: {{ ticket.when }}</span>
-              <span class="head-actions">
-                <button type="button" class="btn sm" (click)="customerOpen.set(true)">
-                  <app-icon name="file-invoice" />
-                  {{ ticket.customer ? 'Datos de factura' : 'Pide factura' }}
-                </button>
-                <button type="button" class="btn sm" (click)="printer.print(ticket)">
-                  <app-icon name="printer" />
-                  Imprimir
-                </button>
+              <span class="head-title">
+                <h2>Ticket n.º {{ numberLabel(ticket.number) }}</h2>
+                <span class="muted" title="Fecha de expedición">{{ ticket.when }}</span>
               </span>
+              <span class="head-actions">
+                <ng-container *ngTemplateOutlet="actions; context: { $implicit: ticket }" />
+              </span>
+              @if (ticket.giftCode) {
+                <span class="head-gift">
+                  <span class="muted">Ticket regalo</span>
+                  <strong class="num">{{ ticket.giftCode }}</strong>
+                </span>
+              }
             </header>
             <ng-container *ngTemplateOutlet="lines; context: { $implicit: ticket }" />
           } @else if (!loading()) {
@@ -344,6 +350,35 @@ import { PrintSettingsDialog } from './print-settings-dialog';
         </aside>
       }
     </div>
+
+    <ng-template #actions let-ticket>
+      <button type="button" class="btn" [class.sm]="!phone()" (click)="customerOpen.set(true)">
+        <app-icon name="file-invoice" />
+        {{ ticket.customer ? 'Datos de factura' : 'Pide factura' }}
+      </button>
+      <button
+        type="button"
+        class="btn"
+        [class.sm]="!phone()"
+        [disabled]="giftSaving()"
+        (click)="printer.print(ticket, { reprint: true })"
+      >
+        <app-icon name="printer" />
+        Imprimir
+      </button>
+      @if (!ticket.giftCode) {
+        <button
+          type="button"
+          class="btn"
+          [class.sm]="!phone()"
+          [disabled]="giftSaving()"
+          (click)="makeGift(ticket)"
+        >
+          <app-icon name="gift" />
+          Hacer regalo
+        </button>
+      }
+    </ng-template>
 
     <ng-template #lines let-ticket>
       @let receipt = detail();
@@ -373,6 +408,27 @@ import { PrintSettingsDialog } from './print-settings-dialog';
           </li>
         }
       </ul>
+      @if (receipt?.exchangeOf; as exchangeOf) {
+        <ul class="lines returns" aria-label="Devolución">
+          <li>
+            <span class="line-qty"></span>
+            <span class="line-name">
+              <strong>Devolución del ticket n.º {{ numberLabel(exchangeOf.number) }}</strong>
+            </span>
+            <span class="line-total num"></span>
+          </li>
+          @for (line of receipt?.returns ?? []; track $index) {
+            <li>
+              <span class="line-qty num">{{ line.quantity }} ×</span>
+              <span class="line-name">
+                {{ line.name }}
+                <small class="muted num">{{ money(line.unitPriceCents) }} / ud.</small>
+              </span>
+              <span class="line-total num">−{{ money(line.totalCents) }}</span>
+            </li>
+          }
+        </ul>
+      }
       <footer class="receipt-foot">
         <table class="vat" aria-label="Desglose del IVA">
           <thead>
@@ -398,6 +454,17 @@ import { PrintSettingsDialog } from './print-settings-dialog';
             Total <strong class="num">{{ money(ticket.totalCents) }}</strong>
           </span>
         </div>
+        @if (ticket.voucherPaid; as paid) {
+          <p class="voucher-info muted">
+            Pagado con el vale {{ paid.code }}: −{{ money(paid.amountCents) }}, le quedan
+            {{ money(paid.balanceCents) }}. En caja: {{ money(receipt?.dueCents ?? 0) }}.
+          </p>
+        }
+        @if (ticket.voucherIssued; as issued) {
+          <p class="voucher-info muted">
+            A favor del cliente: vale {{ issued.code }} por {{ money(issued.amountCents) }}.
+          </p>
+        }
       </footer>
     </ng-template>
 
@@ -411,14 +478,12 @@ import { PrintSettingsDialog } from './print-settings-dialog';
       (removed)="saveCustomer(null)"
       (closed)="customerOpen.set(false)"
     />
-    <app-print-settings-dialog [open]="settingsOpen()" (closed)="settingsOpen.set(false)" />
     <p-confirmdialog />
   `,
 })
 export class TicketsPage {
   protected readonly stockSearch = inject(StockSearchService);
   protected readonly printer = inject(TicketPrinter);
-  protected readonly settingsOpen = signal(false);
   private readonly api = inject(ApiClient);
 
   /** Query parameter: the ticket to open. */
@@ -435,6 +500,7 @@ export class TicketsPage {
   protected readonly exporting = signal(false);
   protected readonly customerOpen = signal(false);
   protected readonly customerSaving = signal(false);
+  protected readonly giftSaving = signal(false);
   protected readonly customerError = signal('');
   protected readonly ghostRows = [92, 84, 96, 78, 88, 82];
 
@@ -456,7 +522,24 @@ export class TicketsPage {
   /** Ticket picked by hand; until then the one in the address, or the newest, is shown. */
   private readonly pickedId = signal<string | null>(null);
 
-  protected readonly rows = computed(() => toTicketRows(this.tickets()));
+  /**
+   * A ticket found by its exact number on the server: the list holds only the newest ones, so an
+   * old number typed in the search is asked for apart and shown with them.
+   */
+  private readonly lookedUp = signal<Ticket[]>([]);
+  /** The number typed in the search when it is not among the loaded tickets. */
+  private readonly missingNumber = computed(() => {
+    const number = exactTicketNumber(this.query());
+    return number !== null && !this.tickets().some((t) => t.number === number) ? number : null;
+  });
+  private readonly ownRows = computed(() => toTicketRows(this.tickets()));
+  protected readonly rows = computed(() => {
+    const own = this.ownRows();
+    const extra = this.lookedUp().filter((t) => !own.some((row) => row.id === t.id));
+    return extra.length
+      ? [...own, ...toTicketRows(extra)].sort((a, b) => b.number - a.number)
+      : own;
+  });
   protected readonly visible = computed(() => filterTickets(this.rows(), this.query()));
   protected readonly capped = computed(() => this.tickets().length >= TICKETS_LIMIT);
 
@@ -485,6 +568,28 @@ export class TicketsPage {
 
   constructor() {
     this.load();
+    // An exact number not among the loaded tickets is looked up on the server.
+    effect((onCleanup) => {
+      const number = this.missingNumber();
+      untracked(() => {
+        if (number === null) {
+          if (this.lookedUp().length) this.lookedUp.set([]);
+          return;
+        }
+        if (this.lookedUp().some((t) => t.number === number)) return;
+        let request: Subscription | undefined;
+        const timer = setTimeout(() => {
+          request = this.api.tickets({ number, limit: 1 }).subscribe({
+            next: (found) => this.lookedUp.set(found),
+            error: () => this.lookedUp.set([]),
+          });
+        }, LOOKUP_DELAY_MS);
+        onCleanup(() => {
+          clearTimeout(timer);
+          request?.unsubscribe();
+        });
+      });
+    });
     effect(() => {
       const search = this.buscar();
       if (search) untracked(() => this.query.set(search));
@@ -627,13 +732,41 @@ export class TicketsPage {
         this.customerSaving.set(false);
         this.customerOpen.set(false);
         this.pickedId.set(saved.id);
-        this.tickets.update((tickets) => tickets.map((t) => (t.id === saved.id ? saved : t)));
+        this.replace(saved);
       },
       error: (error: unknown) => {
         this.customerSaving.set(false);
         this.customerError.set(apiErrorMessage(error));
       },
     });
+  }
+
+  /**
+   * The customer decides afterwards that it is a gift: the ticket gets its code and prints again
+   * with the copy without prices. The code stays the same if it already had one.
+   */
+  protected makeGift(ticket: Ticket): void {
+    if (this.giftSaving()) return;
+    this.giftSaving.set(true);
+    this.error.set('');
+    this.api.updateTicket(ticket.id, { gift: true }).subscribe({
+      next: (saved) => {
+        this.giftSaving.set(false);
+        this.replace(saved);
+        this.printer.print(saved, { reprint: true });
+      },
+      error: (error: unknown) => {
+        this.giftSaving.set(false);
+        this.error.set(apiErrorMessage(error));
+      },
+    });
+  }
+
+  /** A ticket saved on the server takes the place of its old copy, loaded or looked up. */
+  private replace(saved: Ticket): void {
+    const swap = (tickets: Ticket[]) => tickets.map((t) => (t.id === saved.id ? saved : t));
+    this.tickets.update(swap);
+    this.lookedUp.update(swap);
   }
 
   protected select(row: TicketRow): void {

@@ -4,7 +4,13 @@ import { formatCents } from '../format';
 import { BusinessStore } from '../business/business.store';
 import { PrintSettingsStore } from './print-settings';
 import { DOTS_PER_MM, printableLogo, type PrintableLogo } from './printable-logo';
-import { PRINTABLE_MM, receiptHtml, type ReceiptFormat } from './receipt-html';
+import {
+  LOGO_WIDTH_SHARE,
+  PRINTABLE_MM,
+  copiesOf,
+  receiptHtml,
+  type ReceiptFormat,
+} from './receipt-html';
 
 /** A frame that never gets its `afterprint` (the dialog was closed some odd way) is removed anyway. */
 const FRAME_LIFETIME_MS = 60_000;
@@ -18,10 +24,18 @@ const DATE = new Intl.DateTimeFormat('es-ES', {
   timeZone: DEFAULT_TIME_ZONE,
 });
 
+const DAY = new Intl.DateTimeFormat('es-ES', {
+  day: 'numeric',
+  month: 'short',
+  year: 'numeric',
+  timeZone: DEFAULT_TIME_ZONE,
+});
+
 /** The language of a receipt: euros and the date of the app's time zone. */
 export const RECEIPT_FORMAT: ReceiptFormat = {
   money: formatCents,
   date: (iso) => DATE.format(new Date(iso)).replace(/\./g, ''),
+  day: (iso) => DAY.format(new Date(iso)).replace(/\./g, ''),
 };
 
 /**
@@ -38,14 +52,31 @@ export class TicketPrinter {
   private readonly settings = inject(PrintSettingsStore);
   private readonly business = inject(BusinessStore);
 
-  print(ticket: Ticket): void {
+  /**
+   * Prints every copy of a ticket in one job: the one the customer keeps, with prices (and the
+   * invoice data, if they asked for one), the gift copy without them on a gift sale, and the voucher
+   * when an exchange left something in the customer's favour. A `reprint` (from Tickets) leaves the
+   * voucher out: it may be partly spent by now, and a second paper with its first amount would
+   * mislead.
+   */
+  print(ticket: Ticket, { reprint = false }: { reprint?: boolean } = {}): void {
     const { width, text } = this.settings.settings();
     const receipt = buildReceipt(ticket, this.business.business());
     const logo: Promise<PrintableLogo | undefined> = receipt.shop.logo
-      ? printableLogo(receipt.shop.logo, PRINTABLE_MM[width] * DOTS_PER_MM).catch(() => undefined)
+      ? printableLogo(
+          receipt.shop.logo,
+          // Drawn at the head's dots at the logo's own width, never stretched afterwards.
+          Math.floor(PRINTABLE_MM[width] * DOTS_PER_MM * LOGO_WIDTH_SHARE),
+        ).catch(() => undefined)
       : Promise.resolve(undefined);
     void logo.then((printLogo) =>
-      this.printHtml(receiptHtml(receipt, width, RECEIPT_FORMAT, { text, printLogo })),
+      this.printHtml(
+        receiptHtml(receipt, width, RECEIPT_FORMAT, {
+          text,
+          printLogo,
+          copies: copiesOf(receipt).filter((copy) => !reprint || copy !== 'voucher'),
+        }),
+      ),
     );
   }
 

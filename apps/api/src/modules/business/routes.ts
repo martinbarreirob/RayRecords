@@ -1,5 +1,7 @@
 import {
   BusinessSchema,
+  DEFAULT_GIFT_DAYS,
+  DEFAULT_VOUCHER_DAYS,
   LOGO_MAX_PIXELS,
   LOGO_MAX_STORED_BYTES,
   type Business,
@@ -19,6 +21,10 @@ export function toBusiness(business: UserDoc['business']): Business {
     address: business?.address ?? '',
     taxId: business?.taxId ?? '',
     footer: business?.footer ?? '',
+    giftDays: business?.giftDays ?? DEFAULT_GIFT_DAYS,
+    giftNote: business?.giftNote ?? '',
+    voucherDays: business?.voucherDays ?? DEFAULT_VOUCHER_DAYS,
+    voucherNote: business?.voucherNote ?? '',
     logo: business?.logo ? pngToDataUrl(Buffer.from(business.logo.buffer)) : '',
   };
 }

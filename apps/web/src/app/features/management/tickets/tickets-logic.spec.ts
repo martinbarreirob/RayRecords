@@ -72,9 +72,19 @@ describe('filterTickets', () => {
     expect(numbers('  ')).toEqual([112, 12, 3]);
   });
 
-  it('finds by number, with or without the hash', () => {
+  it('finds by number, with or without the hash or the leading zeros', () => {
     expect(numbers('12')).toEqual([112, 12]);
     expect(numbers('#3')).toEqual([3]);
+    expect(numbers('000012')).toEqual([12]);
+    expect(numbers('0112')).toEqual([112]);
+  });
+
+  it('finds a gift ticket by its code, with or without the dash and in any case', () => {
+    const gifts = [{ ...tickets[1]!, giftCode: 'RG-7K3Q9X' }, tickets[0]!, tickets[2]!];
+    const found = (query: string) => filterTickets(gifts, query).map((t) => t.number);
+    expect(found('RG-7K3Q9X')).toEqual([12]);
+    expect(found('rg7k3')).toEqual([12]);
+    expect(found('rg')).toEqual([]);
   });
 
   it('finds by a product on the ticket, ignoring accents and case', () => {
