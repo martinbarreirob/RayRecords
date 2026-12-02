@@ -15,12 +15,14 @@ import type {
   Product,
   Purchase,
   PurchaseLine,
+  PurchaseStatus,
   StockCategory,
   ThemePreference,
   UserRole,
   VatRate,
   Ticket,
   TicketLine,
+  TicketReturn,
   Transaction,
 } from '@rayrecords/shared';
 
@@ -108,24 +110,55 @@ export type ProductDoc = Omit<
     vatRate?: VatRate;
   };
 
-/** `nameKey` is the name without accents or capitals: its unique index stops near-duplicates. */
-export type ManufacturerDoc = Omit<Manufacturer, 'id' | 'createdAt' | 'updatedAt'> &
+/**
+ * `nameKey` is the name without accents or capitals: its unique index stops near-duplicates. The
+ * purchase count is not stored: it is counted when sent.
+ */
+export type ManufacturerDoc = Omit<
+  Manufacturer,
+  'id' | 'purchaseCount' | 'createdAt' | 'updatedAt'
+> &
   Timestamps & { _id: ObjectId; nameKey: string };
 
 /** Goods received. `number` is consecutive and unique; `date` stays a `YYYY-MM-DD` string. */
-export type PurchaseDoc = Omit<Purchase, 'id' | 'manufacturerId' | 'lines' | 'createdAt'> & {
+export type PurchaseDoc = Omit<
+  Purchase,
+  'id' | 'manufacturerId' | 'status' | 'lines' | 'createdAt'
+> & {
   _id: ObjectId;
+  /** Missing on purchases stored before they could stay open: those are closed. */
+  status?: PurchaseStatus;
   manufacturerId: ObjectId | null;
   lines: (Omit<PurchaseLine, 'productId'> & { productId: ObjectId })[];
   createdAt: Date;
 };
 
 /** A sale. `number` is consecutive and unique; the lines copy the name and price of the moment. */
-export type TicketDoc = Omit<Ticket, 'id' | 'lines' | 'createdAt'> & {
+export type TicketDoc = Omit<
+  Ticket,
+  'id' | 'lines' | 'returns' | 'exchangeOf' | 'voucherIssued' | 'createdAt'
+> & {
   _id: ObjectId;
   lines: (Omit<TicketLine, 'productId'> & { productId: ObjectId })[];
+  /** Only on exchange tickets: what was given back. */
+  returns?: (Omit<TicketReturn, 'productId'> & { productId: ObjectId })[];
+  exchangeOf?: { ticketId: ObjectId; number: number };
+  /** Only on an exchange that left something in the customer's favour. */
+  voucherIssued?: { code: string; amountCents: number; expiresAt: Date | null };
   createdAt: Date;
 };
+
+/** A voucher: a balance under a printed code, issued by an exchange and spent in later sales. */
+export interface VoucherDoc {
+  _id: ObjectId;
+  code: string;
+  amountCents: number;
+  balanceCents: number;
+  expiresAt: Date | null;
+  issuedBy: { ticketId: ObjectId; number: number };
+  redemptions: { ticketId: ObjectId; number: number; amountCents: number; createdAt: Date }[];
+  createdAt: Date;
+}
 
 export interface ImportBatchDoc {
   _id: ObjectId;
@@ -159,6 +192,11 @@ export interface UserDoc {
     address: string;
     taxId: string;
     footer: string;
+    /** Missing on accounts saved before gift receipts existed (read as the default). */
+    giftDays?: number;
+    giftNote?: string;
+    voucherDays?: number;
+    voucherNote?: string;
     logo?: Binary;
   };
   /** Arrangement of the lists screen; missing until the user arranges it. */

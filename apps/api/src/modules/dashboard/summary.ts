@@ -20,40 +20,59 @@ const empty = (): SalesTotals => ({
   tickets: 0,
   units: 0,
 });
-const unitsOf = (ticket: TicketDoc) => ticket.lines.reduce((sum, line) => sum + line.quantity, 0);
+/** Units sold minus the units given back in an exchange. */
+const unitsOf = (ticket: TicketDoc) =>
+  ticket.lines.reduce((sum, line) => sum + line.quantity, 0) -
+  (ticket.returns ?? []).reduce((sum, line) => sum + line.quantity, 0);
 
 /**
  * What the units of a line cost the business: the unit cost of the moment of the sale. A ticket
  * made before costs were recorded uses the product's current cost (0 if it was deleted).
  */
 function costOf(
-  line: TicketDoc['lines'][number],
+  line: Pick<TicketDoc['lines'][number], 'productId' | 'quantity' | 'unitCostCents'>,
   productById: ReadonlyMap<string, ProductDoc>,
 ): number {
   const unit = line.unitCostCents ?? productById.get(line.productId.toHexString())?.costCents ?? 0;
   return line.quantity * unit;
 }
 
-/** The VAT inside a ticket, worked out once per rate like on its receipt. */
+/** The VAT inside a ticket, worked out once per rate like on its receipt (returns take it off). */
 function vatOf(ticket: TicketDoc): number {
-  return vatBreakdown(
-    ticket.lines.map((line) => ({
+  return vatBreakdown([
+    ...ticket.lines.map((line) => ({
       rate: line.vatRate ?? DEFAULT_VAT_RATE,
       grossCents: line.quantity * line.unitPriceCents,
     })),
-  ).reduce((sum, row) => sum + row.vatCents, 0);
+    ...(ticket.returns ?? []).map((line) => ({
+      rate: line.vatRate ?? DEFAULT_VAT_RATE,
+      grossCents: -(line.quantity * line.unitPriceCents),
+    })),
+  ]).reduce((sum, row) => sum + row.vatCents, 0);
 }
 
-function add(
-  totals: SalesTotals,
-  ticket: TicketDoc,
-  productById: ReadonlyMap<string, ProductDoc>,
-): void {
-  totals.totalCents += ticket.totalCents;
-  totals.vatCents += vatOf(ticket);
-  totals.costCents += ticket.lines.reduce((sum, line) => sum + costOf(line, productById), 0);
-  totals.tickets += 1;
-  totals.units += unitsOf(ticket);
+/** What one ticket adds to a set of totals. */
+function totalsOf(ticket: TicketDoc, productById: ReadonlyMap<string, ProductDoc>): SalesTotals {
+  const soldCost = ticket.lines.reduce((sum, line) => sum + costOf(line, productById), 0);
+  // A returned unit that went back on the shelf costs nothing after all; a defective one is a loss.
+  const restockedCost = (ticket.returns ?? [])
+    .filter((line) => line.restock)
+    .reduce((sum, line) => sum + costOf(line, productById), 0);
+  return {
+    totalCents: ticket.totalCents,
+    vatCents: vatOf(ticket),
+    costCents: soldCost - restockedCost,
+    tickets: 1,
+    units: unitsOf(ticket),
+  };
+}
+
+function add(totals: SalesTotals, part: SalesTotals): void {
+  totals.totalCents += part.totalCents;
+  totals.vatCents += part.vatCents;
+  totals.costCents += part.costCents;
+  totals.tickets += part.tickets;
+  totals.units += part.units;
 }
 
 /**
@@ -86,31 +105,38 @@ export function summarize(
   for (const ticket of tickets) {
     const day = todayIn(timeZone, ticket.createdAt);
     if (day > to || day < previousFrom) continue;
+    const part = totalsOf(ticket, productById);
     if (day < from) {
-      add(previous, ticket, productById);
+      add(previous, part);
       continue;
     }
-    add(totals, ticket, productById);
-    add(byDay.get(day)!, ticket, productById);
-    for (const line of ticket.lines) {
+    add(totals, part);
+    add(byDay.get(day)!, part);
+    // What came back in an exchange counts against its product, category and manufacturer.
+    const signed = [
+      ...ticket.lines.map((line) => ({ line, sign: 1 })),
+      ...(ticket.returns ?? []).map((line) => ({ line, sign: -1 })),
+    ];
+    for (const { line, sign } of signed) {
       const id = line.productId.toHexString();
-      const cents = line.quantity * line.unitPriceCents;
+      const units = sign * line.quantity;
+      const cents = sign * line.quantity * line.unitPriceCents;
       // The name of the moment of the sale; the last one seen wins if it was renamed.
       const product = sold.get(id) ?? { name: line.name, units: 0, totalCents: 0 };
-      product.units += line.quantity;
+      product.units += units;
       product.totalCents += cents;
       sold.set(id, product);
 
       // A product deleted since has no category any more.
       const categoryId = productById.get(id)?.categoryId?.toHexString() ?? null;
       const category = byCategory.get(categoryId) ?? { units: 0, totalCents: 0 };
-      category.units += line.quantity;
+      category.units += units;
       category.totalCents += cents;
       byCategory.set(categoryId, category);
 
       const manufacturerId = productById.get(id)?.manufacturerId?.toHexString() ?? null;
       const manufacturer = byManufacturer.get(manufacturerId) ?? { units: 0, totalCents: 0 };
-      manufacturer.units += line.quantity;
+      manufacturer.units += units;
       manufacturer.totalCents += cents;
       byManufacturer.set(manufacturerId, manufacturer);
     }

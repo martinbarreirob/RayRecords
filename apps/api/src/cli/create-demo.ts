@@ -56,6 +56,7 @@ async function main() {
       c.tickets,
       c.manufacturers,
       c.purchases,
+      c.vouchers,
     ];
     for (const collection of own) {
       if (!collection.collectionName.startsWith(PREFIX)) {

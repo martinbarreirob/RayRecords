@@ -100,7 +100,17 @@ export async function ensureIndexes(c: Collections): Promise<void> {
     c.tickets.createIndexes([
       { key: { number: 1 }, unique: true, name: 'number_unique' },
       { key: { createdAt: -1 }, name: 'created' }, // the date filter of the tickets screen
+      // Only gift tickets have a code; it finds the ticket when someone comes to exchange it.
+      {
+        key: { giftCode: 1 },
+        unique: true,
+        partialFilterExpression: { giftCode: { $type: 'string' } },
+        name: 'giftCode_unique',
+      },
     ]),
+
+    // The printed code finds the voucher in the till.
+    c.vouchers.createIndexes([{ key: { code: 1 }, unique: true, name: 'code_unique' }]),
 
     c.users.createIndexes([{ key: { username: 1 }, unique: true, name: 'username_unique' }]),
 

@@ -24,6 +24,7 @@ import { noteCardsRoutes } from './modules/note-cards/routes';
 import { notesRoutes } from './modules/notes/routes';
 import { purchasesRoutes } from './modules/purchases/routes';
 import { salesRoutes } from './modules/sales/routes';
+import { vouchersRoutes } from './modules/vouchers/routes';
 import { stockRoutes } from './modules/stock/routes';
 
 declare module 'fastify' {
@@ -90,6 +91,7 @@ export async function buildApp({ config, database }: AppOptions): Promise<Fastif
       await api.register(reviewRoutes);
       await api.register(stockRoutes);
       await api.register(salesRoutes);
+      await api.register(vouchersRoutes);
       await api.register(manufacturersRoutes);
       await api.register(purchasesRoutes);
       await api.register(dashboardRoutes);

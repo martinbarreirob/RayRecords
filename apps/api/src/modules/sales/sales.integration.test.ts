@@ -67,6 +67,37 @@ describe.skipIf(!h)('sales (integration)', () => {
     expect(list[1]?.lines[0]?.unitCostCents).toBe(25);
   });
 
+  it('gives a gift ticket its own code, and only a gift ticket', async () => {
+    const product = await create('Disco', 5, 1500);
+    const lines = [{ productId: product.id, quantity: 1 }];
+    const plain = (await call('POST', '/tickets', { lines })).body as Ticket;
+    expect(plain.giftCode).toBeUndefined();
+
+    const first = (await call('POST', '/tickets', { lines, gift: true })).body as Ticket;
+    const second = (await call('POST', '/tickets', { lines, gift: true })).body as Ticket;
+    expect(first.giftCode).toMatch(/^RG-[A-HJKMNP-Z2-9]{6}$/);
+    expect(second.giftCode).toMatch(/^RG-[A-HJKMNP-Z2-9]{6}$/);
+    expect(second.giftCode).not.toBe(first.giftCode);
+
+    const list = (await call('GET', '/tickets')).body as Ticket[];
+    expect(list.find((t) => t.id === first.id)?.giftCode).toBe(first.giftCode);
+    expect(list.find((t) => t.id === plain.id)?.giftCode).toBeUndefined();
+  });
+
+  it('never replaces the gift code of a ticket, even when asked twice at once', async () => {
+    const product = await create('Vela', 10, 300);
+    const plain = (
+      await call('POST', '/tickets', { lines: [{ productId: product.id, quantity: 1 }] })
+    ).body as Ticket;
+    const [a, b] = await Promise.all([
+      call('PATCH', `/tickets/${plain.id}`, { gift: true }),
+      call('PATCH', `/tickets/${plain.id}`, { gift: true }),
+    ]);
+    const codes = [(a.body as Ticket).giftCode, (b.body as Ticket).giftCode];
+    expect(codes[0]).toMatch(/^RG-/);
+    expect(codes[1]).toBe(codes[0]);
+  });
+
   it('adds up a product repeated on several lines', async () => {
     const product = await create('Pilas', 10, 500);
     const { body } = await call('POST', '/tickets', {

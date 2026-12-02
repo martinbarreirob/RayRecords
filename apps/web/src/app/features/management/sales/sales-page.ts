@@ -12,8 +12,18 @@ import {
   viewChild,
 } from '@angular/core';
 import { RouterLink } from '@angular/router';
-import type { Product, ProductSales, StockCategory, TicketCustomer } from '@rayrecords/shared';
+import {
+  ticketDueCents,
+  ticketNumberLabel,
+  type Product,
+  type ProductSales,
+  type StockCategory,
+  type TicketCustomer,
+} from '@rayrecords/shared';
 import { TicketCustomerDialog } from '../tickets/ticket-customer-dialog';
+import { ExchangeDialog } from './exchange-dialog';
+import { VoucherDialog, type AppliedVoucher } from './voucher-dialog';
+import { exchangeBalance, returnedCents, type ExchangeDraft } from './exchange-logic';
 import { forkJoin } from 'rxjs';
 import { ApiClient } from '../../../core/api/api-client';
 import { apiErrorMessage } from '../../../core/api/errors';
@@ -70,6 +80,8 @@ function clamp(value: number, min: number, max: number): number {
     ScrollFade,
     CategoryBadge,
     TicketCustomerDialog,
+    ExchangeDialog,
+    VoucherDialog,
   ],
   host: {
     class: 'page',
@@ -93,7 +105,10 @@ function clamp(value: number, min: number, max: number): number {
     }
     @if (printed(); as last) {
       <p class="alert success" role="status">
-        Ticket n.º {{ last.number }} impreso · {{ money(last.totalCents) }}
+        Ticket n.º {{ numberLabel(last.number) }} impreso · {{ money(last.totalCents) }}
+        @if (last.voucherCode) {
+          · vale {{ last.voucherCode }}
+        }
         <a class="see-ticket" routerLink="/gestion/tickets" [queryParams]="{ ticket: last.id }">
           Ver ticket
         </a>
@@ -261,7 +276,7 @@ function clamp(value: number, min: number, max: number): number {
               class="btn ghost sm clear"
               aria-label="Vaciar el carrito"
               [disabled]="saving()"
-              (click)="cart.clear()"
+              (click)="clearCart()"
             >
               Vaciar
             </button>
@@ -269,6 +284,46 @@ function clamp(value: number, min: number, max: number): number {
         </header>
 
         <div id="cart-body" class="cart-body" [attr.inert]="phone() && !sheetOpen() ? '' : null">
+          <div class="exchange-bar">
+            @if (exchange(); as ex) {
+              <section class="exchange" aria-label="Devolución">
+                <header>
+                  <strong>Devolución del ticket n.º {{ numberLabel(ex.ticketNumber) }}</strong>
+                  <button
+                    type="button"
+                    class="btn ghost sm"
+                    [disabled]="saving()"
+                    (click)="exchange.set(null)"
+                  >
+                    Quitar
+                  </button>
+                </header>
+                <ul>
+                  @for (pick of ex.returns; track pick.productId) {
+                    <li>
+                      <span class="exchange-name">
+                        {{ pick.quantity }} × {{ pick.name }}
+                        @if (!pick.restock) {
+                          <span class="badge">Defectuoso</span>
+                        }
+                      </span>
+                      <span class="num">−{{ money(pick.quantity * pick.unitPriceCents) }}</span>
+                    </li>
+                  }
+                </ul>
+              </section>
+            } @else {
+              <button
+                type="button"
+                class="btn ghost sm"
+                [disabled]="saving()"
+                (click)="exchangeOpen.set(true)"
+              >
+                <app-icon name="arrows-exchange" />
+                Cambio de un ticket
+              </button>
+            }
+          </div>
           @if (rows().length) {
             <ul class="lines" appScrollFade>
               @for (row of rows(); track row.productId) {
@@ -345,18 +400,73 @@ function clamp(value: number, min: number, max: number): number {
 
           <footer class="cart-foot">
             <div class="cart-total">
-              <span>Total <small class="muted">IVA incluido</small></span>
-              <strong class="num">{{ money(total().totalCents) }}</strong>
+              <span>
+                {{ exchange() || voucher() ? 'A pagar' : 'Total' }}
+                <small class="muted">IVA incluido</small>
+              </span>
+              <strong class="num">{{ money(dueCents()) }}</strong>
             </div>
-            <label class="invoice-check">
-              <input
-                type="checkbox"
-                [checked]="wantsInvoice()"
+            @if (exchange()) {
+              <p class="exchange-sums muted num">
+                Nuevo {{ money(total().totalCents) }} · Devuelto −{{ money(returned()) }}
+              </p>
+              @if (balance().owedCents) {
+                <p class="alert info" role="status">
+                  Quedan {{ money(balance().owedCents) }} a favor del cliente: se imprimen en un
+                  vale.
+                </p>
+              }
+            }
+            @if (voucher(); as applied) {
+              <p class="voucher-row">
+                <span>
+                  Vale {{ applied.code }} · −{{ money(voucherUse()) }}
+                  <small class="muted">
+                    (queda {{ money(applied.balanceCents - voucherUse()) }})
+                  </small>
+                </span>
+                <button
+                  type="button"
+                  class="btn ghost sm"
+                  [disabled]="saving()"
+                  (click)="voucher.set(null)"
+                >
+                  Quitar
+                </button>
+              </p>
+            } @else if (balance().payCents > 0) {
+              <button
+                type="button"
+                class="btn ghost sm apply-voucher"
                 [disabled]="saving()"
-                (change)="wantsInvoice.set($any($event.target).checked)"
-              />
-              El cliente pide factura
-            </label>
+                (click)="voucherOpen.set(true)"
+              >
+                Pagar con vale
+              </button>
+            }
+            <div class="checks">
+              <label class="invoice-check">
+                <input
+                  type="checkbox"
+                  [checked]="wantsInvoice()"
+                  [disabled]="saving()"
+                  (change)="wantsInvoice.set($any($event.target).checked)"
+                />
+                Factura
+              </label>
+              <label
+                class="invoice-check"
+                title="Imprime además un ticket sin precios para regalar"
+              >
+                <input
+                  type="checkbox"
+                  [checked]="wantsGift()"
+                  [disabled]="saving() || !rows().length"
+                  (change)="wantsGift.set($any($event.target).checked)"
+                />
+                Regalo
+              </label>
+            </div>
             <div class="foot-actions">
               <!-- Phone only: "Vaciar" leaves the header and sits small at the left of the print button. -->
               @if (rows().length) {
@@ -365,7 +475,7 @@ function clamp(value: number, min: number, max: number): number {
                   class="btn ghost sm clear-foot"
                   aria-label="Vaciar el carrito"
                   [disabled]="saving()"
-                  (click)="cart.clear()"
+                  (click)="clearCart()"
                 >
                   Vaciar
                 </button>
@@ -373,16 +483,28 @@ function clamp(value: number, min: number, max: number): number {
               <button
                 type="button"
                 class="btn primary ticket"
-                [disabled]="!rows().length || saving()"
+                [disabled]="(!rows().length && !exchange()) || saving()"
                 (click)="generateTicket()"
               >
-                {{ saving() ? 'Imprimiendo…' : 'Imprimir ticket' }}
+                {{ saving() ? 'Imprimiendo…' : printLabel() }}
               </button>
             </div>
           </footer>
         </div>
       </aside>
     </div>
+
+    <app-voucher-dialog
+      [open]="voucherOpen()"
+      (confirmed)="applyVoucher($event)"
+      (closed)="voucherOpen.set(false)"
+    />
+
+    <app-exchange-dialog
+      [open]="exchangeOpen()"
+      (confirmed)="startExchange($event)"
+      (closed)="exchangeOpen.set(false)"
+    />
 
     <app-ticket-customer-dialog
       [open]="customerOpen()"
@@ -401,10 +523,19 @@ export class SalesPage {
   protected readonly cart = inject(CartStore);
   /** The customer wants the ticket made out to them: their data is asked for before printing. */
   protected readonly wantsInvoice = signal(false);
+  /** Sold as a gift: besides the ticket for the customer, a copy without prices is printed. */
+  protected readonly wantsGift = signal(false);
   protected readonly customerOpen = signal(false);
+  /** The units of an earlier ticket given back, taken off the price of what is in the cart. */
+  protected readonly exchange = signal<ExchangeDraft | null>(null);
+  protected readonly exchangeOpen = signal(false);
+  /** A voucher that pays (part of) the sale: as much as it costs, up to its balance. */
+  protected readonly voucher = signal<AppliedVoucher | null>(null);
+  protected readonly voucherOpen = signal(false);
   protected readonly stockSearch = inject(StockSearchService);
 
   protected readonly money = formatCents;
+  protected readonly numberLabel = ticketNumberLabel;
   protected readonly uncategorized = UNCATEGORIZED_LOOK;
   protected readonly ghostTiles = ['xl', 'wide', 'normal', 'normal', 'wide', 'normal', 'normal'];
 
@@ -418,10 +549,16 @@ export class SalesPage {
   protected readonly loading = signal(true);
   protected readonly saving = signal(false);
   protected readonly error = signal('');
-  /** The last ticket printed, until something else is sold: the screen stays on the sale. */
-  protected readonly printed = signal<{ id: string; number: number; totalCents: number } | null>(
-    null,
-  );
+  /**
+   * The last ticket printed, until something else is sold: the screen stays on the sale.
+   * `totalCents` is what the till took; `voucherCode` the voucher an exchange left, if any.
+   */
+  protected readonly printed = signal<{
+    id: string;
+    number: number;
+    totalCents: number;
+    voucherCode?: string;
+  } | null>(null);
 
   protected readonly category = signal<CategoryFilter>('all');
 
@@ -440,6 +577,23 @@ export class SalesPage {
   protected readonly few = computed(() => this.tiles().length <= FEW_TILES);
   protected readonly rows = computed(() => cartRows(this.cart.lines(), this.products()));
   protected readonly total = computed(() => cartTotal(this.rows()));
+  protected readonly returned = computed(() => returnedCents(this.exchange()?.returns ?? []));
+  /** What is left to pay once the returns are taken off; the rest of them is owed to the customer. */
+  protected readonly balance = computed(() =>
+    exchangeBalance(this.total().totalCents, this.returned()),
+  );
+  protected readonly voucherUse = computed(() =>
+    Math.min(this.voucher()?.balanceCents ?? 0, this.balance().payCents),
+  );
+  /** What the till takes: the new products, minus the returns, minus the voucher. */
+  protected readonly dueCents = computed(() => this.balance().payCents - this.voucherUse());
+  protected readonly printLabel = computed(() =>
+    this.balance().owedCents > 0
+      ? 'Imprimir cambio y vale'
+      : this.exchange()
+        ? 'Imprimir cambio'
+        : 'Imprimir ticket',
+  );
 
   /** The categories do not fit on the bar: only then are the arrows shown. */
   protected readonly stripOverflows = signal(false);
@@ -549,6 +703,8 @@ export class SalesPage {
   /** Alt N: starts looking for what to sell. */
   protected newSale(): void {
     this.printed.set(null);
+    this.exchange.set(null);
+    this.voucher.set(null);
     this.stockSearch.show();
   }
 
@@ -681,10 +837,30 @@ export class SalesPage {
 
   // Ticket
 
+  protected startExchange(draft: ExchangeDraft): void {
+    this.exchange.set(draft);
+    this.exchangeOpen.set(false);
+    this.printed.set(null);
+    this.error.set('');
+  }
+
+  protected applyVoucher(applied: AppliedVoucher): void {
+    this.voucher.set(applied);
+    this.voucherOpen.set(false);
+  }
+
+  /** Empties the cart and drops the returns and the voucher with it. */
+  protected clearCart(): void {
+    this.exchange.set(null);
+    this.voucher.set(null);
+    this.cart.clear();
+  }
+
   /** With "El cliente pide factura" ticked, the customer's data is asked for first. */
   protected generateTicket(customer?: TicketCustomer): void {
     const rows = this.rows();
-    if (!rows.length || this.saving()) return;
+    // An exchange may take nothing new: all of what is returned goes to a voucher.
+    if ((!rows.length && !this.exchange()) || this.saving()) return;
     if (this.wantsInvoice() && !customer) {
       this.error.set('');
       this.customerOpen.set(true);
@@ -692,21 +868,48 @@ export class SalesPage {
     }
     this.error.set('');
     this.printed.set(null);
+    const exchange = this.exchange();
+    // Only while it has something to pay: the cart may have shrunk since it was applied.
+    const voucher = this.voucherUse() > 0 ? this.voucher() : null;
     this.saving.set(true);
     this.api
       .createTicket({
         lines: rows.map(({ productId, quantity }) => ({ productId, quantity })),
         ...(customer && { customer }),
+        // A gift receipt lists what is taken: none without new products.
+        ...(this.wantsGift() && rows.length > 0 && { gift: true }),
+        ...(exchange && {
+          exchange: {
+            ticketId: exchange.ticketId,
+            returns: exchange.returns.map(({ productId, quantity, restock }) => ({
+              productId,
+              quantity,
+              restock,
+            })),
+          },
+        }),
+        ...(voucher && {
+          voucher: {
+            code: voucher.code,
+            ...(voucher.acceptExpired && { acceptExpired: true }),
+          },
+        }),
       })
       .subscribe({
         next: (ticket) => {
           this.saving.set(false);
           this.customerOpen.set(false);
           this.wantsInvoice.set(false);
-          this.cart.clear();
+          this.wantsGift.set(false);
+          this.clearCart();
           this.closeSheet();
           this.printer.print(ticket);
-          this.printed.set({ id: ticket.id, number: ticket.number, totalCents: ticket.totalCents });
+          this.printed.set({
+            id: ticket.id,
+            number: ticket.number,
+            totalCents: ticketDueCents(ticket),
+            ...(ticket.voucherIssued && { voucherCode: ticket.voucherIssued.code }),
+          });
           // The units left in the stock changed.
           this.load();
         },

@@ -35,6 +35,7 @@ const UI_ICONS = [
   'eye',
   'eye-off',
   'file',
+  'gift',
   'grip-vertical',
   'help-circle',
   'info-circle',

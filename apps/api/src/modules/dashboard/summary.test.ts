@@ -225,3 +225,45 @@ describe('summarize', () => {
     ]);
   });
 });
+
+describe('summarize: exchanges', () => {
+  /** One coffee sold for water: the exchange ticket gives a water back and sells a coffee. */
+  function exchange(restock: boolean): TicketDoc {
+    const sold = ticket('2026-11-19T09:00:00.000Z', [[coffee, 1]]);
+    return {
+      ...sold,
+      totalCents: sold.totalCents - water.priceCents,
+      returns: [
+        {
+          productId: water._id,
+          name: water.name,
+          quantity: 1,
+          unitPriceCents: water.priceCents,
+          unitCostCents: water.costCents ?? 0,
+          restock,
+        },
+      ],
+    };
+  }
+
+  const only = (restock: boolean) => summarize([exchange(restock)], products, 7, ZONE, NOW);
+
+  it('counts the money and the units net of what came back', () => {
+    const { totals } = only(true);
+    expect(totals.totalCents).toBe(coffee.priceCents - water.priceCents);
+    expect(totals.units).toBe(0);
+    expect(totals.tickets).toBe(1);
+  });
+
+  it('gives back the cost of a unit that went on the shelf, not of a defective one', () => {
+    const restocked = only(true).totals.costCents;
+    const defective = only(false).totals.costCents;
+    expect(defective - restocked).toBe(water.costCents ?? 0);
+  });
+
+  it('takes the returned units off the product that was sold', () => {
+    const waterSold = ticket('2026-11-19T08:00:00.000Z', [[water, 2]]);
+    const result = summarize([waterSold, exchange(true)], products, 7, ZONE, NOW);
+    expect(result.topProducts.find((row) => row.name === 'Agua')?.units).toBe(1);
+  });
+});
