@@ -8,7 +8,7 @@ import type {
   StockCategoryDoc,
   TicketDoc,
 } from '../db/documents';
-import { purchaseTotals } from '../modules/purchases/routes';
+import { storedTotals } from '../modules/purchases/routes';
 import { categoryNameKey } from '../modules/stock/routes';
 import type { Rng } from './rng';
 
@@ -245,7 +245,7 @@ export function buildStock(now: Date, rng: Rng): SeededStock {
       ...(manufacturer && { reference: `ALB-${String(number).padStart(4, '0')}` }),
       ...(notes !== undefined && { notes }),
       lines,
-      ...purchaseTotals(lines),
+      ...storedTotals(lines),
       createdAt: now,
     });
   };

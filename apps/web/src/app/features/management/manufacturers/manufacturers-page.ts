@@ -16,6 +16,7 @@ import {
   productsLabel,
   toManufacturerRows,
   type ManufacturerRow,
+  withManufacturer,
 } from './manufacturers-logic';
 
 /**
@@ -251,11 +252,7 @@ export class ManufacturersPage {
 
   /** Shows the saved manufacturer at once, without waiting for a reload. */
   protected onSaved(saved: Manufacturer): void {
-    this.manufacturers.update((manufacturers) =>
-      manufacturers.some(({ id }) => id === saved.id)
-        ? manufacturers.map((manufacturer) => (manufacturer.id === saved.id ? saved : manufacturer))
-        : [...manufacturers, saved],
-    );
+    this.manufacturers.update((manufacturers) => withManufacturer(manufacturers, saved));
     this.error.set('');
     this.editorOpen.set(false);
   }

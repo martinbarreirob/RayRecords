@@ -22,6 +22,9 @@ import type {
   CreateManufacturer,
   CreateProduct,
   CreatePurchase,
+  AddPurchaseLine,
+  UpdatePurchase,
+  UpdatePurchaseLine,
   CreateRule,
   CreateStockCategory,
   CreateTicket,
@@ -62,6 +65,7 @@ import type {
   UpdateCategory,
   UpdateStockCategory,
   UpdateTicket,
+  Voucher,
   UpdateUser,
   User,
 } from '@rayrecords/shared';
@@ -373,6 +377,10 @@ export class HttpApiClient extends ApiClient {
     return this.http.patch<Ticket>(`/api/tickets/${id}`, input);
   }
 
+  override voucher(code: string): Observable<Voucher> {
+    return this.http.get<Voucher>(`/api/vouchers/${encodeURIComponent(code.trim())}`);
+  }
+
   override manufacturers(): Observable<Manufacturer[]> {
     return this.http.get<Manufacturer[]>('/api/manufacturers');
   }
@@ -397,8 +405,32 @@ export class HttpApiClient extends ApiClient {
     return this.http.get<Purchase[]>('/api/purchases', { params });
   }
 
+  override purchase(id: string): Observable<Purchase> {
+    return this.http.get<Purchase>(`/api/purchases/${id}`);
+  }
+
   override createPurchase(input: CreatePurchase): Observable<Purchase> {
     return this.http.post<Purchase>('/api/purchases', input);
+  }
+
+  override updatePurchase(id: string, input: UpdatePurchase): Observable<Purchase> {
+    return this.http.patch<Purchase>(`/api/purchases/${id}`, input);
+  }
+
+  override addPurchaseLine(id: string, input: AddPurchaseLine): Observable<Purchase> {
+    return this.http.post<Purchase>(`/api/purchases/${id}/lines`, input);
+  }
+
+  override updatePurchaseLine(
+    id: string,
+    productId: string,
+    input: UpdatePurchaseLine,
+  ): Observable<Purchase> {
+    return this.http.patch<Purchase>(`/api/purchases/${id}/lines/${productId}`, input);
+  }
+
+  override removePurchaseLine(id: string, productId: string): Observable<Purchase> {
+    return this.http.delete<Purchase>(`/api/purchases/${id}/lines/${productId}`);
   }
 
   override deletePurchase(id: string): Observable<void> {

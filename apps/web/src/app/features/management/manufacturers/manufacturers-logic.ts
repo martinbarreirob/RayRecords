@@ -4,7 +4,7 @@ import type {
   Product,
   UpdateManufacturer,
 } from '@rayrecords/shared';
-import { normalizeText } from '../../../core/text';
+import { byName, normalizeText } from '../../../core/text';
 
 /** A manufacturer with what the table shows already worked out. */
 export interface ManufacturerRow extends Manufacturer {
@@ -31,7 +31,7 @@ export function toManufacturerRows(
   const counts = productCounts(products);
   return manufacturers
     .map((manufacturer) => ({ ...manufacturer, productCount: counts.get(manufacturer.id) ?? 0 }))
-    .sort((a, b) => a.name.localeCompare(b.name, 'es', { sensitivity: 'base' }));
+    .sort(byName);
 }
 
 /** Search by name, contact, phone, email or tax id, ignoring accents and case. */
@@ -50,6 +50,39 @@ export function filterManufacturers<T extends Manufacturer>(
       manufacturer.taxId,
     ].some((text) => text !== undefined && normalizeText(text).includes(needle)),
   );
+}
+
+/** "12 compras hechas", "1 compra hecha", "Sin compras todavía". */
+export function purchasesLabel(count: number): string {
+  if (count === 0) return 'Sin compras todavía';
+  return count === 1 ? '1 compra hecha' : `${count} compras hechas`;
+}
+
+/** The manufacturers by name, with `manufacturer` added or put in place of its older copy. */
+export function withManufacturer(
+  manufacturers: readonly Manufacturer[],
+  manufacturer: Manufacturer,
+): Manufacturer[] {
+  return [...manufacturers.filter(({ id }) => id !== manufacturer.id), manufacturer].sort(byName);
+}
+
+/**
+ * The counts after a purchase went from one manufacturer to another (`null` is none): it counts
+ * for the new one and no longer for the old one.
+ */
+export function movePurchase(
+  manufacturers: readonly Manufacturer[],
+  from: string | null,
+  to: string | null,
+): Manufacturer[] {
+  return manufacturers.map((manufacturer) => {
+    if (manufacturer.id === to)
+      return { ...manufacturer, purchaseCount: manufacturer.purchaseCount + 1 };
+    if (manufacturer.id === from) {
+      return { ...manufacturer, purchaseCount: Math.max(0, manufacturer.purchaseCount - 1) };
+    }
+    return manufacturer;
+  });
 }
 
 /** "3 productos", "1 producto", "Sin productos". */

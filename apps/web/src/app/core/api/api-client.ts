@@ -1,4 +1,7 @@
 import type {
+  AddPurchaseLine,
+  UpdatePurchase,
+  UpdatePurchaseLine,
   Business,
   AccountSummary,
   CalendarEntry,
@@ -60,6 +63,7 @@ import type {
   UpdateCategory,
   UpdateStockCategory,
   UpdateTicket,
+  Voucher,
   UpdateUser,
   User,
 } from '@rayrecords/shared';
@@ -78,6 +82,10 @@ export interface TicketsQuery {
   to?: string;
   /** `true` keeps the tickets made out to a customer, `false` the rest. */
   invoice?: boolean;
+  /** An exact ticket number. */
+  number?: number;
+  /** The code of a gift ticket (`RG-…`). */
+  giftCode?: string;
 }
 
 export interface PurchasesQuery {
@@ -215,6 +223,8 @@ export abstract class ApiClient {
   abstract tickets(query?: TicketsQuery): Observable<Ticket[]>;
   /** Makes a ticket out to a customer (an invoice was asked for), or removes them with `null`. */
   abstract updateTicket(id: string, input: UpdateTicket): Observable<Ticket>;
+  /** A voucher by its printed code (however it was typed), to show its balance before using it. */
+  abstract voucher(code: string): Observable<Voucher>;
   /** Units sold per product over every ticket, best seller first. */
   abstract topProducts(): Observable<ProductSales[]>;
 
@@ -228,8 +238,21 @@ export abstract class ApiClient {
 
   /** Goods received, newest first; `from` and `to` are the days they arrived. */
   abstract purchases(query?: PurchasesQuery): Observable<Purchase[]>;
-  /** Records a delivery: its units go into the stock and its costs onto the products. */
+  abstract purchase(id: string): Observable<Purchase>;
+  /** Opens a purchase (usually empty); any lines given go into the stock at once. */
   abstract createPurchase(input: CreatePurchase): Observable<Purchase>;
+  /** Its manufacturer, day, delivery note, notes or status; `null` clears an optional field. */
+  abstract updatePurchase(id: string, input: UpdatePurchase): Observable<Purchase>;
+  /** One more product on an open purchase: its units go into the stock right away. */
+  abstract addPurchaseLine(id: string, input: AddPurchaseLine): Observable<Purchase>;
+  /** Corrects a line; the stock follows the difference. 409 if the units were sold meanwhile. */
+  abstract updatePurchaseLine(
+    id: string,
+    productId: string,
+    input: UpdatePurchaseLine,
+  ): Observable<Purchase>;
+  /** Takes a product off an open purchase and its units out of the stock. */
+  abstract removePurchaseLine(id: string, productId: string): Observable<Purchase>;
   /** Undoes a purchase and takes its units back out; 409 if some were already sold. */
   abstract deletePurchase(id: string): Observable<void>;
 

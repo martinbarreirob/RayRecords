@@ -203,10 +203,15 @@
     font-size: var(--text-sm);
   }
 
-  /* The annul button takes the end of the head. */
-  .annul {
+  /* The buttons take the end of the head. */
+  .open-link {
     margin-left: auto;
+    text-decoration: none;
   }
+}
+
+td .badge {
+  margin-left: var(--space-2);
 }
 
 /* Who delivered it, when and under which delivery note. */

@@ -10,12 +10,14 @@ import {
   toCreateManufacturer,
   toManufacturerRows,
   toUpdateManufacturer,
+  movePurchase,
 } from './manufacturers-logic';
 
 function manufacturer(id: number, overrides: Partial<Manufacturer>): Manufacturer {
   return {
     id: String(id).padStart(24, '0'),
     name: 'Proveedor',
+    purchaseCount: 0,
     createdAt: '2026-11-01T00:00:00.000Z',
     updatedAt: '2026-11-01T00:00:00.000Z',
     ...overrides,
@@ -78,6 +80,17 @@ describe('filterManufacturers', () => {
 
   it('does not look at the notes', () => {
     expect(filterManufacturers(all, 'martes')).toEqual([]);
+  });
+});
+
+describe('movePurchase', () => {
+  it('counts the purchase for the new manufacturer and no longer for the old one', () => {
+    const a = manufacturer(1, { purchaseCount: 3 });
+    const b = manufacturer(2, { purchaseCount: 0 });
+    const counts = (list: Manufacturer[]) => list.map((m) => m.purchaseCount);
+    expect(counts(movePurchase([a, b], a.id, b.id))).toEqual([2, 1]);
+    expect(counts(movePurchase([a, b], null, a.id))).toEqual([4, 0]);
+    expect(counts(movePurchase([a, b], b.id, null))).toEqual([3, 0]);
   });
 });
 

@@ -4,6 +4,13 @@ import { VatRateSchema } from './stock';
 
 const BoughtQuantity = z.number().int().positive().max(1_000_000);
 
+/**
+ * `open` while products are still being added (each one already in the stock); `closed` once the
+ * delivery is all recorded, when its lines can no longer change.
+ */
+export const PurchaseStatusSchema = z.enum(['open', 'closed']);
+export type PurchaseStatus = z.infer<typeof PurchaseStatusSchema>;
+
 /** A line keeps the name and reference of the moment: later edits to the product do not change it. */
 export const PurchaseLineSchema = z.object({
   productId: ObjectIdString,
@@ -33,6 +40,8 @@ export const PurchaseSchema = z.object({
   /** The number of the manufacturer's delivery note or invoice. */
   reference: z.string().trim().min(1).max(60).optional(),
   notes: z.string().trim().min(1).max(500).optional(),
+  /** Purchases stored before they could stay open have none and are sent as `closed`. */
+  status: PurchaseStatusSchema,
   lines: z.array(PurchaseLineSchema),
   /** Before VAT. */
   baseCents: Cents.nonnegative(),
@@ -43,21 +52,45 @@ export const PurchaseSchema = z.object({
 });
 export type Purchase = z.infer<typeof PurchaseSchema>;
 
-/** Names, references and VAT rates are read from the stock. */
+/** The most lines one purchase can carry. */
+export const MAX_PURCHASE_LINES = 200;
+
+/** A product received: its name, reference and VAT rate are read from the stock. */
+export const AddPurchaseLineSchema = z.object({
+  productId: ObjectIdString,
+  quantity: BoughtQuantity,
+  unitCostCents: Cents.nonnegative(),
+});
+export type AddPurchaseLine = z.infer<typeof AddPurchaseLineSchema>;
+
+/**
+ * A purchase starts open, usually empty, and gets its lines one by one; each one goes into the
+ * stock as soon as it is added.
+ */
 export const CreatePurchaseSchema = z.object({
   manufacturerId: ObjectIdString.nullable().default(null),
   date: DateOnlySchema,
   reference: PurchaseSchema.shape.reference,
   notes: PurchaseSchema.shape.notes,
-  lines: z
-    .array(
-      z.object({
-        productId: ObjectIdString,
-        quantity: BoughtQuantity,
-        unitCostCents: Cents.nonnegative(),
-      }),
-    )
-    .min(1)
-    .max(200),
+  lines: z.array(AddPurchaseLineSchema).max(MAX_PURCHASE_LINES).default([]),
 });
 export type CreatePurchase = z.input<typeof CreatePurchaseSchema>;
+
+/** `null` clears the manufacturer, the delivery note or the notes. */
+export const UpdatePurchaseSchema = z.object({
+  manufacturerId: ObjectIdString.nullable().optional(),
+  date: DateOnlySchema.optional(),
+  reference: PurchaseSchema.shape.reference.unwrap().nullable().optional(),
+  notes: PurchaseSchema.shape.notes.unwrap().nullable().optional(),
+  status: PurchaseStatusSchema.optional(),
+});
+export type UpdatePurchase = z.infer<typeof UpdatePurchaseSchema>;
+
+/** A change to a line of an open purchase; the stock follows the difference. */
+export const UpdatePurchaseLineSchema = z.object({
+  quantity: BoughtQuantity.optional(),
+  unitCostCents: Cents.nonnegative().optional(),
+  /** Also becomes the VAT rate of the product. */
+  vatRate: VatRateSchema.optional(),
+});
+export type UpdatePurchaseLine = z.infer<typeof UpdatePurchaseLineSchema>;

@@ -1,26 +1,26 @@
 import { HttpErrorResponse } from '@angular/common/http';
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
-import { provideRouter } from '@angular/router';
+import { Router, provideRouter } from '@angular/router';
 import {
   DEFAULT_TIME_ZONE,
   todayIn,
   type CreatePurchase,
   type Manufacturer,
-  type Product,
   type Purchase,
   type VatRate,
 } from '@rayrecords/shared';
+import { purchaseTotals } from '@rayrecords/shared';
 import { NEVER, of, throwError } from 'rxjs';
 import { describe, expect, it, vi } from 'vitest';
 import { ApiClient, type PurchasesQuery } from '../../../core/api/api-client';
 import { providePrimeNgTheme } from '../../../core/theme/provide-primeng';
-import { purchaseTotals } from './purchases-logic';
 import { PurchasesPage } from './purchases-page';
 
 function manufacturer(id: number, name: string): Manufacturer {
   return {
     id: String(id).repeat(24),
     name,
+    purchaseCount: 0,
     createdAt: '2026-11-01T00:00:00.000Z',
     updatedAt: '2026-11-01T00:00:00.000Z',
   };
@@ -28,33 +28,6 @@ function manufacturer(id: number, name: string): Manufacturer {
 
 const ACME = manufacturer(1, 'Acme');
 const BETA = manufacturer(2, 'Beta');
-
-function product(id: number, overrides: Partial<Product>): Product {
-  return {
-    id: String(id).padStart(24, 'a'),
-    name: 'Producto',
-    categoryId: null,
-    manufacturerId: null,
-    quantity: 5,
-    minQuantity: 0,
-    priceCents: 1000,
-    costCents: 0,
-    vatRate: 21,
-    createdAt: '2026-11-01T00:00:00.000Z',
-    updatedAt: '2026-11-01T00:00:00.000Z',
-    ...overrides,
-  };
-}
-
-const WATER = product(1, { name: 'Agua', sku: 'AG-1', manufacturerId: ACME.id, costCents: 30 });
-const COFFEE = product(2, {
-  name: 'Café molido',
-  manufacturerId: BETA.id,
-  costCents: 250,
-  vatRate: 10,
-});
-const BATTERIES = product(3, { name: 'Pilas', manufacturerId: ACME.id, costCents: 199 });
-const stock = [WATER, COFFEE, BATTERIES];
 
 type LineSpec = [name: string, quantity: number, unitCostCents: number, vatRate?: VatRate];
 
@@ -73,6 +46,7 @@ function purchase(number: number, lines: LineSpec[], overrides: Partial<Purchase
     manufacturerId: ACME.id,
     manufacturerName: 'Acme',
     date: '2026-11-18',
+    status: 'closed',
     lines: purchaseLines,
     baseCents,
     vatCents,
@@ -108,7 +82,6 @@ describe('PurchasesPage', () => {
     const api = {
       purchases: vi.fn((_query?: PurchasesQuery) => load()),
       manufacturers: vi.fn(() => of([ACME, BETA])),
-      products: vi.fn(() => of(stock)),
       createPurchase: vi.fn((_input: CreatePurchase) => of(purchase(4, [['Agua', 6, 30]]))),
       deletePurchase: vi.fn((_id: string) => of(undefined)),
       createManufacturer: vi.fn(),
@@ -131,7 +104,7 @@ describe('PurchasesPage', () => {
   const detailTitle = (fixture: Fixture) =>
     el(fixture).querySelector('.detail h2')?.textContent?.trim();
   const text = (node: Element | null | undefined) => node?.textContent?.replace(/\s+/g, ' ').trim();
-  const dialog = () => document.querySelector<HTMLElement>('.purchase-dialog');
+  const picker = () => document.querySelector<HTMLElement>('.supplier-picker');
   const byId = <T extends HTMLElement = HTMLInputElement>(id: string) =>
     document.getElementById(id) as T;
 
@@ -142,41 +115,36 @@ describe('PurchasesPage', () => {
     fixture.detectChanges();
   }
 
-  /** Lets the forms wire the fields that were just drawn. */
   async function settle(fixture: Fixture): Promise<void> {
     fixture.detectChanges();
     await fixture.whenStable();
     fixture.detectChanges();
   }
 
-  async function openDialog(fixture: Fixture): Promise<void> {
+  async function openPicker(fixture: Fixture): Promise<void> {
     el(fixture).querySelector<HTMLButtonElement>('app-add-button button')!.click();
     await settle(fixture);
   }
 
-  async function fill(fixture: Fixture, id: string, value: string): Promise<void> {
-    const input = byId(id);
-    input.value = value;
-    input.dispatchEvent(new Event('input'));
-    await settle(fixture);
-  }
+  /** The names the picker offers, in order. */
+  const choices = () =>
+    [...(picker()?.querySelectorAll('.choice .name') ?? [])].map((node) => text(node));
 
-  async function submit(fixture: Fixture): Promise<void> {
-    byId('purchase-form').dispatchEvent(new Event('submit', { cancelable: true }));
-    await settle(fixture);
-  }
-
-  const matches = () =>
-    [...document.querySelectorAll<HTMLButtonElement>('.purchase-dialog .match')].map((node) =>
-      node.querySelector('.match-name')?.firstChild?.textContent?.trim(),
-    );
-
-  async function pick(fixture: Fixture, name: string): Promise<void> {
-    const button = [
-      ...document.querySelectorAll<HTMLButtonElement>('.purchase-dialog .match'),
-    ].find((node) => node.textContent?.includes(name))!;
+  async function choose(fixture: Fixture, name: string): Promise<void> {
+    const button = [...picker()!.querySelectorAll<HTMLButtonElement>('.choice')].find((node) =>
+      node.textContent?.includes(name),
+    )!;
     button.click();
     await settle(fixture);
+  }
+
+  async function confirm(fixture: Fixture): Promise<void> {
+    document.querySelector<HTMLButtonElement>('.supplier-picker .foot .btn.primary')!.click();
+    await settle(fixture);
+  }
+
+  function spyNavigation() {
+    return vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
   }
 
   function accept(fixture: Fixture): void {
@@ -350,184 +318,114 @@ describe('PurchasesPage', () => {
     });
   });
 
-  describe('new purchase', () => {
-    it('opens the dialog from the button, with the hint and today as the date', async () => {
-      const { fixture, api } = setup();
-      expect(dialog()).toBeNull();
-      await openDialog(fixture);
-      expect(dialog()?.textContent).toContain('Nueva compra');
-      expect(dialog()?.textContent).toContain('las unidades se suman al stock');
-      expect(api.products).toHaveBeenCalledTimes(1);
-      expect(matches()).toEqual([]);
-      expect(text(dialog()?.querySelector('.totals'))).toMatch(/Total ?0,00/);
+  describe('open purchases', () => {
+    it('does not list one started and left untouched', () => {
+      const untouched = purchase(6, [], { status: 'open' });
+      const { fixture } = setup({ load: () => of([untouched, ...purchases]) });
+      expect(numbers(fixture)).toEqual(['#3', '#2', '#1']);
     });
 
-    it('opens the dialog when the address asks for a new purchase', async () => {
+    it('marks the open ones and links the one shown to its own screen', () => {
+      const open = purchase(5, [['Agua', 2, 30]], { status: 'open' });
+      const { fixture } = setup({ load: () => of([open, ...purchases]) });
+      const badges = [...el(fixture).querySelectorAll('tbody .badge')].map((node) => text(node));
+      expect(badges).toEqual(['Abierta']);
+      const link = el(fixture).querySelector<HTMLAnchorElement>('.detail .open-link')!;
+      expect(text(link)).toBe('Seguir con la compra');
+      expect(link.getAttribute('href')).toBe('/gestion/compras/' + open.id);
+
+      el(fixture).querySelectorAll<HTMLButtonElement>('.open')[1]!.click();
+      fixture.detectChanges();
+      expect(text(el(fixture).querySelector('.detail .open-link'))).toBe('Abrir compra');
+    });
+  });
+
+  describe('new purchase', () => {
+    it('asks first who it is bought from, with how many purchases each one has', async () => {
+      const { fixture } = setup({
+        api: {
+          manufacturers: vi.fn(() => of([{ ...ACME, purchaseCount: 12 }, BETA])),
+        },
+      });
+      expect(picker()).toBeNull();
+      await openPicker(fixture);
+      expect(picker()?.textContent).toContain('Nueva compra: ¿a qué proveedor?');
+      expect(choices()).toEqual(['Nuevo proveedor', 'Acme', 'Beta', 'Sin proveedor']);
+      expect(picker()?.textContent).toContain('12 compras hechas');
+      expect(picker()?.textContent).toContain('Sin compras todavía');
+    });
+
+    it('opens the picker when the address asks for a new purchase', async () => {
       const { fixture } = setup({ nueva: '1' });
       await settle(fixture);
-      expect(dialog()?.textContent).toContain('Registrar compra');
+      expect(picker()?.textContent).toContain('Empezar la compra');
     });
 
-    it('does not record a purchase with no lines', async () => {
+    it('creates the purchase open, dated today, and goes to it', async () => {
       const { fixture, api } = setup();
-      await openDialog(fixture);
-      await submit(fixture);
-      expect(api.createPurchase).not.toHaveBeenCalled();
-      expect(dialog()?.querySelector('.alert')?.textContent).toContain(
-        'Añade al menos un producto',
-      );
-      expect(byId('purchase-search').getAttribute('aria-invalid')).toBe('true');
-    });
-
-    it('finds products, adds them once and records the purchase', async () => {
-      const { fixture, api } = setup();
-      await openDialog(fixture);
-
-      await fill(fixture, 'purchase-search', 'a');
-      expect(matches()).toEqual(['Agua', 'Café molido', 'Pilas']);
-      await pick(fixture, 'Agua');
-      // The cost of the stock is the starting point, and its VAT is shown next to it.
-      expect(byId('purchase-quantity-' + WATER.id).value).toBe('1');
-      expect(byId('purchase-cost-' + WATER.id).value).toBe('0,30');
-      const line = dialog()!.querySelector('.lines .line')!;
-      expect(text(line.querySelector('.line-name'))).toContain('AG-1 · En stock: 5');
-      expect(text(line.querySelector('.gross'))).toContain('0,36');
-
-      // Picking it again adds a unit to its line instead of a second line.
-      await pick(fixture, 'Agua');
-      expect(dialog()!.querySelectorAll('.lines .line')).toHaveLength(1);
-      expect(byId('purchase-quantity-' + WATER.id).value).toBe('2');
-
-      await pick(fixture, 'Café molido');
-      await fill(fixture, 'purchase-quantity-' + WATER.id, '24');
-      await fill(fixture, 'purchase-cost-' + COFFEE.id, '2,00');
-      await fill(fixture, 'purchase-quantity-' + COFFEE.id, '4');
-      await fill(fixture, 'purchase-reference', ' ALB-9 ');
-
-      // 720 at 21 % is 871 and 800 at 10 % is 880.
-      const totals = text(dialog()!.querySelector('.totals'))!;
-      expect(totals).toMatch(/Base ?15,20/);
-      expect(totals).toMatch(/IVA ?2,31/);
-      expect(totals).toMatch(/Total ?17,51/);
-
-      await submit(fixture);
+      const navigate = spyNavigation();
+      await openPicker(fixture);
+      await choose(fixture, 'Beta');
+      await confirm(fixture);
       expect(api.createPurchase).toHaveBeenCalledWith({
-        manufacturerId: null,
+        manufacturerId: BETA.id,
         date: todayIn(DEFAULT_TIME_ZONE),
-        reference: 'ALB-9',
-        lines: [
-          { productId: WATER.id, quantity: 24, unitCostCents: 30 },
-          { productId: COFFEE.id, quantity: 4, unitCostCents: 200 },
-        ],
       });
-      // The list is read again and the new purchase is the one shown.
-      expect(api.purchases).toHaveBeenCalledTimes(2);
-      expect(fixture.componentInstance['editorOpen']()).toBe(false);
+      expect(navigate).toHaveBeenCalledWith(['/gestion/compras', purchase(4, []).id]);
     });
 
-    it('shows the new purchase at once and selects it', async () => {
-      const created = purchase(4, [['Agua', 6, 30]]);
-      const { fixture } = setup({
-        load: vi
-          .fn()
-          .mockReturnValueOnce(of(purchases))
-          .mockReturnValue(of([created, ...purchases])),
-      });
-      // An older purchase is open when the new one is recorded.
-      el(fixture).querySelectorAll<HTMLButtonElement>('.open')[2]!.click();
-      await openDialog(fixture);
-      await fill(fixture, 'purchase-search', 'agua');
-      await pick(fixture, 'Agua');
-      await submit(fixture);
-      expect(numbers(fixture)).toEqual(['#4', '#3', '#2', '#1']);
-      expect(detailTitle(fixture)).toBe('Compra n.º 4');
-    });
-
-    it('points at the first wrong line and does not record it', async () => {
-      const { fixture, api } = setup();
-      await openDialog(fixture);
-      await fill(fixture, 'purchase-search', 'pilas');
-      await pick(fixture, 'Pilas');
-      await fill(fixture, 'purchase-quantity-' + BATTERIES.id, '0');
-      await submit(fixture);
-      expect(api.createPurchase).not.toHaveBeenCalled();
-      expect(dialog()?.querySelector('.alert')?.textContent).toContain('La cantidad de «Pilas»');
-      expect(byId('purchase-quantity-' + BATTERIES.id).getAttribute('aria-invalid')).toBe('true');
-    });
-
-    it('starts from the provider of the list and adds all its products in one go', async () => {
+    it('starts from the provider of the list, or from none', async () => {
       const { fixture, api } = setup({ proveedor: ACME.id });
-      await openDialog(fixture);
-      // With no text the picker lists that provider's products.
-      expect(matches()).toEqual(['Agua', 'Pilas']);
-      const addAll = dialog()!.querySelector<HTMLButtonElement>('.add-all')!;
-      expect(text(addAll)).toBe('Añadir todos los productos de este proveedor');
-      addAll.click();
-      await settle(fixture);
-      expect(dialog()!.querySelectorAll('.lines .line')).toHaveLength(2);
-      expect(dialog()!.querySelector('.add-all')).toBeNull();
-      expect(dialog()!.querySelectorAll('.match .badge')).toHaveLength(2);
-
-      await submit(fixture);
-      expect(api.createPurchase).toHaveBeenCalledWith({
-        manufacturerId: ACME.id,
-        date: todayIn(DEFAULT_TIME_ZONE),
-        lines: [
-          { productId: WATER.id, quantity: 1, unitCostCents: 30 },
-          { productId: BATTERIES.id, quantity: 1, unitCostCents: 199 },
-        ],
-      });
+      spyNavigation();
+      await openPicker(fixture);
+      expect(picker()!.querySelector('.chosen .name')?.textContent).toContain('Acme');
+      await choose(fixture, 'Sin proveedor');
+      await confirm(fixture);
+      expect(api.createPurchase).toHaveBeenCalledWith(
+        expect.objectContaining({ manufacturerId: null }),
+      );
     });
 
-    it('removes a line', async () => {
-      const { fixture } = setup({ proveedor: ACME.id });
-      await openDialog(fixture);
-      dialog()!.querySelector<HTMLButtonElement>('.add-all')!.click();
-      await settle(fixture);
-      dialog()!.querySelector<HTMLButtonElement>('[aria-label^="Quitar Agua"]')!.click();
-      await settle(fixture);
-      const names = [...dialog()!.querySelectorAll('.lines .line .name')].map((node) => text(node));
-      expect(names).toEqual(['Pilas']);
-    });
-
-    it('creates a provider without leaving the dialog and chooses it', async () => {
+    it('creates a provider from the picker and chooses it', async () => {
       const gamma = manufacturer(3, 'Gamma');
       const { fixture, api } = setup({ api: { createManufacturer: vi.fn(() => of(gamma)) } });
-      await openDialog(fixture);
-      await fill(fixture, 'purchase-search', 'agua');
-      await pick(fixture, 'Agua');
-
-      dialog()!.querySelector<HTMLButtonElement>('.new-provider')!.click();
-      await settle(fixture);
+      spyNavigation();
+      await openPicker(fixture);
+      await choose(fixture, 'Nuevo proveedor');
       expect(document.querySelector('.manufacturer-dialog')?.textContent).toContain(
         'Nuevo proveedor',
       );
-      await fill(fixture, 'manufacturer-name', 'Gamma');
+      const name = byId('manufacturer-name');
+      name.value = 'Gamma';
+      name.dispatchEvent(new Event('input'));
+      await settle(fixture);
       byId('manufacturer-form').dispatchEvent(new Event('submit', { cancelable: true }));
       await settle(fixture);
-      expect(api.createManufacturer).toHaveBeenCalledWith({ name: 'Gamma' });
-      // Only the provider was saved: the purchase is still being written.
-      expect(api.createPurchase).not.toHaveBeenCalled();
-      expect(text(dialog()!.querySelector('.provider-row .p-select-label'))).toBe('Gamma');
+      expect(api.createManufacturer).toHaveBeenCalledWith(
+        expect.objectContaining({ name: 'Gamma' }),
+      );
+      expect(choices()).toContain('Gamma');
+      expect(picker()!.querySelector('.chosen .name')?.textContent).toContain('Gamma');
 
-      await submit(fixture);
+      await confirm(fixture);
       expect(api.createPurchase).toHaveBeenCalledWith(
         expect.objectContaining({ manufacturerId: gamma.id }),
       );
     });
 
-    it('shows the error of the server in the dialog and keeps the lines', async () => {
+    it('shows the error when the purchase cannot be started', async () => {
       const failure = new HttpErrorResponse({
-        status: 404,
-        error: { error: { message: 'Uno de los productos ya no existe' } },
+        status: 500,
+        error: { error: { message: 'No se pudo crear la compra' } },
       });
       const { fixture } = setup({ api: { createPurchase: () => throwError(() => failure) } });
-      await openDialog(fixture);
-      await fill(fixture, 'purchase-search', 'agua');
-      await pick(fixture, 'Agua');
-      await submit(fixture);
-      expect(dialog()?.querySelector('.alert')?.textContent).toContain('ya no existe');
-      expect(dialog()!.querySelectorAll('.lines .line')).toHaveLength(1);
+      const navigate = spyNavigation();
+      await openPicker(fixture);
+      await confirm(fixture);
+      expect(navigate).not.toHaveBeenCalled();
+      expect(el(fixture).querySelector('.alert[role="alert"]')?.textContent).toContain(
+        'No se pudo crear',
+      );
     });
   });
 });

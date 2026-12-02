@@ -10,7 +10,7 @@ import {
 } from '@angular/core';
 import { NgTemplateOutlet } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { Router } from '@angular/router';
+import { Router, RouterLink } from '@angular/router';
 import { DEFAULT_TIME_ZONE, todayIn, type Manufacturer, type Purchase } from '@rayrecords/shared';
 import { ConfirmationService } from 'primeng/api';
 import { ConfirmDialogModule } from 'primeng/confirmdialog';
@@ -36,21 +36,24 @@ import {
   type DateRange,
   type RangePreset,
 } from '../tickets/tickets-logic';
-import { PurchaseDialog } from './purchase-dialog';
 import {
   PURCHASES_LIMIT,
   annulMessage,
   filterPurchases,
+  isUntouched,
   lineBaseCents,
   purchasesTotal,
   toPurchaseRows,
   type PurchaseRow,
 } from './purchases-logic';
+import { withManufacturer } from '../manufacturers/manufacturers-logic';
+import { SupplierPicker } from './supplier-picker';
 
 /**
  * What the shop has bought, newest first, with the chosen purchase opened next to the list. A new
- * one is recorded in a dialog and adds its units to the stock; annulling one takes them back out.
- * `?proveedor=<id>` shows one manufacturer's purchases and `?nueva=1` opens the dialog.
+ * one starts by picking its manufacturer and is then filled on its own screen; annulling one takes
+ * its units back out of the stock. `?proveedor=<id>` shows one manufacturer's purchases and
+ * `?nueva=1` opens the manufacturer picker.
  */
 @Component({
   selector: 'app-purchases-page',
@@ -64,7 +67,8 @@ import {
     DateField,
     SelectModule,
     ConfirmDialogModule,
-    PurchaseDialog,
+    RouterLink,
+    SupplierPicker,
   ],
   providers: [ConfirmationService],
   host: {
@@ -218,6 +222,9 @@ import {
                     >
                       #{{ row.number }}
                     </button>
+                    @if (row.status === 'open') {
+                      <span class="badge warning">Abierta</span>
+                    }
                   </td>
                   <td class="c-when">{{ row.when }}</td>
                   <td class="c-provider" [class.muted]="!row.manufacturerName">
@@ -270,6 +277,9 @@ import {
             <div class="detail-sheet">
               <ng-container *ngTemplateOutlet="detail; context: { $implicit: purchase }" />
               <div class="sheet-actions">
+                <ng-container
+                  *ngTemplateOutlet="openLink; context: { $implicit: purchase, css: 'btn primary' }"
+                />
                 <button type="button" class="btn danger annul" (click)="annul(purchase)">
                   <app-icon name="trash" />
                   Anular compra
@@ -284,6 +294,15 @@ import {
             <header class="detail-head">
               <h2>Compra n.º {{ purchase.number }}</h2>
               <span class="muted">{{ purchase.when }}</span>
+              @if (purchase.status === 'open') {
+                <span class="badge warning">Abierta</span>
+              }
+              <ng-container
+                *ngTemplateOutlet="
+                  openLink;
+                  context: { $implicit: purchase, css: 'btn sm open-link' }
+                "
+              />
               <button type="button" class="btn sm danger annul" (click)="annul(purchase)">
                 <app-icon name="trash" />
                 Anular compra
@@ -297,6 +316,14 @@ import {
       }
     </div>
 
+    <!-- The way into a purchase: to go on with it while open, or to look at it once closed. -->
+    <ng-template #openLink let-purchase let-css="css">
+      <a [class]="css" [routerLink]="['/gestion/compras', purchase.id]">
+        <app-icon name="pencil" />
+        {{ purchase.status === 'open' ? 'Seguir con la compra' : 'Abrir compra' }}
+      </a>
+    </ng-template>
+
     <ng-template #detail let-purchase>
       <dl class="meta">
         <div>
@@ -304,7 +331,7 @@ import {
           <dd [class.muted]="!purchase.manufacturerName">{{ purchase.provider }}</dd>
         </div>
         <div>
-          <dt>Fecha de recepción</dt>
+          <dt>Fecha de compra</dt>
           <dd>{{ purchase.when }}</dd>
         </div>
         @if (purchase.reference) {
@@ -356,13 +383,15 @@ import {
       </footer>
     </ng-template>
 
-    <app-purchase-dialog
-      [open]="editorOpen()"
+    <app-supplier-picker
+      header="Nueva compra: ¿a qué proveedor?"
+      confirmLabel="Empezar la compra"
+      [open]="pickerOpen()"
       [manufacturers]="manufacturers()"
-      [manufacturerId]="manufacturer()"
-      (saved)="onSaved($event)"
-      (manufacturerCreated)="onManufacturerCreated($event)"
-      (closed)="editorOpen.set(false)"
+      [selectedId]="manufacturer()"
+      (picked)="start($event)"
+      (manufacturerSaved)="onManufacturerSaved($event)"
+      (closed)="pickerOpen.set(false)"
     />
     <p-confirmdialog />
   `,
@@ -374,7 +403,7 @@ export class PurchasesPage {
 
   /** Query parameter: the manufacturer whose purchases to show. */
   readonly proveedor = input<string>();
-  /** Query parameter: present to open the new-purchase dialog. */
+  /** Query parameter: present to open the manufacturer picker of a new purchase. */
   readonly nueva = input<string>();
 
   protected readonly money = formatCents;
@@ -404,12 +433,17 @@ export class PurchasesPage {
     return count === 1 ? 'Filtros (1 activo)' : `Filtros (${count} activos)`;
   });
   protected readonly filtersOpen = signal(false);
-  protected readonly editorOpen = signal(false);
+  protected readonly pickerOpen = signal(false);
+  /** A new purchase is being created: a second pick waits for it. */
+  private starting = false;
   private request: Subscription | undefined;
   /** Purchase picked by hand (or just recorded); until then the newest one is shown. */
   private readonly pickedId = signal<string | null>(null);
 
-  protected readonly rows = computed(() => toPurchaseRows(this.purchases()));
+  /** One started and left untouched is being discarded: it is not listed. */
+  protected readonly rows = computed(() =>
+    toPurchaseRows(this.purchases().filter((purchase) => !isUntouched(purchase))),
+  );
   protected readonly visible = computed(() => filterPurchases(this.rows(), this.query()));
   protected readonly capped = computed(() => this.purchases().length >= PURCHASES_LIMIT);
 
@@ -449,7 +483,7 @@ export class PurchasesPage {
       if (!this.visible().some((row) => row.id === picked))
         untracked(() => this.sheetOpen.set(false));
     });
-    // "Nueva compra" from elsewhere arrives as ?nueva=1: open the dialog once and clean the address.
+    // "Nueva compra" from elsewhere arrives as ?nueva=1: open the picker once and clean the address.
     effect(() => {
       if (this.nueva() === undefined) return;
       untracked(() => {
@@ -497,7 +531,7 @@ export class PurchasesPage {
 
   /** On a phone the panel folds with Escape or a tap outside it (its overlays live outside the host). */
   protected onEscape(): void {
-    if (this.editorOpen()) return;
+    if (this.pickerOpen()) return;
     if (this.sheetOpen()) this.sheetOpen.set(false);
     else if (this.phone()) this.filtersOpen.set(false);
   }
@@ -542,28 +576,31 @@ export class PurchasesPage {
   }
 
   protected openCreate(): void {
-    if (this.editorOpen()) return;
+    if (this.pickerOpen()) return;
     this.sheetOpen.set(false);
-    this.editorOpen.set(true);
+    this.pickerOpen.set(true);
   }
 
-  /** The new purchase heads the list at once and is the one shown; the list is then read again. */
-  protected onSaved(purchase: Purchase): void {
-    this.editorOpen.set(false);
-    this.purchases.update((purchases) => [
-      purchase,
-      ...purchases.filter(({ id }) => id !== purchase.id),
-    ]);
-    this.pickedId.set(purchase.id);
-    this.load();
+  /** The purchase is created open, dated today, and filled on its own screen. */
+  protected start(manufacturerId: string | null): void {
+    if (this.starting) return;
+    this.starting = true;
+    this.api.createPurchase({ manufacturerId, date: this.today }).subscribe({
+      next: (purchase) => {
+        this.starting = false;
+        this.pickerOpen.set(false);
+        void this.router.navigate(['/gestion/compras', purchase.id]);
+      },
+      error: (error: unknown) => {
+        this.starting = false;
+        this.pickerOpen.set(false);
+        this.error.set(apiErrorMessage(error));
+      },
+    });
   }
 
-  protected onManufacturerCreated(manufacturer: Manufacturer): void {
-    this.manufacturers.update((manufacturers) =>
-      [...manufacturers.filter(({ id }) => id !== manufacturer.id), manufacturer].sort((a, b) =>
-        a.name.localeCompare(b.name, 'es', { sensitivity: 'base' }),
-      ),
-    );
+  protected onManufacturerSaved(manufacturer: Manufacturer): void {
+    this.manufacturers.update((manufacturers) => withManufacturer(manufacturers, manufacturer));
   }
 
   protected annul(purchase: PurchaseRow): void {

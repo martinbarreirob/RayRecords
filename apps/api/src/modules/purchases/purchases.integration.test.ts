@@ -54,9 +54,15 @@ describe.skipIf(!h)('manufacturers and purchases (integration)', () => {
       manufacturerId: 'f'.repeat(24),
     });
     expect(unknown.status).toBe(400);
-    expect((await call('POST', '/stock/products', { name: 'Reloj', vatRate: 101 })).status).toBe(400);
-    expect((await call('POST', '/stock/products', { name: 'Reloj', vatRate: 7.5 })).status).toBe(400);
-    expect((await call('POST', '/stock/products', { name: 'Reloj', vatRate: 23 })).status).toBe(201);
+    expect((await call('POST', '/stock/products', { name: 'Reloj', vatRate: 101 })).status).toBe(
+      400,
+    );
+    expect((await call('POST', '/stock/products', { name: 'Reloj', vatRate: 7.5 })).status).toBe(
+      400,
+    );
+    expect((await call('POST', '/stock/products', { name: 'Reloj', vatRate: 23 })).status).toBe(
+      201,
+    );
 
     // Deleting the manufacturer leaves the product, without one.
     expect((await call('DELETE', `/manufacturers/${maker.id}`)).status).toBe(204);
@@ -137,6 +143,146 @@ describe.skipIf(!h)('manufacturers and purchases (integration)', () => {
     await call('POST', '/tickets', { lines: [{ productId: scarf.id, quantity: 2 }] });
     expect((await call('DELETE', `/purchases/${second.id}`)).status).toBe(409);
     expect((await productNow(scarf.id)).quantity).toBe(3);
+  });
+
+  it('keeps the color of a manufacturer and counts its purchases', async () => {
+    const created = await call('POST', '/manufacturers', {
+      name: 'Bijusol',
+      color: '#E8EFFC',
+      textColor: '#1d4fb8',
+    });
+    expect(created.body).toMatchObject({ color: '#e8effc', textColor: '#1d4fb8' });
+    expect((await call('POST', '/manufacturers', { name: 'Gris', color: 'blue' })).status).toBe(
+      400,
+    );
+    const patched = await call('PATCH', `/manufacturers/${created.body.id}`, { color: '#fde2e8' });
+    expect(patched.body.color).toBe('#fde2e8');
+
+    // A new manufacturer has none, and a purchase left empty does not count.
+    expect(created.body.purchaseCount).toBe(0);
+    const bead = await product('Cuenta de cristal');
+    const lines = [{ productId: bead.id, quantity: 1, unitCostCents: 10 }];
+    const maker = { manufacturerId: created.body.id };
+    await call('POST', '/purchases', { ...maker, date: '2026-11-30', lines });
+    await call('POST', '/purchases', { ...maker, date: '2026-12-01', lines });
+    await call('POST', '/purchases', { ...maker, date: '2026-12-02' });
+    const listed = ((await call('GET', '/manufacturers')).body as Manufacturer[]).find(
+      (m) => m.id === created.body.id,
+    );
+    expect(listed?.purchaseCount).toBe(2);
+    const renamed = await call('PATCH', `/manufacturers/${created.body.id}`, {
+      name: 'Bijusol SL',
+    });
+    expect(renamed.body.purchaseCount).toBe(2);
+  });
+
+  it('keeps a lowered line and the cost of its product when the units were already sold', async () => {
+    const charm = await product('Colgante', { quantity: 0, costCents: 100 });
+    const opened = (await call('POST', '/purchases', { date: '2026-12-02' })).body as Purchase;
+    const line = { productId: charm.id, quantity: 4, unitCostCents: 120 };
+    await call('POST', `/purchases/${opened.id}/lines`, line);
+    await call('POST', '/tickets', { lines: [{ productId: charm.id, quantity: 3 }] });
+
+    const refused = await call('PATCH', `/purchases/${opened.id}/lines/${charm.id}`, {
+      quantity: 1,
+      unitCostCents: 999,
+      vatRate: 4,
+    });
+    expect(refused.status).toBe(409);
+    expect(await productNow(charm.id)).toMatchObject({ quantity: 1, costCents: 120, vatRate: 21 });
+    const read = (await call('GET', `/purchases/${opened.id}`)).body as Purchase;
+    expect(read.lines).toMatchObject([{ quantity: 4, unitCostCents: 120 }]);
+  });
+
+  it('never leaves units in the stock for a line two requests at once could not both save', async () => {
+    const a = await product('Broche A', { quantity: 0 });
+    const b = await product('Broche B', { quantity: 0 });
+    const opened = (await call('POST', '/purchases', { date: '2026-12-02' })).body as Purchase;
+    const add = (productId: string) =>
+      call('POST', `/purchases/${opened.id}/lines`, { productId, quantity: 5, unitCostCents: 10 });
+    await Promise.all([add(a.id), add(b.id)]);
+
+    const read = (await call('GET', `/purchases/${opened.id}`)).body as Purchase;
+    const onPurchase = (id: string) =>
+      read.lines.find((line) => line.productId === id)?.quantity ?? 0;
+    expect((await productNow(a.id)).quantity).toBe(onPurchase(a.id));
+    expect((await productNow(b.id)).quantity).toBe(onPurchase(b.id));
+  });
+
+  it('fills an open purchase line by line, with the stock following each change', async () => {
+    const maker = await manufacturer('Abalorios Oeste');
+    const other = await manufacturer('Abalorios Este');
+    const ring = await product('Anillo de plata', { sku: 'AN-1', quantity: 3, costCents: 100 });
+
+    const opened = await call('POST', '/purchases', {
+      manufacturerId: maker.id,
+      date: '2026-12-02',
+    });
+    expect(opened.status).toBe(201);
+    const id = (opened.body as Purchase).id;
+    expect(opened.body).toMatchObject({ status: 'open', lines: [], totalCents: 0 });
+
+    const added = await call('POST', `/purchases/${id}/lines`, {
+      productId: ring.id,
+      quantity: 10,
+      unitCostCents: 150,
+    });
+    expect(added.status).toBe(201);
+    expect(added.body.lines).toMatchObject([
+      { name: 'Anillo de plata', sku: 'AN-1', quantity: 10 },
+    ]);
+    expect(await productNow(ring.id)).toMatchObject({
+      quantity: 13,
+      costCents: 150,
+      manufacturerId: maker.id,
+    });
+    const again = { productId: ring.id, quantity: 1, unitCostCents: 150 };
+    expect((await call('POST', `/purchases/${id}/lines`, again)).status).toBe(409);
+
+    const lowered = await call('PATCH', `/purchases/${id}/lines/${ring.id}`, {
+      quantity: 6,
+      unitCostCents: 200,
+      vatRate: 10,
+    });
+    expect(lowered.body).toMatchObject({ baseCents: 1200, vatCents: 120, totalCents: 1320 });
+    expect(await productNow(ring.id)).toMatchObject({ quantity: 9, costCents: 200, vatRate: 10 });
+
+    // Seven sold: only two of the six received are left, so the line cannot drop to zero.
+    await call('POST', '/tickets', { lines: [{ productId: ring.id, quantity: 7 }] });
+    expect((await call('DELETE', `/purchases/${id}/lines/${ring.id}`)).status).toBe(409);
+    expect((await productNow(ring.id)).quantity).toBe(2);
+    expect(
+      (await call('PATCH', `/purchases/${id}/lines/${ring.id}`, { quantity: 5 })).body.lines[0]
+        .quantity,
+    ).toBe(5);
+    expect((await productNow(ring.id)).quantity).toBe(1);
+
+    const header = await call('PATCH', `/purchases/${id}`, {
+      manufacturerId: other.id,
+      reference: 'FR-23015',
+      date: '2026-11-30',
+    });
+    expect(header.body).toMatchObject({
+      manufacturerName: 'Abalorios Este',
+      reference: 'FR-23015',
+      date: '2026-11-30',
+    });
+    const cleared = await call('PATCH', `/purchases/${id}`, { reference: null });
+    expect(cleared.body.reference).toBeUndefined();
+
+    const closed = await call('PATCH', `/purchases/${id}`, { status: 'closed' });
+    expect(closed.body.status).toBe('closed');
+    expect((await call('PATCH', `/purchases/${id}/lines/${ring.id}`, { quantity: 6 })).status).toBe(
+      409,
+    );
+    await call('PATCH', `/purchases/${id}`, { status: 'open' });
+    await call('PATCH', `/stock/products/${ring.id}`, { quantity: 20 });
+    expect((await call('DELETE', `/purchases/${id}/lines/${ring.id}`)).status).toBe(200);
+    expect((await productNow(ring.id)).quantity).toBe(15);
+
+    const read = await call('GET', `/purchases/${id}`);
+    expect(read.body).toMatchObject({ id, status: 'open', lines: [], totalCents: 0 });
+    expect((await call('GET', `/purchases/${'c'.repeat(24)}`)).status).toBe(404);
   });
 
   it('copies reference and VAT rate onto ticket lines and makes a ticket out to a customer', async () => {

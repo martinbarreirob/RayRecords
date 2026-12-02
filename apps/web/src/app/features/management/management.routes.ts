@@ -32,9 +32,21 @@ export const MANAGEMENT_ROUTES: Routes = [
     providers: [providePrimeNgTheme()],
   },
   {
+    path: 'tickets/formato',
+    title: 'Formato de ticket · Gestión · RayRecords',
+    loadComponent: () => import('./tickets/ticket-format-page').then((m) => m.TicketFormatPage),
+    providers: [providePrimeNgTheme()],
+  },
+  {
     path: 'compras',
     title: 'Compras · Gestión · RayRecords',
     loadComponent: () => import('./purchases/purchases-page').then((m) => m.PurchasesPage),
+    providers: [providePrimeNgTheme()],
+  },
+  {
+    path: 'compras/:id',
+    title: 'Compra · Gestión · RayRecords',
+    loadComponent: () => import('./purchases/purchase-page').then((m) => m.PurchasePage),
     providers: [providePrimeNgTheme()],
   },
   {

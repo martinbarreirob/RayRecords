@@ -12,6 +12,7 @@ function manufacturer(id: number, overrides: Partial<Manufacturer>): Manufacture
   return {
     id: String(id).padStart(24, '0'),
     name: 'Proveedor',
+    purchaseCount: 0,
     createdAt: '2026-11-01T00:00:00.000Z',
     updatedAt: '2026-11-01T00:00:00.000Z',
     ...overrides,
@@ -162,7 +163,7 @@ describe('ManufacturersPage', () => {
     expect(el(fixture).querySelector('.alert[role="alert"]')).not.toBeNull();
   });
 
-  it('creates a manufacturer from the dialog, leaving the empty fields out', async () => {
+  it('creates a manufacturer from the dialog with its colours, leaving the empty fields out', async () => {
     const created = manufacturer(3, { name: 'Casa Gómez', phone: '981 000 000' });
     const { fixture, api } = setup({ createManufacturer: vi.fn(() => of(created)) });
     expect(dialog()).toBeNull();
@@ -171,11 +172,17 @@ describe('ManufacturersPage', () => {
 
     fill(fixture, 'manufacturer-name', '  Casa Gómez ');
     fill(fixture, 'manufacturer-phone', '981 000 000');
+    // Its initials show on the colour pair picked.
+    expect(dialog()?.querySelector('app-supplier-avatar')?.textContent?.trim()).toBe('CG');
+    dialog()!.querySelector<HTMLButtonElement>('[aria-label="Combinación 3"]')!.click();
+    fixture.detectChanges();
     submit(fixture);
 
     expect(api.createManufacturer).toHaveBeenCalledWith({
       name: 'Casa Gómez',
       phone: '981 000 000',
+      color: '#e8effc',
+      textColor: '#1d4fb8',
     });
     expect(names(fixture)).toEqual(['Acme', 'Beta', 'Casa Gómez']);
   });
@@ -207,6 +214,8 @@ describe('ManufacturersPage', () => {
       email: 'pedidos@acme.example',
       taxId: 'B12345678',
       notes: null,
+      color: '#ededed',
+      textColor: '#2b2b2b',
     });
     expect(names(fixture)).toEqual(['Acme Norte', 'Beta']);
   });
