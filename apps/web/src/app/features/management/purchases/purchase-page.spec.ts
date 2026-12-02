@@ -130,7 +130,13 @@ describe('PurchasePage', () => {
         ),
       ),
       createProduct: vi.fn((input: CreateProduct) =>
-        of(product(9, { name: input.name, manufacturerId: input.manufacturerId ?? null })),
+        of(
+          product(9, {
+            name: input.name,
+            ...(input.sku && { sku: input.sku }),
+            manufacturerId: input.manufacturerId ?? null,
+          }),
+        ),
       ),
       deletePurchase: vi.fn(() => of(undefined)),
       createManufacturer: vi.fn(),
@@ -278,8 +284,17 @@ describe('PurchasePage', () => {
     expect(text(create)).toBe('Crear el producto «Broche dorado»');
     create.click();
     await settle(fixture);
+    // Nothing is created yet: the name waits beside its reference, which takes the cursor.
+    expect(api.createProduct).not.toHaveBeenCalled();
+    expect(byId('purchase-new-name').value).toBe('Broche dorado');
+    expect(document.activeElement).toBe(byId('purchase-new-sku'));
+
+    byId('purchase-new-sku').value = ' BR-01 ';
+    el(fixture).querySelector('form.new-product')!.dispatchEvent(new Event('submit'));
+    await settle(fixture);
     expect(api.createProduct).toHaveBeenCalledWith({
       name: 'Broche dorado',
+      sku: 'BR-01',
       manufacturerId: BIJUSOL.id,
     });
     expect(api.addPurchaseLine).toHaveBeenCalledWith(
@@ -287,6 +302,46 @@ describe('PurchasePage', () => {
       expect.objectContaining({ productId: product(9, {}).id, quantity: 1 }),
     );
     expect(text(el(fixture).querySelector('tbody .badge'))).toBe('Nuevo');
+    expect(el(fixture).querySelector('form.new-product')).toBeNull();
+    expect(byId('purchase-add')).not.toBeNull();
+  });
+
+  it('creates a new product without a reference, with the name as corrected', async () => {
+    const { fixture, api } = setup(purchase([]));
+    await search(fixture, 'broche');
+    [...el(fixture).querySelectorAll<HTMLElement>('.suggestions li')].at(-1)!.click();
+    await settle(fixture);
+    byId('purchase-new-name').value = 'Broche plateado';
+    el(fixture).querySelector('form.new-product')!.dispatchEvent(new Event('submit'));
+    await settle(fixture);
+    expect(api.createProduct).toHaveBeenCalledWith({
+      name: 'Broche plateado',
+      manufacturerId: BIJUSOL.id,
+    });
+  });
+
+  it('does not create a new product without a name', async () => {
+    const { fixture, api } = setup(purchase([]));
+    await search(fixture, 'broche');
+    [...el(fixture).querySelectorAll<HTMLElement>('.suggestions li')].at(-1)!.click();
+    await settle(fixture);
+    byId('purchase-new-name').value = '  ';
+    el(fixture).querySelector('form.new-product')!.dispatchEvent(new Event('submit'));
+    await settle(fixture);
+    expect(api.createProduct).not.toHaveBeenCalled();
+    expect(text(el(fixture).querySelector('.alert'))).toContain('nombre del producto nuevo');
+  });
+
+  it('goes back to the search with the name when the new product is cancelled', async () => {
+    const { fixture, api } = setup(purchase([]));
+    await search(fixture, 'Broche dorado');
+    [...el(fixture).querySelectorAll<HTMLElement>('.suggestions li')].at(-1)!.click();
+    await settle(fixture);
+    press('purchase-new-sku', 'Escape');
+    await settle(fixture);
+    expect(el(fixture).querySelector('form.new-product')).toBeNull();
+    expect(byId('purchase-add').value).toBe('Broche dorado');
+    expect(api.createProduct).not.toHaveBeenCalled();
   });
 
   it('removes a line', async () => {

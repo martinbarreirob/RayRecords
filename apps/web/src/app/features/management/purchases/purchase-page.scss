@@ -306,6 +306,26 @@
   }
 }
 
+/* A new product: its name and its reference side by side, then the buttons. */
+.new-product {
+  margin: 0;
+  background: var(--accent-soft);
+
+  .new-name {
+    flex: 2 1 12rem;
+    min-width: 0;
+  }
+
+  .new-sku {
+    flex: 1 1 8rem;
+    min-width: 0;
+  }
+
+  .btn {
+    flex: none;
+  }
+}
+
 .suggestions {
   position: absolute;
   z-index: 5;
@@ -389,6 +409,28 @@
   .actions .btn {
     flex: 1 1 0;
     justify-content: center;
+  }
+
+  /* On a phone the two fields take a row each, the buttons the last one. */
+  .new-product {
+    flex-wrap: wrap;
+
+    .add-icon {
+      display: none;
+    }
+
+    .new-name,
+    .new-sku {
+      flex-basis: 100%;
+    }
+
+    .btn.primary {
+      flex: 1 1 auto;
+    }
+
+    .btn.icon {
+      width: var(--touch-target);
+    }
   }
 
   .hint {

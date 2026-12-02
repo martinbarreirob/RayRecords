@@ -282,7 +282,48 @@ type Suggestion = { kind: 'product'; product: Product } | { kind: 'create'; name
               </table>
             </div>
 
-            @if (open()) {
+            @if (open() && draft(); as d) {
+              <!-- A product that is not in the stock yet: its name and, if known, its reference. -->
+              <form
+                class="add new-product"
+                aria-label="Producto nuevo"
+                (submit)="$event.preventDefault(); createDraft(newName, newSku)"
+              >
+                <app-icon class="add-icon" name="plus" />
+                <input
+                  #newName
+                  id="purchase-new-name"
+                  class="input new-name"
+                  type="text"
+                  autocomplete="off"
+                  maxlength="120"
+                  aria-label="Nombre del producto nuevo"
+                  [value]="d.name"
+                  (keydown.escape)="cancelDraft()"
+                />
+                <input
+                  #newSku
+                  id="purchase-new-sku"
+                  class="input new-sku"
+                  type="text"
+                  autocomplete="off"
+                  maxlength="40"
+                  placeholder="Referencia (opcional)"
+                  aria-label="Referencia del producto nuevo"
+                  (keydown.escape)="cancelDraft()"
+                />
+                <button type="submit" class="btn sm primary">Crear y añadir</button>
+                <button
+                  type="button"
+                  class="btn sm ghost icon"
+                  aria-label="Cancelar el producto nuevo"
+                  title="Cancelar"
+                  (click)="cancelDraft()"
+                >
+                  <app-icon name="x" />
+                </button>
+              </form>
+            } @else if (open()) {
               <div class="add">
                 <app-icon class="add-icon" name="plus" />
                 <label class="sr-only" for="purchase-add">Añadir producto</label>
@@ -395,6 +436,9 @@ export class PurchasePage {
   protected readonly query = signal('');
   protected readonly searching = signal(false);
   protected readonly active = signal(0);
+  /** A new product being named before it is created: the name typed in the search, to finish. */
+  protected readonly draft = signal<{ name: string } | null>(null);
+  private creating = false;
 
   protected readonly open = computed(() => this.purchase()?.status === 'open');
   /** Name and reference, the cells, the line total and, while open, the remove button. */
@@ -657,28 +701,74 @@ export class PurchasePage {
   }
 
   /**
-   * Puts a product on the purchase, one unit at the cost the stock has for it, and leaves the
-   * cursor on its quantity. A new one is created first, bought from this manufacturer.
+   * A product of the stock goes on the purchase at once. A new one is first given its reference:
+   * the cursor moves to it, with the name typed still editable beside it.
    */
-  protected async choose(item: Suggestion): Promise<void> {
-    const purchase = this.purchase();
-    if (!purchase) return;
+  protected choose(item: Suggestion): void {
+    if (!this.purchase()) return;
     this.query.set('');
     this.active.set(0);
-    let product: Product;
     if (item.kind === 'product') {
-      product = item.product;
-    } else {
-      try {
-        product = await firstValueFrom(
-          this.api.createProduct({ name: item.name, manufacturerId: purchase.manufacturerId }),
-        );
-      } catch (error) {
-        this.error.set(apiErrorMessage(error));
-        return;
-      }
-      this.created.update((ids) => new Set([...ids, product.id]));
+      void this.addProduct(item.product);
+      return;
     }
+    this.searching.set(false);
+    this.draft.set({ name: item.name });
+    afterNextRender(() => document.getElementById('purchase-new-sku')?.focus(), {
+      injector: this.injector,
+    });
+  }
+
+  /** Back to the search, with the name that was being created in it. */
+  protected cancelDraft(): void {
+    const draft = this.draft();
+    if (!draft) return;
+    this.draft.set(null);
+    this.query.set(draft.name);
+    afterNextRender(() => document.getElementById('purchase-add')?.focus(), {
+      injector: this.injector,
+    });
+  }
+
+  /** Creates the new product, bought from this manufacturer, and puts it on the purchase. */
+  protected async createDraft(name: HTMLInputElement, sku: HTMLInputElement): Promise<void> {
+    const purchase = this.purchase();
+    if (!purchase || this.creating) return;
+    const productName = name.value.trim();
+    if (!productName) {
+      this.error.set('Escribe el nombre del producto nuevo.');
+      name.focus();
+      return;
+    }
+    const reference = sku.value.trim();
+    this.creating = true;
+    let product: Product;
+    try {
+      product = await firstValueFrom(
+        this.api.createProduct({
+          name: productName,
+          ...(reference && { sku: reference }),
+          manufacturerId: purchase.manufacturerId,
+        }),
+      );
+    } catch (error) {
+      this.error.set(apiErrorMessage(error));
+      return;
+    } finally {
+      this.creating = false;
+    }
+    this.draft.set(null);
+    this.created.update((ids) => new Set([...ids, product.id]));
+    await this.addProduct(product);
+  }
+
+  /**
+   * Puts a product on the purchase, one unit at the cost the stock has for it, and leaves the
+   * cursor on its quantity.
+   */
+  private async addProduct(product: Product): Promise<void> {
+    const purchase = this.purchase();
+    if (!purchase) return;
     const added = await this.sendLines(() =>
       this.api.addPurchaseLine(purchase.id, {
         productId: product.id,
