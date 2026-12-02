@@ -18,18 +18,23 @@ export interface PurchaseRow extends Purchase {
   units: number;
   /** "18 nov 2026" */
   when: string;
+  /** "18 de noviembre de 2026", for the head of the purchase shown. */
+  longWhen: string;
   /** The provider's name, or "Sin proveedor". */
   provider: string;
 }
 
-/** "18 nov 2026" for a `YYYY-MM-DD` day; the text itself when it is not one. */
-function formatPurchaseDate(date: string): string {
+/**
+ * "18 nov 2026" for a `YYYY-MM-DD` day, or "18 de noviembre de 2026" with `long`; the text itself
+ * when it is not one.
+ */
+function formatPurchaseDate(date: string, long = false): string {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
   if (!match) return date;
   const [, year, month, day] = match;
   return new Intl.DateTimeFormat('es-ES', {
     day: 'numeric',
-    month: 'short',
+    month: long ? 'long' : 'short',
     year: 'numeric',
     timeZone: 'UTC',
   })
@@ -42,6 +47,7 @@ export function toPurchaseRows(purchases: readonly Purchase[]): PurchaseRow[] {
     ...purchase,
     units: purchaseUnits(purchase),
     when: formatPurchaseDate(purchase.date),
+    longWhen: formatPurchaseDate(purchase.date, true),
     provider: purchase.manufacturerName.trim() || NO_MANUFACTURER,
   }));
 }

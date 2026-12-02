@@ -90,6 +90,7 @@ describe('toPurchaseRows', () => {
     const rows = toPurchaseRows(purchases);
     expect(rows.map((row) => row.units)).toEqual([4, 26, 10]);
     expect(rows[0]!.when).toBe('18 nov 2026');
+    expect(rows[0]!.longWhen).toBe('18 de noviembre de 2026');
     expect(rows.map((row) => row.provider)).toEqual(['Acme', 'Sin proveedor', 'Panadería Íñigo']);
   });
 
@@ -100,6 +101,7 @@ describe('toPurchaseRows', () => {
     ]);
     expect(newYear!.when).toBe('1 ene 2026');
     expect(odd!.when).toBe('ayer');
+    expect(odd!.longWhen).toBe('ayer');
   });
 });
 

@@ -22,6 +22,7 @@ import { formatCents, formatUnits } from '../../../core/format';
 import { AddButton } from '../../../core/ui/add-button';
 import { BottomSheet } from '../../../core/ui/bottom-sheet';
 import { DateField } from '../../../core/ui/date-field';
+import { FitViewport } from '../../../core/ui/fit-viewport';
 import { Icon } from '../../../core/ui/icon';
 import { PageHeader } from '../../../core/ui/page-header';
 import { injectIsPhone } from '../../../core/ui/viewport';
@@ -65,6 +66,7 @@ import { SupplierPicker } from './supplier-picker';
     AddButton,
     PageHeader,
     DateField,
+    FitViewport,
     SelectModule,
     ConfirmDialogModule,
     RouterLink,
@@ -189,7 +191,7 @@ import { SupplierPicker } from './supplier-picker';
       }
     </section>
 
-    <div class="layout">
+    <div class="layout" appFitViewport>
       <section class="list" aria-label="Lista de compras" [attr.aria-busy]="loading()">
         @if (loading() && !rows().length) {
           <p class="sr-only" role="status">Cargando compras…</p>
@@ -199,43 +201,45 @@ import { SupplierPicker } from './supplier-picker';
             }
           </ul>
         } @else if (visible().length) {
-          <table class="table">
-            <thead>
-              <tr>
-                <th scope="col">N.º</th>
-                <th scope="col">Fecha</th>
-                <th scope="col">Proveedor</th>
-                <th scope="col" class="num c-units">Artículos</th>
-                <th scope="col" class="num">Total con IVA</th>
-              </tr>
-            </thead>
-            <tbody>
-              @for (row of visible(); track row.id) {
-                <tr [class.selected]="row.id === selected()?.id" (click)="select(row)">
-                  <td>
-                    <button
-                      type="button"
-                      class="open"
-                      [attr.aria-pressed]="row.id === selected()?.id"
-                      [attr.aria-label]="'Ver la compra número ' + row.number"
-                      (click)="select(row); $event.stopPropagation()"
-                    >
-                      #{{ row.number }}
-                    </button>
-                    @if (row.status === 'open') {
-                      <span class="badge warning">Abierta</span>
-                    }
-                  </td>
-                  <td class="c-when">{{ row.when }}</td>
-                  <td class="c-provider" [class.muted]="!row.manufacturerName">
-                    {{ row.provider }}
-                  </td>
-                  <td class="num c-units">{{ count(row.units) }}</td>
-                  <td class="num c-total">{{ money(row.totalCents) }}</td>
+          <div class="table-scroll">
+            <table class="table">
+              <thead>
+                <tr>
+                  <th scope="col">N.º</th>
+                  <th scope="col">Fecha</th>
+                  <th scope="col">Proveedor</th>
+                  <th scope="col" class="num c-units">Artículos</th>
+                  <th scope="col" class="num">Total con IVA</th>
                 </tr>
-              }
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                @for (row of visible(); track row.id) {
+                  <tr [class.selected]="row.id === selected()?.id" (click)="select(row)">
+                    <td>
+                      <button
+                        type="button"
+                        class="open"
+                        [attr.aria-pressed]="row.id === selected()?.id"
+                        [attr.aria-label]="'Ver la compra número ' + row.number"
+                        (click)="select(row); $event.stopPropagation()"
+                      >
+                        #{{ row.number }}
+                      </button>
+                      @if (row.status === 'open') {
+                        <span class="badge warning">Abierta</span>
+                      }
+                    </td>
+                    <td class="c-when">{{ row.when }}</td>
+                    <td class="c-provider" [class.muted]="!row.manufacturerName">
+                      {{ row.provider }}
+                    </td>
+                    <td class="num c-units">{{ count(row.units) }}</td>
+                    <td class="num c-total">{{ money(row.totalCents) }}</td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
           @if (capped()) {
             <p class="capped muted">Se muestran las {{ limit }} compras más recientes.</p>
           }
@@ -291,22 +295,36 @@ import { SupplierPicker } from './supplier-picker';
       } @else {
         <aside class="detail" aria-live="polite" aria-label="Compra seleccionada">
           @if (selected(); as purchase) {
+            <!-- The buttons always share the top row with the number: the title gives way. -->
             <header class="detail-head">
-              <h2>Compra n.º {{ purchase.number }}</h2>
-              <span class="muted">{{ purchase.when }}</span>
-              @if (purchase.status === 'open') {
-                <span class="badge warning">Abierta</span>
-              }
-              <ng-container
-                *ngTemplateOutlet="
-                  openLink;
-                  context: { $implicit: purchase, css: 'btn sm open-link' }
-                "
-              />
-              <button type="button" class="btn sm danger annul" (click)="annul(purchase)">
-                <app-icon name="trash" />
-                Anular compra
-              </button>
+              <span class="head-title">
+                <h2>Compra n.º {{ purchase.number }}</h2>
+                <span class="muted">{{ purchase.longWhen }}</span>
+                @if (purchase.status === 'open') {
+                  <span class="badge warning">Abierta</span>
+                }
+              </span>
+              <span class="head-actions">
+                <a
+                  class="btn sm open-link"
+                  [routerLink]="['/gestion/compras', purchase.id]"
+                  [attr.title]="
+                    purchase.status === 'open' ? 'Seguir con la compra' : 'Editar la compra'
+                  "
+                >
+                  <app-icon name="pencil" />
+                  Editar
+                </a>
+                <button
+                  type="button"
+                  class="btn sm icon danger annul"
+                  aria-label="Anular compra"
+                  title="Anular compra"
+                  (click)="annul(purchase)"
+                >
+                  <app-icon name="trash" />
+                </button>
+              </span>
             </header>
             <ng-container *ngTemplateOutlet="detail; context: { $implicit: purchase }" />
           } @else if (!loading()) {

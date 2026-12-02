@@ -8,6 +8,8 @@
   --date-width: 170px;
   --detail-min: 320px;
   --provider-width: 240px;
+  /* Height of the header row of the list; its scrollbar starts below it. */
+  --thead-height: 36px;
 }
 
 .alert {
@@ -95,11 +97,52 @@
 }
 
 .list {
+  display: flex;
+  flex-direction: column;
   min-width: 0;
   overflow: hidden;
   border: 1px solid var(--line);
   border-radius: var(--radius-lg);
   background: var(--surface);
+}
+
+.table-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+/*
+ * From a tablet up the screen fits the window: the list scrolls inside its own box and the chosen
+ * purchase takes the whole height left under the toolbar.
+ */
+@include bp.from(tablet) {
+  .layout {
+    height: max(20rem, calc(100dvh - var(--fit-top, 0px) - var(--page-pad-bottom)));
+  }
+
+  .list {
+    max-height: 100%;
+    align-self: start;
+  }
+
+  /* A fixed height, so the scrollbar can start under it: it runs along the rows only. */
+  .table thead th {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    height: var(--thead-height);
+    background: var(--surface);
+  }
+
+  .table-scroll::-webkit-scrollbar-track {
+    margin-top: var(--thead-height);
+  }
+
+  .detail {
+    height: 100%;
+  }
 }
 
 .list > .empty {
@@ -172,16 +215,12 @@
 }
 
 /*
- * The detail stays in view while the list scrolls and never grows past the window (less the page
- * header and the toolbar): the head and the totals stay put and the lines scroll between them, so
- * a purchase with many products still shows its total.
+ * The detail fills the height of the layout: the head and the totals stay put and the lines
+ * scroll between them, so a purchase with many products still shows its total.
  */
 .detail {
-  position: sticky;
-  top: var(--space-4);
   display: flex;
   flex-direction: column;
-  max-height: calc(100dvh - 20rem);
   min-width: 0;
   overflow: hidden;
   border: 1px solid var(--line);
@@ -192,10 +231,8 @@
 .detail-head {
   flex: none;
   display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: var(--space-1) var(--space-3);
+  align-items: center;
+  gap: var(--space-3);
   padding: var(--space-4);
   border-bottom: 1px dashed var(--line-strong);
 
@@ -203,9 +240,28 @@
     font-size: var(--text-sm);
   }
 
-  /* The buttons take the end of the head. */
+  h2 {
+    margin: 0;
+  }
+}
+
+/* The number, the date and the state; they wrap among themselves, never under the buttons. */
+.head-title {
+  flex: 1 1 auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--space-2);
+  min-width: 0;
+}
+
+/* Edit and annul, always together at the end of the top row. */
+.head-actions {
+  flex: none;
+  display: flex;
+  gap: var(--space-3);
+
   .open-link {
-    margin-left: auto;
     text-decoration: none;
   }
 }

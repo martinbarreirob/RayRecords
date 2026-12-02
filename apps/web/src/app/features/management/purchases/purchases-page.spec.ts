@@ -331,12 +331,21 @@ describe('PurchasesPage', () => {
       const badges = [...el(fixture).querySelectorAll('tbody .badge')].map((node) => text(node));
       expect(badges).toEqual(['Abierta']);
       const link = el(fixture).querySelector<HTMLAnchorElement>('.detail .open-link')!;
-      expect(text(link)).toBe('Seguir con la compra');
+      expect(text(link)).toBe('Editar');
+      expect(link.title).toBe('Seguir con la compra');
       expect(link.getAttribute('href')).toBe('/gestion/compras/' + open.id);
+      // Annulling is an icon alone, on the same top row.
+      const annul = el(fixture).querySelector<HTMLButtonElement>(
+        '.detail-head .head-actions .annul',
+      )!;
+      expect(text(annul)).toBe('');
+      expect(annul.getAttribute('aria-label')).toBe('Anular compra');
 
       el(fixture).querySelectorAll<HTMLButtonElement>('.open')[1]!.click();
       fixture.detectChanges();
-      expect(text(el(fixture).querySelector('.detail .open-link'))).toBe('Abrir compra');
+      expect(el(fixture).querySelector<HTMLAnchorElement>('.detail .open-link')!.title).toBe(
+        'Editar la compra',
+      );
     });
   });
 
