@@ -88,7 +88,8 @@
 
 /*
  * The space the table gets: what is left under the toolbar and over the bottom pager. Its height
- * is what the page size is measured from, and it never goes under the header and five rows.
+ * is what the page size is measured from, and it never goes under the header and five rows
+ * (`MIN_ROWS` in the page): below that the page scrolls instead of cutting a row.
  */
 .table-area {
   display: flex;
@@ -135,9 +136,13 @@
   display: none;
 }
 
-/* Table */
+/*
+ * Table. The card is as tall as its rows, and the page holds as many whole rows as fit the area:
+ * no row is cut and no blank band is left under the last one. With nothing to list it takes the
+ * whole area and the message sits in the middle of it.
+ */
 .table-card {
-  flex: 1 1 0;
+  flex: 0 1 auto;
   min-height: 0;
   overflow: hidden;
   border: 1px solid var(--line);
@@ -245,18 +250,47 @@
   padding: var(--space-5);
   color: var(--muted);
   text-align: center;
+  vertical-align: middle;
   font-size: var(--text-sm);
 
   strong {
     display: block;
     margin-bottom: var(--space-1);
     color: var(--text);
+    font-size: var(--text-base);
     font-weight: 500;
   }
 
   .btn {
     margin-left: var(--space-2);
   }
+
+  /* An action written as part of the sentence. */
+  .link {
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--text);
+    font: inherit;
+    font-weight: 500;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+    cursor: pointer;
+
+    &:hover {
+      color: var(--accent);
+    }
+  }
+}
+
+/* The empty message is not a row of data: it does not light up under the pointer. */
+:host ::ng-deep .p-datatable-hoverable .p-datatable-tbody > tr.empty-row:hover {
+  background: var(--p-datatable-row-background);
+}
+
+/* A row opens its product. */
+:host ::ng-deep .p-datatable-tbody > tr.st-row:not(.skel-in) {
+  cursor: pointer;
 }
 
 /* Loading skeleton: ghost rows use the same cells, so they have the same size. */

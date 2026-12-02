@@ -48,6 +48,8 @@ import type { SheetState } from '../../../core/ui/bottom-sheet';
 /** Used until the real heights can be measured (first paint). */
 const ROW_FALLBACK = 41;
 const CARD_BORDER = 2;
+/** Fewest rows the desktop table pages by; `.table-area` keeps room for them (see the styles). */
+const MIN_ROWS = 5;
 /** Rows per page on a phone, where the page scrolls instead of fitting the window. */
 const MOBILE_PAGE_SIZE = 8;
 import {
@@ -66,6 +68,8 @@ import {
 } from './stock-logic';
 import { Icon } from '../../../core/ui/icon';
 import { injectIsPhone } from '../../../core/ui/viewport';
+import { byName } from '../../../core/text';
+import { withManufacturer } from '../manufacturers/manufacturers-logic';
 
 /**
  * The whole stock in one table, with a search box and a folding filter panel. Products are added
@@ -154,19 +158,22 @@ import { injectIsPhone } from '../../../core/ui/viewport';
             />
           </div>
           @if (manufacturers().length) {
-            <label class="field">
-              <span>Proveedor</span>
-              <select
-                class="select"
+            <div class="field">
+              <span id="stock-filter-manufacturer">Proveedor</span>
+              <p-select
+                [options]="manufacturerOptions()"
+                optionLabel="name"
+                optionValue="id"
                 [ngModel]="manufacturer()"
                 (ngModelChange)="setManufacturer($event)"
-              >
-                <option value="all">Todos</option>
-                @for (maker of manufacturers(); track maker.id) {
-                  <option [value]="maker.id">{{ maker.name }}</option>
-                }
-              </select>
-            </label>
+                [filter]="manufacturerOptions().length > 8"
+                filterBy="name"
+                filterPlaceholder="Buscar proveedor"
+                ariaLabelledBy="stock-filter-manufacturer"
+                appendTo="body"
+                styleClass="w-full"
+              />
+            </div>
           }
           <div class="field">
             <span id="stock-filter-level">Estado</span>
@@ -208,6 +215,7 @@ import { injectIsPhone } from '../../../core/ui/viewport';
     <div #area class="table-area">
       <div
         class="table-card"
+        [class.is-empty]="isEmpty()"
         [class.is-refreshing]="loading() && rows().length > 0"
         [attr.aria-busy]="loading()"
       >
@@ -257,8 +265,8 @@ import { injectIsPhone } from '../../../core/ui/viewport';
               class="st-row"
               [attr.role]="phone() ? 'button' : null"
               [attr.tabindex]="phone() ? 0 : null"
-              (click)="onRowClick(row)"
-              (keydown.enter)="onRowClick(row)"
+              (click)="onRowClick(row, $event)"
+              (keydown.enter)="onRowClick(row, $event)"
             >
               <td class="c-name">
                 <span class="name" [title]="row.notes ?? row.name">{{ row.name }}</span>
@@ -319,7 +327,7 @@ import { injectIsPhone } from '../../../core/ui/viewport';
           <ng-template #emptymessage>
             @if (loading()) {
               <tr class="ghost-status">
-                <td colspan="7"><span class="sr-only" role="status">Cargando el stock…</span></td>
+                <td colspan="9"><span class="sr-only" role="status">Cargando el stock…</span></td>
               </tr>
               @for (width of ghostRows; track $index) {
                 <tr class="st-row skel-in" aria-hidden="true">
@@ -341,14 +349,19 @@ import { injectIsPhone } from '../../../core/ui/viewport';
                 </tr>
               }
             } @else {
-              <tr>
-                <td colspan="7" class="empty-cell">
+              <tr class="empty-row">
+                <td colspan="9" class="empty-cell" [style.height.px]="emptyHeight()">
                   @if (rows().length === 0) {
                     <strong>Todavía no hay productos.</strong>
-                    Añade el primero con «Nuevo producto».
+                    <span>
+                      Añade el primero con
+                      <button type="button" class="link" (click)="openCreate()">
+                        Nuevo producto</button
+                      >.
+                    </span>
                   } @else {
                     <strong>Ningún producto coincide.</strong>
-                    Prueba con otra búsqueda o cambia los filtros.
+                    <span>Prueba con otra búsqueda o cambia los filtros.</span>
                     <button type="button" class="btn sm" (click)="clearFilters()">
                       Quitar filtros
                     </button>
@@ -383,8 +396,10 @@ import { injectIsPhone } from '../../../core/ui/viewport';
       [product]="editing()"
       [categories]="categories()"
       [manufacturers]="manufacturers()"
+      [vatRates]="vatRates()"
       (saved)="onSaved($event)"
       (categoryCreated)="onCategoryCreated($event)"
+      (manufacturerCreated)="onManufacturerCreated($event)"
       (closed)="editorOpen.set(false)"
     />
     <app-categories-dialog
@@ -402,9 +417,11 @@ import { injectIsPhone } from '../../../core/ui/viewport';
         [row]="sheetRow()"
         [categories]="categories()"
         [manufacturers]="manufacturers()"
+        [vatRates]="vatRates()"
         [resetOn]="sheetKey()"
         (saved)="onSaved($event)"
         (categoryCreated)="onCategoryCreated($event)"
+        (manufacturerCreated)="onManufacturerCreated($event)"
         (removed)="remove($event)"
       />
     }
@@ -478,6 +495,8 @@ export class StockPage {
   // Paging
   /** Rows per page: as many as fit the window (see `fit`), so the screen never scrolls. */
   protected readonly pageSize = signal(DEFAULT_PAGE_SIZE);
+  /** Height the empty message takes, so it fills the table area; `null` lets it be as tall as its text. */
+  protected readonly emptyHeight = signal<number | null>(null);
   private readonly area = viewChild<ElementRef<HTMLElement>>('area');
   protected readonly first = signal(0);
 
@@ -505,6 +524,17 @@ export class StockPage {
     manufacturer: this.manufacturer(),
   }));
   protected readonly visible = computed(() => filterProducts(this.rows(), this.filters()));
+  /** Nothing to list (and not because it is still loading): the card shows the empty message. */
+  protected readonly isEmpty = computed(() => !this.loading() && this.visible().length === 0);
+  /** The VAT rates the stock already uses, for the product form to offer. */
+  protected readonly vatRates = computed(() => [
+    ...new Set(this.products().map(({ vatRate }) => vatRate)),
+  ]);
+  /** The manufacturer filter: everyone first, then each one. */
+  protected readonly manufacturerOptions = computed(() => [
+    { id: 'all', name: 'Todos' },
+    ...this.manufacturers(),
+  ]);
   protected readonly counts = computed(() => productCounts(this.products()));
   protected readonly filterCount = computed(() => activeFilterCount(this.filters()));
 
@@ -570,21 +600,27 @@ export class StockPage {
   }
 
   /**
-   * Sets the rows per page to as many as fit in the space the table area has: its height minus the
-   * header row, over the height of a row (never under `MIN_PAGE_SIZE`). The card then takes the
-   * height of its rows, so with fewer products than fit it is just shorter. On a phone the page
-   * scrolls, so a fixed `MOBILE_PAGE_SIZE` is used.
+   * Sets the rows per page to as many whole rows as fit in the space the table area has: its
+   * height minus the header row, over the height of a row (never under `MIN_ROWS`, which the area
+   * always has room for). The card is as tall as its rows, so no row is ever cut and no blank
+   * band is left inside it; only the empty message is stretched to fill the area. On a phone the
+   * page scrolls, so a fixed `MOBILE_PAGE_SIZE` is used.
    */
   private fit(): void {
     const area = this.area()?.nativeElement;
     if (!area) return;
     // Phones let the page scroll; only the desktop table is fitted to the window.
-    if (this.phone()) return this.setPageSize(MOBILE_PAGE_SIZE);
+    if (this.phone()) {
+      this.emptyHeight.set(null);
+      return this.setPageSize(MOBILE_PAGE_SIZE);
+    }
     const height = (selector: string): number =>
       area.querySelector(selector)?.getBoundingClientRect().height ?? 0;
     const available = area.clientHeight - height('.p-datatable-thead') - CARD_BORDER;
-    const size = fitPageSize(available, height('tr.st-row') || ROW_FALLBACK);
-    this.setPageSize(size);
+    this.emptyHeight.set(available > 0 ? Math.floor(available) : null);
+    // Ghost rows are shorter than real ones: only a real row tells how many fit.
+    const row = height('tr.st-row:not(.skel-in)') || ROW_FALLBACK;
+    this.setPageSize(fitPageSize(available, row, MIN_ROWS));
   }
 
   private setPageSize(size: number): void {
@@ -699,9 +735,13 @@ export class StockPage {
     this.editorOpen.set(true);
   }
 
-  /** Phone: a tap on a row shows its product in the sheet. */
-  protected onRowClick(row: ProductRow): void {
-    if (!this.phone()) return;
+  /**
+   * A click anywhere on a row opens its product: the editor on a desktop, the sheet on a phone.
+   * The options button of the row keeps its own click.
+   */
+  protected onRowClick(row: ProductRow, event?: Event): void {
+    if (event?.target instanceof Element && event.target.closest('.c-actions')) return;
+    if (!this.phone()) return this.openEdit(row);
     this.sheetId.set(row.id);
     this.sheetKey.update((key) => key + 1);
     this.sheetState.set('peek');
@@ -712,8 +752,13 @@ export class StockPage {
     this.categories.update((categories) =>
       categories.some(({ id }) => id === category.id)
         ? categories
-        : [...categories, category].sort((a, b) => a.name.localeCompare(b.name, 'es')),
+        : [...categories, category].sort(byName),
     );
+  }
+
+  /** A manufacturer made from the product form joins the list, in its place by name. */
+  protected onManufacturerCreated(manufacturer: Manufacturer): void {
+    this.manufacturers.update((manufacturers) => withManufacturer(manufacturers, manufacturer));
   }
 
   /** Shows the saved product at once, without waiting for a reload. */

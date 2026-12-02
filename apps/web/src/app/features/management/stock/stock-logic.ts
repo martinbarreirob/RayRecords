@@ -9,7 +9,7 @@ import {
   type StockCategory,
   type VatRate,
 } from '@rayrecords/shared';
-import { eurosToCents, formatCents } from '../../../core/format';
+import { centsToField, eurosToCents, formatCents } from '../../../core/format';
 import { normalizeText } from '../../../core/text';
 
 /** How a product stands: sold out, at or under its minimum, or fine. */
@@ -215,8 +215,8 @@ export function draftOf(product: Product): ProductDraft {
     manufacturerId: product.manufacturerId,
     quantity: String(product.quantity),
     minQuantity: product.minQuantity ? String(product.minQuantity) : '',
-    price: product.priceCents ? (product.priceCents / 100).toFixed(2).replace('.', ',') : '',
-    cost: product.costCents ? (product.costCents / 100).toFixed(2).replace('.', ',') : '',
+    price: product.priceCents ? centsToField(product.priceCents) : '',
+    cost: product.costCents ? centsToField(product.costCents) : '',
     vatRate: String(product.vatRate),
     notes: product.notes ?? '',
   };

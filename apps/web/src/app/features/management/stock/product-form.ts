@@ -1,5 +1,8 @@
 import { Component, computed, effect, inject, input, output, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
+import { DialogModule } from 'primeng/dialog';
+import { SelectModule } from 'primeng/select';
+import { EMPTY, tap } from 'rxjs';
 import {
   DEFAULT_VAT_RATE,
   withVat,
@@ -14,7 +17,14 @@ import { readStored, writeStored } from '../../../core/storage';
 import { Icon } from '../../../core/ui/icon';
 import { InfoTip } from '../../../core/ui/info-tip';
 import { prefersNativePickers } from '../../../core/ui/native-pickers';
+import { NumericInput } from '../../../core/ui/numeric-input';
+import {
+  CategoriesDialog,
+  type CategoryOps,
+  type CategoryTexts,
+} from '../../categories/categories-dialog';
 import { CategorySelect, type CategoryOption } from '../../categories/category-select';
+import { ManufacturerDialog } from '../manufacturers/manufacturer-dialog';
 import {
   EMPTY_DRAFT,
   draftOf,
@@ -28,6 +38,11 @@ import {
 } from './stock-logic';
 
 const VAT_RATE_KEY = 'rayrecords.stock.vatRate';
+/** The rates the VAT dropdown always offers; any other one in use, or added, joins them. */
+const USUAL_VAT_RATES: readonly number[] = [0, 4, 10, 21];
+/** The category dialog only creates here: it has nothing to count or to delete. */
+const NO_CATEGORY_TEXTS: CategoryTexts = { count: () => '', deleteEffect: () => '' };
+const NO_COUNTS: ReadonlyMap<string, number> = new Map();
 
 /** The VAT rate of the last product saved in this browser, or the default one. */
 function lastVatRate(): number {
@@ -40,10 +55,23 @@ function lastVatRate(): number {
  * and the phone's bottom sheet, which add their own frame and buttons: the submit button lives
  * outside, tied to this form by its `formId`. It notifies with `saved`; `error`, `saving` and
  * `dirty` are read by the frame for its footer.
+ *
+ * The category, the manufacturer and the VAT rate are dropdowns that open with an entry to make a
+ * new one, in a dialog over the form; `nestedOpen` tells the frame one of them is up.
  */
 @Component({
   selector: 'app-product-form',
-  imports: [FormsModule, CategorySelect, Icon, InfoTip],
+  imports: [
+    FormsModule,
+    DialogModule,
+    SelectModule,
+    CategorySelect,
+    CategoriesDialog,
+    ManufacturerDialog,
+    Icon,
+    InfoTip,
+    NumericInput,
+  ],
   styles: `
     .grid {
       display: grid;
@@ -75,21 +103,20 @@ function lastVatRate(): number {
       color: var(--muted);
     }
 
-    .with-action,
-    .new-category {
+    .vat-form {
       display: flex;
+      flex-direction: column;
+      gap: var(--space-4);
+    }
+
+    .vat-form .alert {
+      margin: 0;
+    }
+
+    .vat-actions {
+      display: flex;
+      justify-content: flex-end;
       gap: var(--space-2);
-    }
-
-    .with-action app-category-select,
-    .new-category .input {
-      flex: 1;
-      min-width: 0;
-    }
-
-    .new-btn {
-      flex: none;
-      padding: 0 var(--space-3);
     }
 
     /* A figure the form works out: it reads as a field but cannot be typed in. */
@@ -115,17 +142,10 @@ function lastVatRate(): number {
       }
 
       .grid .input,
-      .grid .select,
+      .vat-form .input,
+      .vat-actions .btn,
       :host ::ng-deep .p-select {
         min-height: var(--touch-target);
-      }
-
-      .new-category {
-        flex-wrap: wrap;
-      }
-
-      .new-category .input {
-        flex-basis: 100%;
       }
 
       .grid .input,
@@ -188,73 +208,59 @@ function lastVatRate(): number {
           <app-info-tip
             class="start"
             label="Categoría"
-            text="Agrupa los productos para filtrarlos en stock y en ventas. Puedes crear una nueva aquí mismo."
+            text="Agrupa los productos para filtrarlos en stock y en ventas. Puedes crear una nueva desde la propia lista."
           />
         </span>
-        @if (creatingCategory()) {
-          <div class="new-category">
-            <input
-              [id]="fieldId('new-category')"
-              class="input"
-              type="text"
-              autocomplete="off"
-              maxlength="40"
-              placeholder="Nombre de la categoría"
-              aria-label="Nombre de la nueva categoría"
-              [ngModel]="newCategory()"
-              (ngModelChange)="newCategory.set($event)"
-              [ngModelOptions]="{ standalone: true }"
-              (keydown.enter)="createCategory($event)"
-              (keydown.escape)="cancelCategory($event)"
-            />
-            <button
-              type="button"
-              class="btn primary"
-              [disabled]="savingCategory() || !newCategory().trim()"
-              (click)="createCategory($event)"
-            >
-              Crear
-            </button>
-            <button type="button" class="btn" (click)="cancelCategory($event)">Cancelar</button>
-          </div>
-        } @else {
-          <div class="with-action">
-            <app-category-select
-              [options]="categoryOptions()"
-              [value]="draft().categoryId"
-              [showClear]="true"
-              (valueChange)="patch('categoryId', $event)"
-              [ariaLabelledBy]="fieldId('category')"
-            />
-            <button type="button" class="btn new-btn" (click)="startCategory()">
-              <app-icon name="plus" />
-              Nueva
-            </button>
-          </div>
-        }
+        <app-category-select
+          [options]="categoryOptions()"
+          [value]="draft().categoryId"
+          [showClear]="true"
+          createLabel="Crear categoría"
+          (valueChange)="patch('categoryId', $event)"
+          (create)="categoryOpen.set(true)"
+          [ariaLabelledBy]="fieldId('category')"
+        />
       </div>
 
-      <label class="field">
+      <div class="field">
         <span class="label-row">
-          Proveedor
+          <span [id]="fieldId('manufacturer')">Proveedor</span>
           <app-info-tip
             class="end"
             label="Proveedor"
-            text="A quién le compras este producto. Sirve para registrar compras y ver las ventas por proveedor. Se gestionan en Proveedores."
+            text="A quién le compras este producto. Sirve para registrar compras y ver las ventas por proveedor. Puedes añadir uno nuevo desde la propia lista."
           />
         </span>
-        <select
-          class="select"
-          name="manufacturer"
-          [ngModel]="draft().manufacturerId ?? ''"
-          (ngModelChange)="patch('manufacturerId', $event || null)"
+        <p-select
+          #manufacturerSelect
+          [options]="manufacturerOptions()"
+          optionLabel="name"
+          optionValue="id"
+          [ngModel]="draft().manufacturerId"
+          (ngModelChange)="patch('manufacturerId', $event ?? null)"
+          [ngModelOptions]="{ standalone: true }"
+          placeholder="Sin proveedor"
+          [showClear]="true"
+          [filter]="manufacturerOptions().length > 8"
+          filterBy="name"
+          filterPlaceholder="Buscar proveedor"
+          emptyMessage="Todavía no hay proveedores"
+          [ariaLabelledBy]="fieldId('manufacturer')"
+          appendTo="body"
+          styleClass="w-full"
         >
-          <option value="">Sin proveedor</option>
-          @for (manufacturer of manufacturers(); track manufacturer.id) {
-            <option [value]="manufacturer.id">{{ manufacturer.name }}</option>
-          }
-        </select>
-      </label>
+          <ng-template #header>
+            <button
+              type="button"
+              class="select-create"
+              (click)="manufacturerSelect.hide(); manufacturerOpen.set(true)"
+            >
+              <app-icon name="plus" />
+              Nuevo proveedor
+            </button>
+          </ng-template>
+        </p-select>
+      </div>
 
       <label class="field">
         <span class="label-row">
@@ -271,6 +277,7 @@ function lastVatRate(): number {
           type="text"
           name="quantity"
           inputmode="numeric"
+          appNumeric="integer"
           autocomplete="off"
           placeholder="0"
           [attr.aria-invalid]="invalid() === 'quantity' ? 'true' : null"
@@ -293,6 +300,7 @@ function lastVatRate(): number {
           type="text"
           name="minQuantity"
           inputmode="numeric"
+          appNumeric="integer"
           autocomplete="off"
           placeholder="0"
           [attr.aria-invalid]="invalid() === 'minQuantity' ? 'true' : null"
@@ -301,36 +309,43 @@ function lastVatRate(): number {
         />
       </label>
 
-      <label class="field">
+      <div class="field">
         <span class="label-row">
-          IVA (%)
+          <span [id]="fieldId('vat-label')">IVA</span>
           <app-info-tip
             class="end"
             label="IVA"
-            text="El tipo de IVA del producto, en % y número entero: 21 el general en España, 23 en Portugal, o uno reducido. Va incluido en el PVP y se desglosa en el ticket. El último que uses queda como valor por defecto."
+            text="El tipo de IVA del producto: 21 % el general en España, 10 % y 4 % los reducidos. Si necesitas otro (23 % en Portugal), añádelo desde la propia lista. Va incluido en el PVP y se desglosa en el ticket. El último que uses queda como valor por defecto."
           />
         </span>
-        <input
-          [id]="fieldId('vatRate')"
-          class="input num"
-          type="text"
-          name="vatRate"
-          inputmode="numeric"
-          autocomplete="off"
-          maxlength="3"
-          placeholder="21"
-          [attr.aria-invalid]="invalid() === 'vatRate' ? 'true' : null"
+        <p-select
+          #vatSelect
+          [options]="vatOptions()"
+          optionLabel="label"
+          optionValue="value"
           [ngModel]="draft().vatRate"
-          (ngModelChange)="patch('vatRate', $event)"
-        />
-      </label>
+          (ngModelChange)="patch('vatRate', $event ?? '')"
+          [ngModelOptions]="{ standalone: true }"
+          [inputId]="fieldId('vatRate')"
+          [ariaLabelledBy]="fieldId('vat-label')"
+          appendTo="body"
+          styleClass="w-full"
+        >
+          <ng-template #header>
+            <button type="button" class="select-create" (click)="vatSelect.hide(); openVat()">
+              <app-icon name="plus" />
+              Añadir tipo de IVA
+            </button>
+          </ng-template>
+        </p-select>
+      </div>
 
       <label class="field">
         <span class="label-row">
-          Precio compra (€)
+          Precio unidad (€)
           <app-info-tip
             class="start"
-            label="Precio de compra"
+            label="Precio unidad"
             text="Lo que te cuesta una unidad al comprársela al proveedor, sin IVA. Con él se calcula el beneficio."
           />
         </span>
@@ -340,6 +355,7 @@ function lastVatRate(): number {
           type="text"
           name="cost"
           inputmode="decimal"
+          appNumeric="decimal"
           autocomplete="off"
           placeholder="0,00"
           [attr.aria-describedby]="fieldId('margin')"
@@ -381,6 +397,7 @@ function lastVatRate(): number {
           type="text"
           name="price"
           inputmode="decimal"
+          appNumeric="decimal"
           autocomplete="off"
           placeholder="0,00"
           [attr.aria-invalid]="invalid() === 'price' ? 'true' : null"
@@ -412,6 +429,62 @@ function lastVatRate(): number {
         ></textarea>
       </label>
     </form>
+
+    <app-categories-dialog
+      [open]="categoryOpen()"
+      [createOnly]="true"
+      appendTo="body"
+      [categories]="[]"
+      [counts]="noCounts"
+      [ops]="categoryOps"
+      [texts]="noCategoryTexts"
+      (closed)="categoryOpen.set(false)"
+    />
+    <app-manufacturer-dialog
+      [open]="manufacturerOpen()"
+      [manufacturer]="null"
+      appendTo="body"
+      (saved)="onManufacturerCreated($event)"
+      (closed)="manufacturerOpen.set(false)"
+    />
+    <p-dialog
+      header="Nuevo tipo de IVA"
+      [visible]="vatOpen()"
+      (visibleChange)="$event || vatOpen.set(false)"
+      (onShow)="focusNewVat()"
+      [modal]="true"
+      [draggable]="false"
+      [dismissableMask]="true"
+      [style]="{ width: 'min(340px, 94vw)' }"
+      appendTo="body"
+    >
+      <form class="vat-form" novalidate (submit)="addVat($event)">
+        <label class="field">
+          <span>Porcentaje (%)</span>
+          <input
+            [id]="fieldId('new-vat')"
+            class="input num"
+            type="text"
+            inputmode="numeric"
+            appNumeric="integer"
+            autocomplete="off"
+            maxlength="3"
+            placeholder="23"
+            [attr.aria-invalid]="newVatInvalid() ? 'true' : null"
+            [ngModel]="newVat()"
+            (ngModelChange)="newVat.set($event ?? '')"
+            [ngModelOptions]="{ standalone: true }"
+          />
+        </label>
+        @if (newVatInvalid()) {
+          <p class="alert" role="alert">El IVA debe ser un número entero de 0 a 100</p>
+        }
+        <div class="vat-actions">
+          <button type="button" class="btn" (click)="vatOpen.set(false)">Cancelar</button>
+          <button type="submit" class="btn primary" [disabled]="!newVat().trim()">Añadir</button>
+        </div>
+      </form>
+    </p-dialog>
   `,
 })
 export class ProductForm {
@@ -422,6 +495,8 @@ export class ProductForm {
   readonly categories = input.required<StockCategory[]>();
   /** Who the product can be bought from. */
   readonly manufacturers = input<Manufacturer[]>([]);
+  /** VAT rates already in use in the stock, offered next to the usual ones. */
+  readonly vatRates = input<readonly number[]>([]);
   /** The id of the form element, for a submit button outside of it. */
   readonly formId = input('product-form');
   /** Prefix of the field ids, so two forms on one page never share one. */
@@ -433,11 +508,43 @@ export class ProductForm {
   /** A category was created from the form: the host adds it to its own list. */
   readonly categoryCreated = output<StockCategory>();
 
-  /** Categories made here that the host has not handed back yet. */
+  /** A manufacturer was created from the form: the host adds it to its own list. */
+  readonly manufacturerCreated = output<Manufacturer>();
+
+  protected readonly noCounts = NO_COUNTS;
+  protected readonly noCategoryTexts = NO_CATEGORY_TEXTS;
+
+  /** Categories and manufacturers made here that the host has not handed back yet. */
   private readonly created = signal<StockCategory[]>([]);
-  protected readonly creatingCategory = signal(false);
-  protected readonly newCategory = signal('');
-  protected readonly savingCategory = signal(false);
+  private readonly createdManufacturers = signal<Manufacturer[]>([]);
+  /** VAT rates added from the dropdown while this form is up. */
+  private readonly addedVatRates = signal<number[]>([]);
+
+  // The dialogs that create an option without leaving the form.
+  protected readonly categoryOpen = signal(false);
+  protected readonly manufacturerOpen = signal(false);
+  protected readonly vatOpen = signal(false);
+  protected readonly newVat = signal('');
+  protected readonly newVatInvalid = signal(false);
+  /** One of those dialogs is open: the frame must not take Escape for itself. */
+  readonly nestedOpen = computed(
+    () => this.categoryOpen() || this.manufacturerOpen() || this.vatOpen(),
+  );
+
+  /** The category dialog saves through here: the new category is picked and the dialog closes. */
+  protected readonly categoryOps: CategoryOps = {
+    create: (input) =>
+      this.api.createStockCategory(input).pipe(
+        tap((category) => {
+          this.created.update((created) => [...created, category]);
+          this.categoryCreated.emit(category);
+          this.patch('categoryId', category.id);
+          this.categoryOpen.set(false);
+        }),
+      ),
+    update: () => EMPTY,
+    remove: () => EMPTY,
+  };
 
   protected readonly categoryOptions = computed<CategoryOption[]>(() =>
     [
@@ -450,7 +557,27 @@ export class ProductForm {
     })),
   );
 
+  protected readonly manufacturerOptions = computed(() => [
+    ...this.manufacturers(),
+    ...this.createdManufacturers().filter(
+      ({ id }) => !this.manufacturers().some((known) => known.id === id),
+    ),
+  ]);
+
   protected readonly draft = signal<ProductDraft>(EMPTY_DRAFT);
+  /** The usual rates, the ones in use, the ones added here and the one of this product. */
+  protected readonly vatOptions = computed(() => {
+    const current = parseVatRate(this.draft().vatRate);
+    const rates = new Set([
+      ...USUAL_VAT_RATES,
+      ...this.vatRates(),
+      ...this.addedVatRates(),
+      ...(current === null ? [] : [current]),
+    ]);
+    return [...rates]
+      .sort((a, b) => a - b)
+      .map((rate) => ({ value: String(rate), label: `${rate} %` }));
+  });
   /** The purchase price with its VAT, worked out as it is typed; a dash while it cannot be. */
   protected readonly costWithVat = computed(() => {
     const { cost, vatRate: typedRate } = this.draft();
@@ -488,47 +615,43 @@ export class ProductForm {
       this.draft.set(draft);
       this.error.set('');
       this.invalid.set(null);
-      this.creatingCategory.set(false);
-      this.newCategory.set('');
+      this.categoryOpen.set(false);
+      this.manufacturerOpen.set(false);
+      this.vatOpen.set(false);
     });
   }
 
-  protected startCategory(): void {
-    this.creatingCategory.set(true);
-    // The field only exists once the template has drawn it.
-    setTimeout(() => document.getElementById(this.fieldId('new-category'))?.focus());
+  /** A manufacturer created from here is chosen at once. */
+  protected onManufacturerCreated(manufacturer: Manufacturer): void {
+    this.manufacturerOpen.set(false);
+    this.createdManufacturers.update((created) => [...created, manufacturer]);
+    this.manufacturerCreated.emit(manufacturer);
+    this.patch('manufacturerId', manufacturer.id);
   }
 
-  /** Escape or Cancelar: back to the selector, without closing the dialog around the form. */
-  protected cancelCategory(event: Event): void {
-    event.preventDefault();
-    event.stopPropagation();
-    this.creatingCategory.set(false);
-    this.newCategory.set('');
+  protected openVat(): void {
+    this.newVat.set('');
+    this.newVatInvalid.set(false);
+    this.vatOpen.set(true);
   }
 
-  /** Creates the category with the default look and picks it; Enter here never saves the product. */
-  protected createCategory(event: Event): void {
+  protected focusNewVat(): void {
+    document.getElementById(this.fieldId('new-vat'))?.focus();
+  }
+
+  /** The typed rate joins the dropdown and is picked; Enter here never saves the product. */
+  protected addVat(event: Event): void {
     event.preventDefault();
     event.stopPropagation();
-    const name = this.newCategory().trim();
-    if (!name || this.savingCategory()) return;
-    this.savingCategory.set(true);
-    this.api.createStockCategory({ name }).subscribe({
-      next: (category) => {
-        this.savingCategory.set(false);
-        this.created.update((created) => [...created, category]);
-        this.categoryCreated.emit(category);
-        this.patch('categoryId', category.id);
-        this.creatingCategory.set(false);
-        this.newCategory.set('');
-        this.error.set('');
-      },
-      error: (error: unknown) => {
-        this.savingCategory.set(false);
-        this.error.set(apiErrorMessage(error));
-      },
-    });
+    const rate = parseVatRate(this.newVat());
+    if (rate === null) {
+      this.newVatInvalid.set(true);
+      this.focusNewVat();
+      return;
+    }
+    this.addedVatRates.update((rates) => [...rates, rate]);
+    this.patch('vatRate', String(rate));
+    this.vatOpen.set(false);
   }
 
   protected fieldId(name: string): string {

@@ -47,6 +47,7 @@ import { ProductForm } from './product-form';
       [modal]="true"
       [draggable]="false"
       [dismissableMask]="!form()?.dirty()"
+      [closeOnEscape]="!form()?.nestedOpen()"
       [style]="{ width: 'min(620px, 94vw)' }"
       [breakpoints]="{ '767px': '100vw' }"
       styleClass="product-dialog"
@@ -55,9 +56,11 @@ import { ProductForm } from './product-form';
         [product]="product()"
         [categories]="categories()"
         [manufacturers]="manufacturers()"
+        [vatRates]="vatRates()"
         [resetOn]="open()"
         (saved)="saved.emit($event)"
         (categoryCreated)="categoryCreated.emit($event)"
+        (manufacturerCreated)="manufacturerCreated.emit($event)"
       />
 
       <ng-template #footer>
@@ -85,9 +88,11 @@ export class ProductDialog {
   readonly product = input<Product | null>(null);
   readonly categories = input.required<StockCategory[]>();
   readonly manufacturers = input<Manufacturer[]>([]);
+  readonly vatRates = input<readonly number[]>([]);
 
   readonly saved = output<Product>();
   readonly categoryCreated = output<StockCategory>();
+  readonly manufacturerCreated = output<Manufacturer>();
   readonly closed = output<void>();
 
   protected readonly form = viewChild(ProductForm);

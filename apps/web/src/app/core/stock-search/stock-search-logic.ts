@@ -1,3 +1,4 @@
+import { byName } from '../text';
 import type { Product } from '@rayrecords/shared';
 import { scoreAny, sortByScore } from '../palette/palette-logic';
 
@@ -16,7 +17,7 @@ export function searchStock(
   limit = STOCK_SEARCH_LIMIT,
 ): Product[] {
   if (!query.trim()) {
-    return [...products].sort((a, b) => a.name.localeCompare(b.name, 'es')).slice(0, limit);
+    return [...products].sort(byName).slice(0, limit);
   }
   const scored = products
     .map((product) => ({

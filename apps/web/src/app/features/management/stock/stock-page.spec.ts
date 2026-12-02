@@ -96,6 +96,50 @@ describe('StockPage', () => {
     );
   });
 
+  it('fills the table with the empty message, whose link opens the new product form', async () => {
+    const fixture = setup({ products: () => of([]), stockCategories: () => of([]) });
+    expect(el(fixture).querySelector('.table-card')?.classList.contains('is-empty')).toBe(true);
+    const link = el(fixture).querySelector<HTMLButtonElement>('.empty-cell .link')!;
+    expect(link.textContent?.trim()).toBe('Nuevo producto');
+    link.click();
+    fixture.detectChanges();
+    await fixture.whenStable();
+    expect(document.querySelector('.product-dialog .p-dialog-title')?.textContent?.trim()).toBe(
+      'Nuevo producto',
+    );
+  });
+
+  it('opens the editor of a product when its row is clicked (desktop)', async () => {
+    const fixture = loaded();
+    el(fixture)
+      .querySelectorAll<HTMLElement>('tr.st-row')[1]!
+      .querySelector<HTMLElement>('.c-qty')!
+      .click();
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    await fixture.whenStable();
+    expect(document.querySelector('.product-dialog .p-dialog-title')?.textContent?.trim()).toBe(
+      'Editar producto',
+    );
+    expect(document.querySelector<HTMLInputElement>('#product-name')?.value).toBe('Café molido');
+  });
+
+  it('keeps the info icons of the product form out of the tab order', async () => {
+    const fixture = loaded();
+    (fixture.componentInstance as unknown as { openCreate(): void }).openCreate();
+    fixture.detectChanges();
+    await fixture.whenStable();
+    const tips = [
+      ...document.querySelectorAll<HTMLButtonElement>('.product-dialog app-info-tip button'),
+    ];
+    expect(tips.length).toBeGreaterThan(0);
+    expect(tips.every((tip) => tip.tabIndex === -1)).toBe(true);
+    expect(document.querySelector('.product-dialog form')?.textContent).toContain('Precio unidad');
+    // No native select is left in the form: every dropdown is the app's own.
+    expect(document.querySelector('.product-dialog form select')).toBeNull();
+  });
+
   it('searches ignoring accents', () => {
     const fixture = loaded();
     type(fixture, 'cafe');

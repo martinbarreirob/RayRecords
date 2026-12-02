@@ -343,9 +343,11 @@ const MAX_UNITS = 1_000_000;
           [product]="row()"
           [categories]="categories()"
           [manufacturers]="manufacturers()"
+          [vatRates]="vatRates()"
           [resetOn]="resetOn()"
           (saved)="saved.emit($event)"
           (categoryCreated)="categoryCreated.emit($event)"
+          (manufacturerCreated)="manufacturerCreated.emit($event)"
         />
       </div>
       <div class="foot">
@@ -371,11 +373,13 @@ export class ProductSheet {
   readonly row = input<ProductRow | null>(null);
   readonly categories = input.required<StockCategory[]>();
   readonly manufacturers = input<Manufacturer[]>([]);
+  readonly vatRates = input<readonly number[]>([]);
   /** Changes every time the sheet is opened for something, so the form starts from the product. */
   readonly resetOn = input<unknown>(null);
 
   readonly saved = output<Product>();
   readonly categoryCreated = output<StockCategory>();
+  readonly manufacturerCreated = output<Manufacturer>();
   /** Eliminar was pressed: the page asks to confirm and deletes. */
   readonly removed = output<ProductRow>();
 

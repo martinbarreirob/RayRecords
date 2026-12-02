@@ -2,6 +2,7 @@ import { NgTemplateOutlet } from '@angular/common';
 import { Component, input, output } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { SelectModule } from 'primeng/select';
+import { Icon } from '../../core/ui/icon';
 import type { CategoryLook } from './category-badge';
 import { CategoryLabel } from './category-label';
 import { NO_CATEGORY } from './uncategorized';
@@ -24,9 +25,10 @@ export interface CategoryOption {
  */
 @Component({
   selector: 'app-category-select',
-  imports: [FormsModule, SelectModule, CategoryLabel, NgTemplateOutlet],
+  imports: [FormsModule, SelectModule, CategoryLabel, Icon, NgTemplateOutlet],
   template: `
     <p-select
+      #select
       [options]="options()"
       optionLabel="label"
       optionValue="value"
@@ -45,6 +47,14 @@ export interface CategoryOption {
       appendTo="body"
       styleClass="w-full"
     >
+      <ng-template #header>
+        @if (createLabel(); as label) {
+          <button type="button" class="select-create" (click)="select.hide(); create.emit()">
+            <app-icon name="plus" />
+            {{ label }}
+          </button>
+        }
+      </ng-template>
       <ng-template #selectedItem let-option>
         <ng-container *ngTemplateOutlet="row; context: { $implicit: option }" />
       </ng-template>
@@ -72,7 +82,11 @@ export class CategorySelect {
   readonly inputId = input<string>();
   readonly ariaLabel = input<string>();
   readonly ariaLabelledBy = input<string>();
+  /** With a text here the list opens with an entry that asks for a new category (`create`). */
+  readonly createLabel = input<string>();
 
   /** The entry picked, or `null` when it is cleared. */
   readonly valueChange = output<string | null>();
+  /** The "create a category" entry was picked; the list is already closed. */
+  readonly create = output<void>();
 }

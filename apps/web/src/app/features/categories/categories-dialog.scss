@@ -10,12 +10,26 @@
   align-items: start;
 }
 
+/* Only the editor (a category made from another form): no list and no rule beside it. */
+.split.single {
+  grid-template-columns: minmax(0, 1fr);
+
+  .editor {
+    padding: 0;
+    border: 0;
+  }
+}
+
 /* List */
 .side {
   display: flex;
   flex-direction: column;
   gap: var(--space-1);
   min-width: 0;
+
+  &[hidden] {
+    display: none;
+  }
 }
 
 .list {
@@ -288,7 +302,8 @@ legend {
 
 /* Phone: the dialog fills the screen and the editor goes under the list. */
 @media (width <= 767px) {
-  :host ::ng-deep .categories-dialog {
+  // Not under :host: appended to the body the dialog is no longer inside this component.
+  ::ng-deep .categories-dialog {
     height: 100dvh;
     max-height: 100dvh;
     border-radius: 0;

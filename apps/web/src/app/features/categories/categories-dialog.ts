@@ -91,22 +91,23 @@ const NAME_ID = 'category-name';
   styleUrl: './categories-dialog.scss',
   template: `
     <p-dialog
-      header="Categorías"
+      [header]="createOnly() ? 'Nueva categoría' : 'Categorías'"
       [visible]="open()"
       (visibleChange)="$event || closed.emit()"
       [modal]="true"
       [draggable]="false"
       [dismissableMask]="!creating()"
-      [style]="{ width: 'min(760px, 94vw)' }"
+      [style]="{ width: createOnly() ? 'min(460px, 94vw)' : 'min(760px, 94vw)' }"
       [breakpoints]="{ '767px': '100vw' }"
+      [appendTo]="appendTo()"
       styleClass="categories-dialog"
     >
       @if (error(); as message) {
         <p class="alert" role="alert">{{ message }}</p>
       }
 
-      <div class="split">
-        <div class="side">
+      <div class="split" [class.single]="createOnly()">
+        <div class="side" [hidden]="createOnly()">
           @if (categories().length) {
             <ul class="list">
               @for (category of categories(); track category.id) {
@@ -266,7 +267,7 @@ const NAME_ID = 'category-name';
 
             <div class="foot">
               @if (creating()) {
-                @if (categories().length) {
+                @if (createOnly() || categories().length) {
                   <button type="button" class="btn" [disabled]="busy()" (click)="cancelCreate()">
                     Cancelar
                   </button>
@@ -296,6 +297,13 @@ export class CategoriesDialog {
   readonly open = input(false);
   /** The category the editor starts on when it opens; the first one if there is none. */
   readonly focusId = input<string | null>(null);
+  /**
+   * Only the editor, on a new category: for a form that lets the user make one without leaving
+   * it. The host closes the dialog once its `ops.create` has answered.
+   */
+  readonly createOnly = input(false);
+  /** `body` when it opens from inside another dialog or a sheet, which would clip or misplace it. */
+  readonly appendTo = input<'body'>();
   readonly categories = input.required<ManagedCategory[]>();
   /** How many things each category holds, by id, to say what deleting one affects. */
   readonly counts = input.required<ReadonlyMap<string, number>>();
@@ -339,8 +347,9 @@ export class CategoriesDialog {
       untracked(() => {
         this.error.set('');
         this.query.set('');
-        const first =
-          this.categories().find(({ id }) => id === this.focusId()) ?? this.categories()[0];
+        const first = this.createOnly()
+          ? undefined
+          : (this.categories().find(({ id }) => id === this.focusId()) ?? this.categories()[0]);
         if (first) this.edit(first);
         else this.startCreate();
       });
@@ -400,6 +409,10 @@ export class CategoriesDialog {
   }
 
   protected cancelCreate(): void {
+    if (this.createOnly()) {
+      this.closed.emit();
+      return;
+    }
     const [first] = this.categories();
     if (first) this.edit(first);
   }
