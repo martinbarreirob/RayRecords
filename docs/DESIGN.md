@@ -82,12 +82,12 @@ If a screen needs a piece that will be reused on another, add it here (and to th
 
 Every screen is designed for four window sizes, named once in `apps/web/src/app/core/ui/_breakpoints.scss` (and `breakpoints.ts` for code that asks the window). Never write a literal `@media (width ...)` in a component: use the mixins.
 
-| Name      | Width       | What changes                                                                                              |
-| --------- | ----------- | --------------------------------------------------------------------------------------------------------- |
-| `phone`   | < 768 px    | One column, 44 px touch targets, the page scrolls; secondary blocks fold behind a button.                 |
-| `tablet`  | 768 – 1023  | Areas stack (a grid over its detail) and the screen fits the window.                                      |
-| `laptop`  | 1024 – 1439 | The full layout with the sides at their base width.                                                       |
-| `desktop` | >= 1440     | The same layout; the page column widens (`--page-max`: 1360 px, 1600 px from 1920) and the sides may too. |
+| Name      | Width       | What changes                                                                                        |
+| --------- | ----------- | --------------------------------------------------------------------------------------------------- |
+| `phone`   | < 768 px    | One column, 44 px touch targets, the page scrolls; secondary blocks fold behind a button.           |
+| `tablet`  | 768 – 1023  | Areas stack (a grid over its detail) and the screen fits the window.                                |
+| `laptop`  | 1024 – 1439 | The full layout; the page column is up to 1440 px with 24 px sides (`--page-max`, `--page-gutter`). |
+| `desktop` | >= 1440     | The same layout; the page column widens (1600 px, 1840 px from 1920) and the sides grow to 32 px.   |
 
 Height counts as much as width. A window of 760 px or less is `short` (`bp.short`): blocks that are not the content of the screen fold or shrink instead of pushing the page down.
 
