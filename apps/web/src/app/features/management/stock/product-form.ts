@@ -1,4 +1,14 @@
-import { Component, computed, effect, inject, input, output, signal } from '@angular/core';
+import { NgTemplateOutlet } from '@angular/common';
+import {
+  Component,
+  computed,
+  effect,
+  inject,
+  input,
+  output,
+  signal,
+  untracked,
+} from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { DialogModule } from 'primeng/dialog';
 import { SelectModule } from 'primeng/select';
@@ -25,6 +35,7 @@ import {
 } from '../../categories/categories-dialog';
 import { CategorySelect, type CategoryOption } from '../../categories/category-select';
 import { ManufacturerDialog } from '../manufacturers/manufacturer-dialog';
+import { SupplierAvatar } from '../manufacturers/supplier-avatar';
 import {
   EMPTY_DRAFT,
   draftOf,
@@ -38,6 +49,8 @@ import {
 } from './stock-logic';
 
 const VAT_RATE_KEY = 'rayrecords.stock.vatRate';
+const CATEGORY_KEY = 'rayrecords.stock.categoryId';
+const MANUFACTURER_KEY = 'rayrecords.stock.manufacturerId';
 /** The rates the VAT dropdown always offers; any other one in use, or added, joins them. */
 const USUAL_VAT_RATES: readonly number[] = [0, 4, 10, 21];
 /** The category dialog only creates here: it has nothing to count or to delete. */
@@ -50,6 +63,12 @@ function lastVatRate(): number {
   return (stored === null ? null : parseVatRate(stored)) ?? DEFAULT_VAT_RATE;
 }
 
+/** The id the last product created was given, if it still names one of `known`. */
+function lastPick(key: string, known: readonly string[]): string | null {
+  const stored = readStored(key);
+  return stored && known.includes(stored) ? stored : null;
+}
+
 /**
  * The fields of a product, with their validation and saving. It is shared by the desktop dialog
  * and the phone's bottom sheet, which add their own frame and buttons: the submit button lives
@@ -57,7 +76,8 @@ function lastVatRate(): number {
  * `dirty` are read by the frame for its footer.
  *
  * The category, the manufacturer and the VAT rate are dropdowns that open with an entry to make a
- * new one, in a dialog over the form; `nestedOpen` tells the frame one of them is up.
+ * new one, in a dialog over the form; `nestedOpen` tells the frame one of them is up. A new product
+ * starts with the three of the last one created in this browser, to load a batch faster.
  */
 @Component({
   selector: 'app-product-form',
@@ -68,23 +88,34 @@ function lastVatRate(): number {
     CategorySelect,
     CategoriesDialog,
     ManufacturerDialog,
+    SupplierAvatar,
+    NgTemplateOutlet,
     Icon,
     InfoTip,
     NumericInput,
   ],
   styles: `
+    /* Six tracks: a field takes two (a third of the row), "two" four and "half" three. */
     .grid {
       display: grid;
-      grid-template-columns: repeat(3, minmax(0, 1fr));
+      grid-template-columns: repeat(6, minmax(0, 1fr));
       gap: var(--space-3) var(--space-4);
     }
 
-    .wide {
-      grid-column: 1 / -1;
+    .grid > * {
+      grid-column: span 2;
     }
 
-    .two {
-      grid-column: span 2;
+    .grid > .two {
+      grid-column: span 4;
+    }
+
+    .grid > .half {
+      grid-column: span 3;
+    }
+
+    .grid > .wide {
+      grid-column: 1 / -1;
     }
 
     .input[aria-invalid='true'] {
@@ -96,8 +127,10 @@ function lastVatRate(): number {
       font-size: var(--text-xs);
     }
 
+    /* No wider than its text: hovering it shows the info tip, hovering the field does not. */
     .label-row {
       display: flex;
+      align-self: flex-start;
       align-items: center;
       gap: var(--space-1);
       color: var(--muted);
@@ -120,6 +153,19 @@ function lastVatRate(): number {
     }
 
     /* A figure the form works out: it reads as a field but cannot be typed in. */
+    .supplier {
+      display: inline-flex;
+      align-items: center;
+      gap: var(--space-2);
+      min-width: 0;
+    }
+
+    .supplier .name {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
     .calculated {
       display: flex;
       align-items: center;
@@ -137,7 +183,10 @@ function lastVatRate(): number {
         grid-template-columns: 1fr;
       }
 
-      .two {
+      .grid > *,
+      .grid > .two,
+      .grid > .half,
+      .grid > .wide {
         grid-column: auto;
       }
 
@@ -202,13 +251,13 @@ function lastVatRate(): number {
         />
       </label>
 
-      <div class="field two">
+      <div class="field half">
         <span class="label-row">
           <span [id]="fieldId('category')">Categoría</span>
           <app-info-tip
             class="start"
             label="Categoría"
-            text="Agrupa los productos para filtrarlos en stock y en ventas. Puedes crear una nueva desde la propia lista."
+            text="Agrupa los productos para filtrarlos en stock y en ventas. Puedes crear una nueva desde la propia lista. Un producto nuevo empieza con la del último que creaste."
           />
         </span>
         <app-category-select
@@ -222,13 +271,13 @@ function lastVatRate(): number {
         />
       </div>
 
-      <div class="field">
+      <div class="field half">
         <span class="label-row">
           <span [id]="fieldId('manufacturer')">Proveedor</span>
           <app-info-tip
-            class="end"
+            class="start"
             label="Proveedor"
-            text="A quién le compras este producto. Sirve para registrar compras y ver las ventas por proveedor. Puedes añadir uno nuevo desde la propia lista."
+            text="A quién le compras este producto. Sirve para registrar compras y ver las ventas por proveedor. Puedes añadir uno nuevo desde la propia lista. Un producto nuevo empieza con el del último que creaste."
           />
         </span>
         <p-select
@@ -259,7 +308,25 @@ function lastVatRate(): number {
               Nuevo proveedor
             </button>
           </ng-template>
+          <ng-template #selectedItem let-option>
+            <ng-container *ngTemplateOutlet="supplier; context: { $implicit: option }" />
+          </ng-template>
+          <ng-template #item let-option>
+            <ng-container *ngTemplateOutlet="supplier; context: { $implicit: option }" />
+          </ng-template>
         </p-select>
+        <!-- Its initials on a small square, so the field keeps its height, and its name. -->
+        <ng-template #supplier let-option>
+          <span class="supplier">
+            <app-supplier-avatar
+              size="xs"
+              [name]="option.name"
+              [color]="option.color"
+              [textColor]="option.textColor"
+            />
+            <span class="name">{{ option.name }}</span>
+          </span>
+        </ng-template>
       </div>
 
       <label class="field">
@@ -610,7 +677,7 @@ export class ProductForm {
     effect(() => {
       this.resetOn();
       const product = this.product();
-      const draft = product ? draftOf(product) : emptyDraft(lastVatRate());
+      const draft = product ? draftOf(product) : untracked(() => this.newDraft());
       this.initial.set(JSON.stringify(draft));
       this.draft.set(draft);
       this.error.set('');
@@ -618,6 +685,33 @@ export class ProductForm {
       this.categoryOpen.set(false);
       this.manufacturerOpen.set(false);
       this.vatOpen.set(false);
+    });
+    // The lists may arrive after a new product's form opened (?nuevo=1 on arrival): while it is
+    // untouched, it takes the last category and manufacturer once they can be checked.
+    effect(() => {
+      this.categoryOptions();
+      this.manufacturerOptions();
+      untracked(() => {
+        if (this.product() || JSON.stringify(this.draft()) !== this.initial()) return;
+        const draft = this.newDraft();
+        this.initial.set(JSON.stringify(draft));
+        this.draft.set(draft);
+      });
+    });
+  }
+
+  /** A new product: the VAT rate, category and manufacturer of the last one, if they still exist. */
+  private newDraft(): ProductDraft {
+    return emptyDraft({
+      vatRate: lastVatRate(),
+      categoryId: lastPick(
+        CATEGORY_KEY,
+        this.categoryOptions().map(({ value }) => value),
+      ),
+      manufacturerId: lastPick(
+        MANUFACTURER_KEY,
+        this.manufacturerOptions().map(({ id }) => id),
+      ),
     });
   }
 
@@ -691,8 +785,12 @@ export class ProductForm {
     request.subscribe({
       next: (saved) => {
         this.saving.set(false);
-        // Only a new product sets the default: editing an old one must not change it.
-        if (!product) writeStored(VAT_RATE_KEY, String(saved.vatRate));
+        // Only a new product sets the defaults: editing an old one must not change them.
+        if (!product) {
+          writeStored(VAT_RATE_KEY, String(saved.vatRate));
+          writeStored(CATEGORY_KEY, saved.categoryId ?? '');
+          writeStored(MANUFACTURER_KEY, saved.manufacturerId ?? '');
+        }
         this.saved.emit(saved);
       },
       error: (error: unknown) => {

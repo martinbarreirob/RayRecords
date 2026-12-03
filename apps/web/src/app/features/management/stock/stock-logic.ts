@@ -194,9 +194,20 @@ export const EMPTY_DRAFT: ProductDraft = {
   notes: '',
 };
 
-/** An empty draft that starts with the VAT rate the last saved product used. */
-export function emptyDraft(vatRate: number): ProductDraft {
-  return { ...EMPTY_DRAFT, vatRate: String(vatRate) };
+/** What a new product starts with: the choices of the last one created, so a batch goes faster. */
+export interface DraftDefaults {
+  vatRate: number;
+  categoryId?: string | null;
+  manufacturerId?: string | null;
+}
+
+/** An empty draft that starts with the VAT rate, category and manufacturer of the last product. */
+export function emptyDraft({
+  vatRate,
+  categoryId = null,
+  manufacturerId = null,
+}: DraftDefaults): ProductDraft {
+  return { ...EMPTY_DRAFT, vatRate: String(vatRate), categoryId, manufacturerId };
 }
 
 /** Parses a typed VAT rate: a whole percentage from 0 to 100, or `null`. */

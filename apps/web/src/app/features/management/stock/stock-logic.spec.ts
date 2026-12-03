@@ -189,8 +189,18 @@ describe('readDraft', () => {
       expect(read(bad)).toMatchObject({ ok: false, field: 'vatRate' });
   });
 
-  it('starts an empty draft from a given rate', () => {
-    expect(emptyDraft(23).vatRate).toBe('23');
+  it('starts an empty draft from the choices of the last product', () => {
+    expect(emptyDraft({ vatRate: 23 })).toMatchObject({
+      vatRate: '23',
+      categoryId: null,
+      manufacturerId: null,
+    });
+    expect(emptyDraft({ vatRate: 10, categoryId: 'c1', manufacturerId: 'm1' })).toMatchObject({
+      name: '',
+      vatRate: '10',
+      categoryId: 'c1',
+      manufacturerId: 'm1',
+    });
   });
 
   it('points at the first field that is wrong', () => {

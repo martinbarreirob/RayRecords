@@ -131,13 +131,81 @@ describe('StockPage', () => {
     fixture.detectChanges();
     await fixture.whenStable();
     const tips = [
-      ...document.querySelectorAll<HTMLButtonElement>('.product-dialog app-info-tip button'),
+      ...document.querySelectorAll<HTMLElement>('.product-dialog app-info-tip [role=button]'),
     ];
     expect(tips.length).toBeGreaterThan(0);
     expect(tips.every((tip) => tip.tabIndex === -1)).toBe(true);
     expect(document.querySelector('.product-dialog form')?.textContent).toContain('Precio unidad');
     // No native select is left in the form: every dropdown is the app's own.
     expect(document.querySelector('.product-dialog form select')).toBeNull();
+  });
+
+  it('starts a new product with the category, manufacturer and VAT of the last one created', async () => {
+    const supplier = {
+      id: 'b'.repeat(24),
+      name: 'Tecidos Lisboa',
+      purchaseCount: 0,
+      createdAt: '2026-11-01T00:00:00.000Z',
+      updatedAt: '2026-11-01T00:00:00.000Z',
+    };
+    const createProduct = vi.fn((input: Partial<Product>) => of(product(9, input)));
+    localStorage.setItem('rayrecords.stock.categoryId', DRINKS);
+    localStorage.setItem('rayrecords.stock.manufacturerId', supplier.id);
+    localStorage.setItem('rayrecords.stock.vatRate', '23');
+    try {
+      const fixture = setup({
+        products: () => of(products),
+        stockCategories: () => of(categories),
+        manufacturers: () => of([supplier]),
+        createProduct,
+      });
+      (fixture.componentInstance as unknown as { openCreate(): void }).openCreate();
+      fixture.detectChanges();
+      await fixture.whenStable();
+      fixture.detectChanges();
+      const labels = [...document.querySelectorAll('.product-dialog .p-select-label')].map(
+        (label) => label.textContent?.trim(),
+      );
+      expect(labels).toEqual(['Bebidas', 'TL Tecidos Lisboa', '23 %']);
+      // The manufacturer wears its small initials square, as the category its small badge.
+      expect(document.querySelector('.product-dialog app-supplier-avatar')?.classList).toContain(
+        'size-xs',
+      );
+
+      const name = document.querySelector<HTMLInputElement>('#product-name')!;
+      name.value = 'Camisa';
+      name.dispatchEvent(new Event('input'));
+      fixture.detectChanges();
+      document
+        .querySelector<HTMLFormElement>('.product-dialog form')!
+        .dispatchEvent(new Event('submit', { cancelable: true }));
+      expect(createProduct).toHaveBeenCalledWith(
+        expect.objectContaining({ categoryId: DRINKS, manufacturerId: supplier.id, vatRate: 23 }),
+      );
+      expect(localStorage.getItem('rayrecords.stock.manufacturerId')).toBe(supplier.id);
+    } finally {
+      for (const key of ['categoryId', 'manufacturerId', 'vatRate'])
+        localStorage.removeItem(`rayrecords.stock.${key}`);
+    }
+  });
+
+  it('ignores a remembered category or manufacturer that no longer exists', async () => {
+    localStorage.setItem('rayrecords.stock.categoryId', 'gone');
+    localStorage.setItem('rayrecords.stock.manufacturerId', 'gone');
+    try {
+      const fixture = loaded();
+      (fixture.componentInstance as unknown as { openCreate(): void }).openCreate();
+      fixture.detectChanges();
+      await fixture.whenStable();
+      fixture.detectChanges();
+      const labels = [...document.querySelectorAll('.product-dialog .p-select-label')].map(
+        (label) => label.textContent?.trim(),
+      );
+      expect(labels.slice(0, 2)).toEqual(['Sin categoría', 'Sin proveedor']);
+    } finally {
+      localStorage.removeItem('rayrecords.stock.categoryId');
+      localStorage.removeItem('rayrecords.stock.manufacturerId');
+    }
   });
 
   it('searches ignoring accents', () => {
