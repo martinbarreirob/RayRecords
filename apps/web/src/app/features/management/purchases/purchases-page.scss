@@ -133,7 +133,8 @@
     top: 0;
     z-index: 1;
     height: var(--thead-height);
-    background: var(--surface);
+    /* The header colour of every table (opaque, so the rows pass under it unseen). */
+    background: var(--surface-2);
   }
 
   .table-scroll::-webkit-scrollbar-track {
@@ -245,7 +246,7 @@
   }
 }
 
-/* The number, the date and the state; they wrap among themselves, never under the buttons. */
+/* The number and the state, with the date on its own line below; never under the buttons. */
 .head-title {
   flex: 1 1 auto;
   display: flex;
@@ -253,6 +254,10 @@
   align-items: baseline;
   gap: 0 var(--space-2);
   min-width: 0;
+}
+
+.head-date {
+  flex-basis: 100%;
 }
 
 /* Edit and annul, always together at the end of the top row. */
@@ -270,7 +275,7 @@ td .badge {
   margin-left: var(--space-2);
 }
 
-/* Who delivered it, when and under which delivery note. */
+/* Who delivered it and under which delivery note; the date lives in the header. */
 .meta {
   flex: none;
   display: grid;

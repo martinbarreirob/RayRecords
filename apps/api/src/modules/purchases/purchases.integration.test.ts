@@ -209,6 +209,37 @@ describe.skipIf(!h)('manufacturers and purchases (integration)', () => {
     expect((await productNow(b.id)).quantity).toBe(onPurchase(b.id));
   });
 
+  it('starts a new line at the VAT rate of the last one, then of the last purchase from that manufacturer', async () => {
+    const lisbon = await manufacturer('Tecidos Lisboa');
+    const shirt = await product('Camisa', { manufacturerId: lisbon.id });
+    const scarf = await product('Bufanda', { manufacturerId: lisbon.id });
+    const cap = await product('Gorra', { manufacturerId: lisbon.id });
+    const open = async () =>
+      (
+        (await call('POST', '/purchases', { manufacturerId: lisbon.id, date: '2026-12-03' }))
+          .body as Purchase
+      ).id;
+    const add = (id: string, productId: string, extra: Record<string, unknown> = {}) =>
+      call('POST', `/purchases/${id}/lines`, {
+        productId,
+        quantity: 1,
+        unitCostCents: 100,
+        ...extra,
+      });
+
+    const first = await open();
+    // Nothing to go by yet: the product's own rate.
+    expect((await add(first, shirt.id)).body.lines.at(-1).vatRate).toBe(21);
+    await call('PATCH', `/purchases/${first}/lines/${shirt.id}`, { vatRate: 23 });
+    expect((await add(first, scarf.id)).body.lines.at(-1).vatRate).toBe(23);
+    expect((await add(first, cap.id, { vatRate: 10 })).body.lines.at(-1).vatRate).toBe(10);
+
+    const second = await open();
+    expect((await add(second, shirt.id)).body.lines.at(-1).vatRate).toBe(10);
+    // Bought at another rate, still sold at its own.
+    expect((await productNow(cap.id)).vatRate).toBe(21);
+  });
+
   it('fills an open purchase line by line, with the stock following each change', async () => {
     const maker = await manufacturer('Abalorios Oeste');
     const other = await manufacturer('Abalorios Este');
@@ -245,7 +276,9 @@ describe.skipIf(!h)('manufacturers and purchases (integration)', () => {
       vatRate: 10,
     });
     expect(lowered.body).toMatchObject({ baseCents: 1200, vatCents: 120, totalCents: 1320 });
-    expect(await productNow(ring.id)).toMatchObject({ quantity: 9, costCents: 200, vatRate: 10 });
+    // The rate it was bought at stays on the line; the product keeps the one it is sold with.
+    expect(lowered.body.lines[0]).toMatchObject({ vatRate: 10 });
+    expect(await productNow(ring.id)).toMatchObject({ quantity: 9, costCents: 200, vatRate: 21 });
 
     // Seven sold: only two of the six received are left, so the line cannot drop to zero.
     await call('POST', '/tickets', { lines: [{ productId: ring.id, quantity: 7 }] });

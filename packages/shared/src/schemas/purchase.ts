@@ -11,7 +11,11 @@ const BoughtQuantity = z.number().int().positive().max(1_000_000);
 export const PurchaseStatusSchema = z.enum(['open', 'closed']);
 export type PurchaseStatus = z.infer<typeof PurchaseStatusSchema>;
 
-/** A line keeps the name and reference of the moment: later edits to the product do not change it. */
+/**
+ * A line keeps the name and reference of the moment: later edits to the product do not change it.
+ * Its VAT rate is the one the goods were bought with, which can differ from the rate the product
+ * is sold with (bought in Portugal at 23 %, sold in Spain at 21 %).
+ */
 export const PurchaseLineSchema = z.object({
   productId: ObjectIdString,
   name: z.string(),
@@ -55,11 +59,16 @@ export type Purchase = z.infer<typeof PurchaseSchema>;
 /** The most lines one purchase can carry. */
 export const MAX_PURCHASE_LINES = 200;
 
-/** A product received: its name, reference and VAT rate are read from the stock. */
+/**
+ * A product received: its name and reference are read from the stock. Without `vatRate` it takes
+ * the rate of the last line of the purchase, else of the last purchase from the same manufacturer,
+ * else the product's own.
+ */
 export const AddPurchaseLineSchema = z.object({
   productId: ObjectIdString,
   quantity: BoughtQuantity,
   unitCostCents: Cents.nonnegative(),
+  vatRate: VatRateSchema.optional(),
 });
 export type AddPurchaseLine = z.infer<typeof AddPurchaseLineSchema>;
 
@@ -90,7 +99,7 @@ export type UpdatePurchase = z.infer<typeof UpdatePurchaseSchema>;
 export const UpdatePurchaseLineSchema = z.object({
   quantity: BoughtQuantity.optional(),
   unitCostCents: Cents.nonnegative().optional(),
-  /** Also becomes the VAT rate of the product. */
+  /** The purchase rate only: the product keeps the rate it is sold with. */
   vatRate: VatRateSchema.optional(),
 });
 export type UpdatePurchaseLine = z.infer<typeof UpdatePurchaseLineSchema>;

@@ -27,7 +27,9 @@ import { firstValueFrom, type Observable } from 'rxjs';
 import { ApiClient } from '../../../core/api/api-client';
 import { apiErrorMessage } from '../../../core/api/errors';
 import { formatCents, formatUnits } from '../../../core/format';
+import { readStored, writeStored } from '../../../core/storage';
 import { DateField } from '../../../core/ui/date-field';
+import { Dropdown } from '../../../core/ui/dropdown';
 import { Icon } from '../../../core/ui/icon';
 import { NumericInput } from '../../../core/ui/numeric-input';
 import { PageHeader } from '../../../core/ui/page-header';
@@ -41,15 +43,25 @@ import {
 import { SupplierAvatar } from '../manufacturers/supplier-avatar';
 import {
   NO_MANUFACTURER,
+  OPTIONAL_COLUMNS,
+  PURCHASE_COLUMNS_KEY,
   annulMessage,
   cellText,
   isUntouched,
   lineBaseCents,
+  lineRetailCents,
+  lineTotalCents,
   newProductName,
+  parseColumns,
   pickerProducts,
+  productCellText,
   purchaseUnits,
   readCell,
+  readProductCell,
+  toggleColumn,
   type LineCell,
+  type OptionalColumn,
+  type ProductCell,
 } from './purchases-logic';
 import { SupplierPicker } from './supplier-picker';
 
@@ -68,6 +80,7 @@ type Suggestion = { kind: 'product'; product: Product } | { kind: 'create'; name
     PageHeader,
     Icon,
     DateField,
+    Dropdown,
     NumericInput,
     ConfirmDialogModule,
     SupplierAvatar,
@@ -202,23 +215,54 @@ type Suggestion = { kind: 'product'; product: Product } | { kind: 'create'; name
         </aside>
 
         <section class="lines" aria-label="Productos de la compra">
-          @if (!open()) {
-            <p class="closed-note muted small">
-              <app-icon name="lock" />
-              Compra cerrada: reábrela para cambiar sus productos.
-            </p>
-          }
+          <div class="lines-bar">
+            @if (!open()) {
+              <p class="closed-note muted small">
+                <app-icon name="lock" />
+                Compra cerrada: reábrela para cambiar sus productos.
+              </p>
+            }
+            <app-dropdown class="columns-menu" label="Elegir las columnas de la tabla">
+              <app-icon trigger name="adjustments-horizontal" />
+              <span trigger>Columnas</span>
+              <div panel class="dd-menu" role="group" aria-label="Columnas opcionales">
+                @for (column of optionalColumns; track column.id) {
+                  <label class="dd-opt column-opt">
+                    <input
+                      type="checkbox"
+                      [checked]="shown(column.id)"
+                      (change)="toggleColumn(column.id)"
+                    />
+                    {{ column.label }}
+                  </label>
+                }
+              </div>
+            </app-dropdown>
+          </div>
           <div class="card table-card">
             <div class="table-scroll">
               <table class="grid" [class.readonly]="!open()">
                 <thead>
                   <tr>
                     <th scope="col" class="c-name">Producto</th>
-                    <th scope="col">Referencia</th>
                     <th scope="col" class="num">Cantidad</th>
-                    <th scope="col" class="num">Coste ud. sin IVA (€)</th>
-                    <th scope="col" class="num">IVA (%)</th>
-                    <th scope="col" class="num">Total sin IVA</th>
+                    <th scope="col" class="num" title="Precio por unidad, sin IVA">Precio ud.</th>
+                    <th scope="col" class="num" title="IVA de la compra">IVA</th>
+                    <th scope="col" class="num" title="Precio de venta al público, IVA incluido">
+                      PVP
+                    </th>
+                    @if (shown('saleVat')) {
+                      <th scope="col" class="num">IVA venta</th>
+                    }
+                    @if (shown('base')) {
+                      <th scope="col" class="num">Total sin IVA</th>
+                    }
+                    @if (shown('total')) {
+                      <th scope="col" class="num">Total con IVA</th>
+                    }
+                    @if (shown('retail')) {
+                      <th scope="col" class="num">Total PVP</th>
+                    }
                     @if (open()) {
                       <th scope="col" class="c-actions"><span class="sr-only">Quitar</span></th>
                     }
@@ -226,14 +270,17 @@ type Suggestion = { kind: 'product'; product: Product } | { kind: 'create'; name
                 </thead>
                 <tbody>
                   @for (line of p.lines; track line.productId) {
+                    @let product = productOf(line);
                     <tr>
                       <td class="c-name">
                         <span class="name">{{ line.name }}</span>
                         @if (isNew(line)) {
                           <span class="badge accent">Nuevo</span>
                         }
+                        @if (line.sku) {
+                          <span class="sku muted">{{ line.sku }}</span>
+                        }
                       </td>
-                      <td class="muted">{{ line.sku ?? '—' }}</td>
                       @for (cell of cells; track cell) {
                         <td class="num">
                           @if (open()) {
@@ -250,14 +297,53 @@ type Suggestion = { kind: 'product'; product: Product } | { kind: 'create'; name
                               (focus)="field.select()"
                               (change)="commit(line, cell, field)"
                               (keydown.enter)="next($event, line, cell)"
-                              (keydown.escape)="revert(line, cell, field)"
+                              (keydown.escape)="revert(field, text(line, cell))"
                             />
                           } @else {
                             {{ text(line, cell) }}
                           }
                         </td>
                       }
-                      <td class="num total">{{ money(lineBase(line)) }}</td>
+                      @for (cell of productCells(); track cell) {
+                        <td class="num">
+                          @if (!product) {
+                            <span class="muted">—</span>
+                          } @else if (open()) {
+                            <input
+                              #field
+                              class="cell"
+                              type="text"
+                              autocomplete="off"
+                              [id]="cellId(line.productId, cell)"
+                              [appNumeric]="cell === 'price' ? 'decimal' : 'integer'"
+                              [attr.inputmode]="cell === 'price' ? 'decimal' : 'numeric'"
+                              [attr.aria-label]="cellLabels[cell] + ' de ' + line.name"
+                              [value]="productText(product, cell)"
+                              (focus)="field.select()"
+                              (change)="commitProduct(product, cell, field)"
+                              (keydown.enter)="next($event, line, cell)"
+                              (keydown.escape)="revert(field, productText(product, cell))"
+                            />
+                          } @else {
+                            {{ productText(product, cell) }}
+                          }
+                        </td>
+                      }
+                      @if (shown('base')) {
+                        <td class="num total">{{ money(lineBase(line)) }}</td>
+                      }
+                      @if (shown('total')) {
+                        <td class="num total">{{ money(lineTotal(line)) }}</td>
+                      }
+                      @if (shown('retail')) {
+                        <td class="num total">
+                          @if (product) {
+                            {{ money(lineRetail(line, product)) }}
+                          } @else {
+                            <span class="muted">—</span>
+                          }
+                        </td>
+                      }
                       @if (open()) {
                         <td class="c-actions">
                           <button
@@ -289,7 +375,6 @@ type Suggestion = { kind: 'product'; product: Product } | { kind: 'create'; name
                 aria-label="Producto nuevo"
                 (submit)="$event.preventDefault(); createDraft(newName, newSku)"
               >
-                <app-icon class="add-icon" name="plus" />
                 <input
                   #newName
                   id="purchase-new-name"
@@ -312,10 +397,10 @@ type Suggestion = { kind: 'product'; product: Product } | { kind: 'create'; name
                   aria-label="Referencia del producto nuevo"
                   (keydown.escape)="cancelDraft()"
                 />
-                <button type="submit" class="btn sm primary">Crear y añadir</button>
+                <button type="submit" class="btn primary">Crear nuevo</button>
                 <button
                   type="button"
-                  class="btn sm ghost icon"
+                  class="btn ghost icon"
                   aria-label="Cancelar el producto nuevo"
                   title="Cancelar"
                   (click)="cancelDraft()"
@@ -325,11 +410,10 @@ type Suggestion = { kind: 'product'; product: Product } | { kind: 'create'; name
               </form>
             } @else if (open()) {
               <div class="add">
-                <app-icon class="add-icon" name="plus" />
                 <label class="sr-only" for="purchase-add">Añadir producto</label>
                 <input
                   id="purchase-add"
-                  class="add-input"
+                  class="input add-input"
                   type="text"
                   autocomplete="off"
                   role="combobox"
@@ -346,6 +430,8 @@ type Suggestion = { kind: 'product'; product: Product } | { kind: 'create'; name
                   (blur)="searching.set(false)"
                   (keydown)="onAddKey($event)"
                 />
+                <!-- Drawn inside the field like its placeholder; a press on it reaches the field. -->
+                <app-icon class="add-icon" name="plus" />
                 @if (suggestionsOpen()) {
                   <ul id="purchase-suggestions" class="suggestions" role="listbox">
                     @for (item of suggestions(); track $index) {
@@ -412,15 +498,29 @@ export class PurchasePage {
   protected readonly count = formatUnits;
   protected readonly purchases = purchasesLabel;
   protected readonly lineBase = lineBaseCents;
+  protected readonly lineTotal = lineTotalCents;
+  protected readonly lineRetail = lineRetailCents;
   protected readonly text = cellText;
+  protected readonly productText = productCellText;
   protected readonly noProvider = NO_MANUFACTURER;
   protected readonly today = todayIn(DEFAULT_TIME_ZONE);
   protected readonly cells: readonly LineCell[] = ['quantity', 'cost', 'vat'];
-  protected readonly cellLabels: Record<LineCell, string> = {
+  protected readonly cellLabels: Record<LineCell | ProductCell, string> = {
     quantity: 'Cantidad',
-    cost: 'Coste por unidad sin IVA',
-    vat: 'IVA',
+    cost: 'Precio por unidad sin IVA',
+    vat: 'IVA de compra',
+    price: 'PVP',
+    saleVat: 'IVA de venta',
   };
+  protected readonly optionalColumns = OPTIONAL_COLUMNS;
+  /** The optional columns shown, as this browser remembers them. */
+  private readonly extraColumns = signal<OptionalColumn[]>(
+    parseColumns(readStored(PURCHASE_COLUMNS_KEY)),
+  );
+  /** The product's own figures edited from the table: the PVP always, its sale VAT if asked for. */
+  protected readonly productCells = computed<ProductCell[]>(() =>
+    this.shown('saleVat') ? ['price', 'saleVat'] : ['price'],
+  );
 
   protected readonly purchase = signal<Purchase | null>(null);
   protected readonly manufacturers = signal<Manufacturer[]>([]);
@@ -439,10 +539,22 @@ export class PurchasePage {
   /** A new product being named before it is created: the name typed in the search, to finish. */
   protected readonly draft = signal<{ name: string } | null>(null);
   private creating = false;
+  /**
+   * The VAT rate a product added next is bought at: the one of the last line added or changed.
+   * `null` until there is one, and then the server picks it from the last purchase.
+   */
+  private lastVat: number | null = null;
 
   protected readonly open = computed(() => this.purchase()?.status === 'open');
-  /** Name and reference, the cells, the line total and, while open, the remove button. */
-  protected readonly columns = computed(() => 3 + this.cells.length + (this.open() ? 1 : 0));
+  /** Name and reference, the line's cells, the product's, the totals shown and the remove button. */
+  protected readonly columns = computed(
+    () =>
+      1 +
+      this.cells.length +
+      this.productCells().length +
+      this.extraColumns().filter((column) => column !== 'saleVat').length +
+      (this.open() ? 1 : 0),
+  );
   protected readonly manufacturer = computed(() => {
     const id = this.purchase()?.manufacturerId;
     return id ? this.manufacturers().find((m) => m.id === id) : undefined;
@@ -462,6 +574,10 @@ export class PurchasePage {
     return (this.products() ?? []).filter(({ id }) => !onPurchase.has(id));
   });
   private readonly manufacturerId = computed(() => this.purchase()?.manufacturerId ?? null);
+  /** The stock by id, for the figures of each line's product. */
+  private readonly productById = computed(
+    () => new Map((this.products() ?? []).map((product) => [product.id, product])),
+  );
 
   protected readonly suggestions = computed<Suggestion[]>(() => {
     const products = this.products();
@@ -501,6 +617,8 @@ export class PurchasePage {
       const id = this.id();
       untracked(() => this.load(id));
     });
+    // The table shows each product's PVP, so the stock is read from the start.
+    this.refreshProducts();
     this.api.manufacturers().subscribe({
       next: (manufacturers) => this.manufacturers.set(manufacturers),
       error: (error: unknown) => this.error.set(apiErrorMessage(error)),
@@ -512,6 +630,7 @@ export class PurchasePage {
     this.api.purchase(id).subscribe({
       next: (purchase) => {
         this.purchase.set(purchase);
+        this.lastVat = purchase.lines.at(-1)?.vatRate ?? null;
         this.loading.set(false);
         // An open purchase with nothing on it yet is waiting for its first product.
         if (purchase.status === 'open' && !purchase.lines.length && !prefersNativePickers()) {
@@ -559,7 +678,10 @@ export class PurchasePage {
   /** Opens the search, reading the stock first when the lines changed it since the last time. */
   protected startSearch(): void {
     this.searching.set(true);
-    if (!this.productsStale) return;
+    if (this.productsStale) this.refreshProducts();
+  }
+
+  private refreshProducts(): void {
     this.productsStale = false;
     // After the changes on their way, so the stock read already has them.
     void this.queue.then(() =>
@@ -614,12 +736,26 @@ export class PurchasePage {
     this.manufacturers.update((list) => withManufacturer(list, manufacturer));
   }
 
-  protected cellId(productId: string, cell: LineCell): string {
+  protected cellId(productId: string, cell: LineCell | ProductCell): string {
     return `purchase-${cell}-${productId}`;
   }
 
   protected isNew(line: PurchaseLine): boolean {
     return this.created().has(line.productId);
+  }
+
+  protected productOf(line: PurchaseLine): Product | undefined {
+    return this.productById().get(line.productId);
+  }
+
+  protected shown(column: OptionalColumn): boolean {
+    return this.extraColumns().includes(column);
+  }
+
+  protected toggleColumn(column: OptionalColumn): void {
+    const next = toggleColumn(this.extraColumns(), column);
+    this.extraColumns.set(next);
+    writeStored(PURCHASE_COLUMNS_KEY, JSON.stringify(next));
   }
 
   /** What was typed in a cell is saved; a wrong value says why and goes back to the old one. */
@@ -640,16 +776,45 @@ export class PurchasePage {
     void this.sendLines(
       () => this.api.updatePurchaseLine(purchase.id, line.productId, change),
       restore,
-    );
+    ).then((saved) => {
+      if (saved && change.vatRate !== undefined) this.lastVat = change.vatRate;
+    });
   }
 
-  protected revert(line: PurchaseLine, cell: LineCell, field: HTMLInputElement): void {
-    field.value = cellText(line, cell);
+  /** The PVP or sale VAT typed is saved on the product itself, not on the purchase. */
+  protected commitProduct(product: Product, cell: ProductCell, field: HTMLInputElement): void {
+    const result = readProductCell(product, cell, field.value);
+    const restore = () => (field.value = productCellText(product, cell));
+    if (!result.ok) {
+      this.error.set(result.message);
+      restore();
+      return;
+    }
+    if (!result.change) {
+      restore();
+      return;
+    }
+    this.api.updateProduct(product.id, result.change).subscribe({
+      next: (saved) => {
+        this.error.set('');
+        this.products.update((list) =>
+          list ? list.map((current) => (current.id === saved.id ? saved : current)) : list,
+        );
+      },
+      error: (error: unknown) => {
+        this.error.set(apiErrorMessage(error));
+        restore();
+      },
+    });
+  }
+
+  protected revert(field: HTMLInputElement, text: string): void {
+    field.value = text;
     field.blur();
   }
 
   /** Enter leaves the cell (which saves it) for the same one of the next row, or the search. */
-  protected next(event: Event, line: PurchaseLine, cell: LineCell): void {
+  protected next(event: Event, line: PurchaseLine, cell: LineCell | ProductCell): void {
     event.preventDefault();
     const lines = this.purchase()?.lines ?? [];
     const index = lines.findIndex((current) => current.productId === line.productId);
@@ -759,24 +924,30 @@ export class PurchasePage {
     }
     this.draft.set(null);
     this.created.update((ids) => new Set([...ids, product.id]));
+    this.products.update((list) => (list ? [...list, product] : list));
     await this.addProduct(product);
   }
 
   /**
-   * Puts a product on the purchase, one unit at the cost the stock has for it, and leaves the
-   * cursor on its quantity.
+   * Puts a product on the purchase, one unit at the cost the stock has for it and the VAT rate of
+   * the last line, and leaves the cursor on its quantity.
    */
   private async addProduct(product: Product): Promise<void> {
     const purchase = this.purchase();
     if (!purchase) return;
+    const vatRate = this.lastVat;
     const added = await this.sendLines(() =>
       this.api.addPurchaseLine(purchase.id, {
         productId: product.id,
         quantity: 1,
         unitCostCents: product.costCents,
+        ...(vatRate !== null && { vatRate }),
       }),
     );
-    if (!added || prefersNativePickers()) return;
+    if (!added) return;
+    const line = this.purchase()?.lines.find((current) => current.productId === product.id);
+    if (line) this.lastVat = line.vatRate;
+    if (prefersNativePickers()) return;
     afterNextRender(() => document.getElementById(this.cellId(product.id, 'quantity'))?.focus(), {
       injector: this.injector,
     });

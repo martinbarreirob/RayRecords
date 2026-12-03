@@ -1,4 +1,11 @@
-import type { Product, Purchase, PurchaseLine, UpdatePurchaseLine } from '@rayrecords/shared';
+import {
+  withVat,
+  type Product,
+  type Purchase,
+  type PurchaseLine,
+  type UpdateProduct,
+  type UpdatePurchaseLine,
+} from '@rayrecords/shared';
 import { centsToField, eurosToCents } from '../../../core/format';
 import { byName, normalizeText } from '../../../core/text';
 import { parseQuantity, parseVatRate } from '../stock/stock-logic';
@@ -208,4 +215,90 @@ export function readCell(line: PurchaseLine, cell: LineCell, text: string): Cell
       return { ok: true, change: vatRate === line.vatRate ? null : { vatRate } };
     }
   }
+}
+
+// Columns of the purchase table
+
+/** Columns shown only when asked for; the product, quantity, unit cost, VAT and PVP always are. */
+export type OptionalColumn = 'saleVat' | 'base' | 'total' | 'retail';
+
+export const OPTIONAL_COLUMNS: readonly { id: OptionalColumn; label: string }[] = [
+  { id: 'saleVat', label: 'IVA de venta' },
+  { id: 'base', label: 'Total sin IVA' },
+  { id: 'total', label: 'Total con IVA' },
+  { id: 'retail', label: 'Total PVP' },
+];
+
+/** Where this browser remembers the optional columns shown. */
+export const PURCHASE_COLUMNS_KEY = 'rayrecords.purchase.columns';
+
+/** The optional columns stored, in table order; anything unknown is left out. */
+export function parseColumns(stored: string | null): OptionalColumn[] {
+  if (!stored) return [];
+  let value: unknown;
+  try {
+    value = JSON.parse(stored);
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(value)) return [];
+  return OPTIONAL_COLUMNS.map(({ id }) => id).filter((id) => value.includes(id));
+}
+
+/** The columns with `column` shown or hidden, in table order. */
+export function toggleColumn(
+  shown: readonly OptionalColumn[],
+  column: OptionalColumn,
+): OptionalColumn[] {
+  const next = new Set(shown);
+  if (next.has(column)) next.delete(column);
+  else next.add(column);
+  return OPTIONAL_COLUMNS.map(({ id }) => id).filter((id) => next.has(id));
+}
+
+/** What a line cost with its purchase VAT. */
+export function lineTotalCents(
+  line: Pick<PurchaseLine, 'quantity' | 'unitCostCents' | 'vatRate'>,
+): number {
+  return withVat(lineBaseCents(line), line.vatRate);
+}
+
+/** What the units of a line sell for at the product's retail price. */
+export function lineRetailCents(
+  line: Pick<PurchaseLine, 'quantity'>,
+  product: Pick<Product, 'priceCents'>,
+): number {
+  return line.quantity * product.priceCents;
+}
+
+/** The figures of the product itself that the table edits: its retail price and sale VAT. */
+export type ProductCell = 'price' | 'saleVat';
+
+export function productCellText(
+  product: Pick<Product, 'priceCents' | 'vatRate'>,
+  cell: ProductCell,
+): string {
+  return cell === 'price' ? centsToField(product.priceCents) : String(product.vatRate);
+}
+
+export type ProductCellResult =
+  { ok: true; change: UpdateProduct | null } | { ok: false; message: string };
+
+/** Reads what was typed into a product cell, like `readCell` does for the line's own. */
+export function readProductCell(
+  product: Pick<Product, 'priceCents' | 'vatRate'>,
+  cell: ProductCell,
+  text: string,
+): ProductCellResult {
+  if (cell === 'price') {
+    const priceCents = parseUnitCost(text);
+    if (priceCents === null)
+      return { ok: false, message: 'El PVP no es válido; por ejemplo 19,90' };
+    return { ok: true, change: priceCents === product.priceCents ? null : { priceCents } };
+  }
+  const vatRate = parseVatRate(text);
+  if (vatRate === null) {
+    return { ok: false, message: 'El IVA debe ser un número entero de 0 a 100' };
+  }
+  return { ok: true, change: vatRate === product.vatRate ? null : { vatRate } };
 }

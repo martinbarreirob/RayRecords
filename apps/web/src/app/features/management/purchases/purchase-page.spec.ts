@@ -8,15 +8,17 @@ import type {
   Product,
   Purchase,
   PurchaseLine,
+  UpdateProduct,
   UpdatePurchase,
   UpdatePurchaseLine,
 } from '@rayrecords/shared';
 import { purchaseTotals } from '@rayrecords/shared';
 import { Subject, of, throwError } from 'rxjs';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiClient } from '../../../core/api/api-client';
 import { providePrimeNgTheme } from '../../../core/theme/provide-primeng';
 import { PurchasePage } from './purchase-page';
+import { PURCHASE_COLUMNS_KEY } from './purchases-logic';
 
 const BIJUSOL: Manufacturer = {
   id: '1'.repeat(24),
@@ -50,14 +52,19 @@ const RING = product(1, { name: 'Anillo', sku: 'AN-1', costCents: 350 });
 const CHAIN = product(2, { name: 'Cadena', costCents: 500, vatRate: 10 });
 const OTHER = product(3, { name: 'Pendientes', manufacturerId: BETA.id, costCents: 200 });
 
-function line(of: Product, quantity: number, unitCostCents = of.costCents): PurchaseLine {
+function line(
+  of: Product,
+  quantity: number,
+  unitCostCents = of.costCents,
+  vatRate = of.vatRate,
+): PurchaseLine {
   return {
     productId: of.id,
     name: of.name,
     ...(of.sku && { sku: of.sku }),
     quantity,
     unitCostCents,
-    vatRate: of.vatRate,
+    vatRate,
   };
 }
 
@@ -82,6 +89,9 @@ function purchase(lines: PurchaseLine[], overrides: Partial<Purchase> = {}): Pur
 
 describe('PurchasePage', () => {
   type Fixture = ComponentFixture<PurchasePage>;
+
+  // The optional columns are remembered by the browser: each test starts with none.
+  beforeEach(() => localStorage.removeItem(PURCHASE_COLUMNS_KEY));
 
   function setup(start: Purchase, overrides: Partial<Record<keyof ApiClient, unknown>> = {}) {
     let current = start;
@@ -118,8 +128,18 @@ describe('PurchasePage', () => {
           sku: undefined,
         };
         return answer(
-          purchase([...current.lines, line(bought, input.quantity, input.unitCostCents)], current),
+          purchase(
+            [
+              ...current.lines,
+              line(bought, input.quantity, input.unitCostCents, input.vatRate ?? bought.vatRate),
+            ],
+            current,
+          ),
         );
+      }),
+      updateProduct: vi.fn((id: string, change: UpdateProduct) => {
+        const found = [RING, CHAIN, OTHER].find((p) => p.id === id)!;
+        return of({ ...found, ...change } as Product);
       }),
       removePurchaseLine: vi.fn((_id: string, productId: string) =>
         answer(
@@ -188,8 +208,9 @@ describe('PurchasePage', () => {
     byId(id).dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
   }
 
-  it('shows the manufacturer card, the lines and the VAT of each rate on its summed base', () => {
+  it('shows the manufacturer card, the lines and the VAT of each rate on its summed base', async () => {
     const { fixture } = setup(purchase([line(RING, 10), line(CHAIN, 2)]));
+    await settle(fixture);
     expect(text(el(fixture).querySelector('h1'))).toBe('Compra n.º 7');
     expect(text(el(fixture).querySelector('.crumb a'))).toBe('Compras');
     expect(text(el(fixture).querySelector('.page-eyebrow'))).toBe('Abierta · guardada');
@@ -206,13 +227,106 @@ describe('PurchasePage', () => {
     expect(totals).toMatch(/Total ?53,35/);
     expect(totals).toContain('12 unidades sumadas al stock');
 
+    // The default columns; the reference goes under the name.
+    expect([...el(fixture).querySelectorAll('thead th')].map((th) => text(th))).toEqual([
+      'Producto',
+      'Cantidad',
+      'Precio ud.',
+      'IVA',
+      'PVP',
+      'Quitar',
+    ]);
     const rows = [...el(fixture).querySelectorAll('tbody tr')];
-    expect(text(rows[0]!.querySelector('.c-name'))).toBe('Anillo');
-    expect(text(rows[0]!.querySelectorAll('td')[1])).toBe('AN-1');
+    expect(text(rows[0]!.querySelector('.c-name .name'))).toBe('Anillo');
+    expect(text(rows[0]!.querySelector('.c-name .sku'))).toBe('AN-1');
     expect(byId('purchase-quantity-' + RING.id).value).toBe('10');
     expect(byId('purchase-cost-' + RING.id).value).toBe('3,50');
     expect(byId('purchase-vat-' + CHAIN.id).value).toBe('10');
-    expect(text(rows[0]!.querySelector('.total'))).toContain('35,00');
+    expect(byId('purchase-price-' + RING.id).value).toBe('10,00');
+    expect(rows[0]!.querySelector('.total')).toBeNull();
+  });
+
+  it('shows the totals asked for from the columns menu and remembers them', async () => {
+    const { fixture } = setup(purchase([line(RING, 10), line(CHAIN, 2)]));
+    el(fixture).querySelector<HTMLButtonElement>('.columns-menu .trigger')!.click();
+    await settle(fixture);
+    const options = [...document.querySelectorAll<HTMLLabelElement>('.column-opt')];
+    expect(options.map((label) => text(label))).toEqual([
+      'IVA de venta',
+      'Total sin IVA',
+      'Total con IVA',
+      'Total PVP',
+    ]);
+    for (const option of options.slice(1)) option.querySelector('input')!.click();
+    await settle(fixture);
+
+    expect([...el(fixture).querySelectorAll('thead th')].map((th) => text(th))).toEqual([
+      'Producto',
+      'Cantidad',
+      'Precio ud.',
+      'IVA',
+      'PVP',
+      'Total sin IVA',
+      'Total con IVA',
+      'Total PVP',
+      'Quitar',
+    ]);
+    const totals = [...el(fixture).querySelectorAll('tbody tr')[0]!.querySelectorAll('.total')];
+    expect(totals.map((td) => text(td))).toEqual(['35,00 €', '42,35 €', '100,00 €']);
+    expect(JSON.parse(localStorage.getItem(PURCHASE_COLUMNS_KEY)!)).toEqual([
+      'base',
+      'total',
+      'retail',
+    ]);
+  });
+
+  it('saves the PVP and the sale VAT on the product, apart from the VAT it was bought at', async () => {
+    localStorage.setItem(PURCHASE_COLUMNS_KEY, '["saleVat"]');
+    const { fixture, api } = setup(purchase([line(RING, 10, 350, 23)]));
+    await settle(fixture);
+    expect(byId('purchase-vat-' + RING.id).value).toBe('23');
+    expect(byId('purchase-saleVat-' + RING.id).value).toBe('21');
+
+    await edit(fixture, 'purchase-price-' + RING.id, '12,90');
+    expect(api.updateProduct).toHaveBeenCalledWith(RING.id, { priceCents: 1290 });
+    expect(byId('purchase-price-' + RING.id).value).toBe('12,90');
+
+    await edit(fixture, 'purchase-saleVat-' + RING.id, '10');
+    expect(api.updateProduct).toHaveBeenLastCalledWith(RING.id, { vatRate: 10 });
+    expect(api.updatePurchaseLine).not.toHaveBeenCalled();
+    expect(byId('purchase-vat-' + RING.id).value).toBe('23');
+  });
+
+  it('adds the next product at the VAT rate of the last line added or changed', async () => {
+    const { fixture, api } = setup(purchase([line(RING, 1, 350, 23)]));
+    await search(fixture, 'Cadena');
+    press('purchase-add', 'Enter');
+    await settle(fixture);
+    expect(api.addPurchaseLine).toHaveBeenLastCalledWith(
+      expect.any(String),
+      expect.objectContaining({ productId: CHAIN.id, vatRate: 23 }),
+    );
+    expect(byId('purchase-vat-' + CHAIN.id).value).toBe('23');
+
+    await edit(fixture, 'purchase-vat-' + CHAIN.id, '10');
+    await search(fixture, 'Pendientes');
+    press('purchase-add', 'Enter');
+    await settle(fixture);
+    expect(api.addPurchaseLine).toHaveBeenLastCalledWith(
+      expect.any(String),
+      expect.objectContaining({ productId: OTHER.id, vatRate: 10 }),
+    );
+  });
+
+  it('leaves the VAT rate of the first product of an empty purchase to the server', async () => {
+    const { fixture, api } = setup(purchase([]));
+    await search(fixture, 'Anillo');
+    press('purchase-add', 'Enter');
+    await settle(fixture);
+    const [[, sent]] = vi.mocked(
+      api.addPurchaseLine as (id: string, input: AddPurchaseLine) => unknown,
+    ).mock.calls;
+    expect(sent).not.toHaveProperty('vatRate');
   });
 
   it('saves a cell as soon as it is left and keeps the stock in step', async () => {
@@ -225,7 +339,7 @@ describe('PurchasePage', () => {
     expect(api.updatePurchaseLine).toHaveBeenLastCalledWith(expect.any(String), RING.id, {
       unitCostCents: 375,
     });
-    expect(text(el(fixture).querySelector('tbody .total'))).toContain('45,00');
+    expect(byId('purchase-cost-' + RING.id).value).toBe('3,75');
 
     // The same value sends nothing.
     await edit(fixture, 'purchase-vat-' + RING.id, '21');
@@ -271,6 +385,7 @@ describe('PurchasePage', () => {
       productId: OTHER.id,
       quantity: 1,
       unitCostCents: 200,
+      vatRate: 21,
     });
     expect(el(fixture).querySelectorAll('tbody tr')).toHaveLength(2);
     expect(byId('purchase-add').value).toBe('');

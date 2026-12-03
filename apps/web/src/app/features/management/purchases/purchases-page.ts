@@ -299,10 +299,10 @@ import { SupplierPicker } from './supplier-picker';
             <header class="detail-head">
               <span class="head-title">
                 <h2>Compra n.º {{ purchase.number }}</h2>
-                <span class="muted">{{ purchase.longWhen }}</span>
                 @if (purchase.status === 'open') {
                   <span class="badge warning">Abierta</span>
                 }
+                <span class="muted head-date">{{ purchase.longWhen }}</span>
               </span>
               <span class="head-actions">
                 <a
@@ -347,10 +347,6 @@ import { SupplierPicker } from './supplier-picker';
         <div>
           <dt>Proveedor</dt>
           <dd [class.muted]="!purchase.manufacturerName">{{ purchase.provider }}</dd>
-        </div>
-        <div>
-          <dt>Fecha de compra</dt>
-          <dd>{{ purchase.when }}</dd>
         </div>
         @if (purchase.reference) {
           <div>

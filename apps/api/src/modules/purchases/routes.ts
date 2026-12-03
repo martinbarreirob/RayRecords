@@ -54,15 +54,23 @@ function lineOn(doc: PurchaseDoc, productId: string): { line: PurchaseLineDoc; i
   return { line, index };
 }
 
-/** A line as the product is now: its name, reference and VAT rate are copied from the stock. */
-function lineOf(product: ProductDoc, quantity: number, unitCostCents: number): PurchaseLineDoc {
+/**
+ * A line as the product is now: its name and reference are copied from the stock, and so is its
+ * VAT rate unless the purchase was made at another one.
+ */
+function lineOf(
+  product: ProductDoc,
+  quantity: number,
+  unitCostCents: number,
+  vatRate: number = product.vatRate ?? DEFAULT_VAT_RATE,
+): PurchaseLineDoc {
   return {
     productId: product._id,
     name: product.name,
     ...(product.sku !== undefined && { sku: product.sku }),
     quantity,
     unitCostCents,
-    vatRate: product.vatRate ?? DEFAULT_VAT_RATE,
+    vatRate,
   };
 }
 
@@ -88,6 +96,23 @@ export const purchasesRoutes: FastifyPluginAsyncZod = async (app) => {
     const manufacturer = await c.manufacturers.findOne({ _id: new ObjectId(id) });
     if (!manufacturer) throw new ApiError(400, 'validation_error', 'El proveedor no existe');
     return manufacturer;
+  }
+
+  /**
+   * The VAT rate a new line of a purchase starts with when none is given: the one of its last
+   * line, else of the last line of the newest other purchase from the same manufacturer (a
+   * supplier abroad bills at its own country's rate), else `undefined` for the product's own.
+   */
+  async function lastVatRate(doc: PurchaseDoc): Promise<number | undefined> {
+    const last = doc.lines.at(-1);
+    if (last) return last.vatRate;
+    // With no supplier there is no "same manufacturer" to learn from.
+    if (!doc.manufacturerId) return undefined;
+    const previous = await c.purchases.findOne(
+      { _id: { $ne: doc._id }, manufacturerId: doc.manufacturerId, 'lines.0': { $exists: true } },
+      { sort: { createdAt: -1 }, projection: { lines: { $slice: -1 } } },
+    );
+    return previous?.lines.at(-1)?.vatRate;
   }
 
   /**
@@ -311,7 +336,7 @@ export const purchasesRoutes: FastifyPluginAsyncZod = async (app) => {
       schema: { params: IdParams, body: AddPurchaseLineSchema, response: { 201: PurchaseSchema } },
     },
     async (request, reply) => {
-      const { productId, quantity, unitCostCents } = request.body;
+      const { productId, quantity, unitCostCents, vatRate } = request.body;
       const [doc, product] = await Promise.all([
         findOpenPurchase(request.params.id),
         c.products.findOne({ _id: new ObjectId(productId) }),
@@ -328,7 +353,7 @@ export const purchasesRoutes: FastifyPluginAsyncZod = async (app) => {
       }
       if (!product) throw new ApiError(400, 'validation_error', 'El producto no existe');
 
-      const line = lineOf(product, quantity, unitCostCents);
+      const line = lineOf(product, quantity, unitCostCents, vatRate ?? (await lastVatRate(doc)));
       await receive(line, doc.manufacturerId, new Date());
       const saved = await saveLines(
         doc,
@@ -340,8 +365,9 @@ export const purchasesRoutes: FastifyPluginAsyncZod = async (app) => {
   );
 
   /**
-   * Corrects a line of an open purchase. The stock follows the difference in units, the cost
-   * becomes the product's and so does the VAT rate.
+   * Corrects a line of an open purchase. The stock follows the difference in units and the cost
+   * becomes the product's. The VAT rate stays on the line: the product keeps the one it is sold
+   * with.
    */
   app.patch(
     '/purchases/:id/lines/:productId',
@@ -361,7 +387,6 @@ export const purchasesRoutes: FastifyPluginAsyncZod = async (app) => {
       const delta = quantity - line.quantity;
       const set: Partial<ProductDoc> = {
         ...(unitCostCents !== undefined && { costCents: unitCostCents }),
-        ...(vatRate !== undefined && { vatRate }),
       };
       // How many units the stock really moved, to undo them if the line cannot be saved.
       let moved = 0;

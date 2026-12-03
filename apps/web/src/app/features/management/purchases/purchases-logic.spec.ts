@@ -6,12 +6,18 @@ import {
   filterPurchases,
   isUntouched,
   lineBaseCents,
+  lineRetailCents,
+  lineTotalCents,
   newProductName,
+  parseColumns,
   pickerProducts,
+  productCellText,
   purchaseUnits,
   purchasesTotal,
   readCell,
+  readProductCell,
   toPurchaseRows,
+  toggleColumn,
 } from './purchases-logic';
 
 const ACME = '1'.repeat(24);
@@ -231,5 +237,46 @@ describe('the purchase screen', () => {
     expect(newProductName(stock, '  Café   en grano ')).toBe('Café en grano');
     expect(newProductName(stock, 'cafe MOLIDO')).toBeNull();
     expect(newProductName(stock, '   ')).toBeNull();
+  });
+});
+
+describe('purchase table columns', () => {
+  it('reads the optional columns stored, in table order, ignoring anything else', () => {
+    expect(parseColumns(null)).toEqual([]);
+    expect(parseColumns('not json')).toEqual([]);
+    expect(parseColumns('{"base":true}')).toEqual([]);
+    expect(parseColumns('["retail","nope","base"]')).toEqual(['base', 'retail']);
+  });
+
+  it('shows and hides a column, keeping the table order', () => {
+    expect(toggleColumn(['retail'], 'base')).toEqual(['base', 'retail']);
+    expect(toggleColumn(['base', 'retail'], 'base')).toEqual(['retail']);
+  });
+
+  it('works out the totals of a line with its purchase VAT and at its retail price', () => {
+    const line = { quantity: 3, unitCostCents: 333, vatRate: 23 };
+    expect(lineBaseCents(line)).toBe(999);
+    expect(lineTotalCents(line)).toBe(1229);
+    expect(lineRetailCents(line, { priceCents: 1290 })).toBe(3870);
+  });
+});
+
+describe('product cells of a purchase line', () => {
+  const ring = { priceCents: 1290, vatRate: 21 };
+
+  it('shows the PVP and the sale VAT', () => {
+    expect(productCellText(ring, 'price')).toBe('12,90');
+    expect(productCellText(ring, 'saleVat')).toBe('21');
+  });
+
+  it('reads a new PVP or sale VAT, nothing when unchanged, and refuses wrong ones', () => {
+    expect(readProductCell(ring, 'price', '14,5')).toEqual({
+      ok: true,
+      change: { priceCents: 1450 },
+    });
+    expect(readProductCell(ring, 'price', '12,90')).toEqual({ ok: true, change: null });
+    expect(readProductCell(ring, 'price', 'abc')).toMatchObject({ ok: false });
+    expect(readProductCell(ring, 'saleVat', '10')).toEqual({ ok: true, change: { vatRate: 10 } });
+    expect(readProductCell(ring, 'saleVat', '7,5')).toMatchObject({ ok: false });
   });
 });
