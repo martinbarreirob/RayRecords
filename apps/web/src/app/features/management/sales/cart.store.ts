@@ -1,6 +1,17 @@
 import { Injectable, signal } from '@angular/core';
-import type { Product } from '@rayrecords/shared';
+import type { Product, Ticket, TicketCustomer } from '@rayrecords/shared';
+import type { AppliedVoucher, ReturnChoice } from './exchange-logic';
 import { addToCart, removeLine, setQuantity, type CartLine } from './sales-logic';
+
+/** A sale set aside while another customer is served: everything the cart held. */
+export interface ParkedSale {
+  lines: CartLine[];
+  ticket: Ticket | null;
+  choices: Record<string, ReturnChoice>;
+  voucher: AppliedVoucher | null;
+  customer: TicketCustomer | null;
+  gift: boolean;
+}
 
 /**
  * The cart being filled. It lives outside the sales screen so that leaving to check the stock and
@@ -9,6 +20,18 @@ import { addToCart, removeLine, setQuantity, type CartLine } from './sales-logic
 @Injectable({ providedIn: 'root' })
 export class CartStore {
   readonly lines = signal<CartLine[]>([]);
+  // The rest of the sale lives here too, so leaving Ventas and coming back keeps all of it.
+  /** The ticket the customer brought, loaded from «Canjear», and the lines ticked to give back. */
+  readonly ticket = signal<Ticket | null>(null);
+  readonly choices = signal<Record<string, ReturnChoice>>({});
+  /** A voucher that pays (part of) the sale. */
+  readonly voucher = signal<AppliedVoucher | null>(null);
+  /** «Factura»: the ticket is made out to this customer. */
+  readonly customer = signal<TicketCustomer | null>(null);
+  /** «Regalo»: a copy without prices is printed too. */
+  readonly gift = signal(false);
+  /** «Aparcar venta»: one sale waiting while the next customer pays. */
+  readonly parked = signal<ParkedSale | null>(null);
 
   add(product: Product, amount = 1): void {
     this.lines.update((lines) => addToCart(lines, product, amount));

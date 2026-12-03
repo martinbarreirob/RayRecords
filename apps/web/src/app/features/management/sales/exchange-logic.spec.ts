@@ -2,27 +2,44 @@ import { describe, expect, it } from 'vitest';
 import {
   exchangeBalance,
   isPastPeriod,
-  parseLookup,
+  parseRedeemCode,
+  returnPicks,
   returnedCents,
   ticketAgeDays,
   type ReturnPick,
 } from './exchange-logic';
 
-describe('parseLookup', () => {
-  it('reads a number, with or without the hash', () => {
-    expect(parseLookup('12')).toEqual({ number: 12 });
-    expect(parseLookup(' #12 ')).toEqual({ number: 12 });
-    expect(parseLookup('# 7')).toEqual({ number: 7 });
+describe('parseRedeemCode', () => {
+  it('reads a ticket number, with or without the hash', () => {
+    expect(parseRedeemCode('12')).toEqual({ kind: 'ticket', number: 12 });
+    expect(parseRedeemCode(' #12 ')).toEqual({ kind: 'ticket', number: 12 });
   });
 
-  it('reads a gift code however it was typed', () => {
-    for (const text of ['RG-7K3Q9X', 'rg-7k3q9x', 'rg7k3q9x', '7k3q9x']) {
-      expect(parseLookup(text)).toEqual({ giftCode: 'RG-7K3Q9X' });
-    }
+  it('reads whole gift and voucher codes however they were typed', () => {
+    for (const text of ['RG-7K3Q9X', 'rg7k3q9x', ' rg-7k3q9x '])
+      expect(parseRedeemCode(text)).toEqual({ kind: 'gift', giftCode: 'RG-7K3Q9X' });
+    expect(parseRedeemCode('vl-2m4p6q')).toEqual({ kind: 'voucher', code: 'VL-2M4P6Q' });
   });
 
-  it('finds nothing in an empty, zero or symbol-only text', () => {
-    for (const text of ['', '   ', '0', '#', '---']) expect(parseLookup(text)).toBeNull();
+  it('wants the whole code, with its prefix', () => {
+    for (const text of ['', '0', '#', '7K3Q9X', 'RG-7K3', 'VL-7K3Q9XX', 'XX-7K3Q9X'])
+      expect(parseRedeemCode(text)).toBeNull();
+  });
+});
+
+describe('returnPicks', () => {
+  const ticket = {
+    lines: [
+      { productId: 'a', name: 'Disco', quantity: 2, unitPriceCents: 1000 },
+      { productId: 'b', name: 'Libro', quantity: 1, unitPriceCents: 1500 },
+    ],
+  };
+
+  it('keeps only the ticked lines, at the price they were sold', () => {
+    expect(returnPicks(ticket, { b: { quantity: 1, restock: false } })).toEqual([
+      { productId: 'b', name: 'Libro', quantity: 1, unitPriceCents: 1500, restock: false },
+    ]);
+    expect(returnPicks(ticket, {})).toEqual([]);
   });
 });
 

@@ -1,6 +1,12 @@
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
 import { provideRouter, Router } from '@angular/router';
-import type { CreateTicket, Product, StockCategory, Ticket } from '@rayrecords/shared';
+import {
+  EMPTY_SHOP,
+  type CreateTicket,
+  type Product,
+  type StockCategory,
+  type Ticket,
+} from '@rayrecords/shared';
 import { NEVER, of, throwError } from 'rxjs';
 import { describe, expect, it, vi } from 'vitest';
 import { ApiClient } from '../../../core/api/api-client';
@@ -219,24 +225,56 @@ describe('SalesPage', () => {
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
   });
 
-  it('empties the cart from the button next to its title', () => {
+  it('has «Canjear» in the header of the cart', () => {
     const { fixture } = setup();
     const head = el(fixture).querySelector<HTMLElement>('.cart-head')!;
-    expect(head.querySelector('.clear')).toBeNull();
+    expect(head.querySelector('.redeem')?.textContent?.trim()).toBe('Canjear');
+    head.querySelector<HTMLButtonElement>('.redeem')!.click();
+    expect((fixture.componentInstance as unknown as { redeemOpen(): boolean }).redeemOpen()).toBe(
+      true,
+    );
+  });
+
+  it('empties the cart and parks a sale from the links at the bottom of the body', () => {
+    const { fixture } = setup();
+    const links = () =>
+      [...el(fixture).querySelectorAll('.links .link:not(.redeem-link)')].map((node) =>
+        node.textContent?.trim(),
+      );
+    expect(links()).toEqual([]);
 
     addToCart(fixture, 'Café');
-    const clear = head.querySelector<HTMLButtonElement>('.clear')!;
-    expect(clear.textContent?.trim()).toBe('Vaciar');
-    // The phone shows a second, small "Vaciar" at the left of the print button.
-    const footButtons = el(fixture).querySelectorAll('.cart-foot .foot-actions button');
-    expect([...footButtons].map((b) => b.textContent?.trim())).toEqual([
-      'Vaciar',
-      'Imprimir ticket',
-    ]);
-
-    clear.click();
+    expect(links()).toEqual(['Vaciar carrito', 'Aparcar venta']);
+    button(el(fixture), 'Aparcar venta').click();
     fixture.detectChanges();
     expect(lineNames(fixture)).toEqual([]);
+    expect(links()).toEqual(['Recuperar venta aparcada']);
+
+    // Another customer meanwhile: bringing the parked sale back parks this one in its place.
+    addToCart(fixture, 'Agua');
+    button(el(fixture), 'Recuperar venta aparcada').click();
+    fixture.detectChanges();
+    expect(lineNames(fixture)).toEqual(['Café']);
+    expect(TestBed.inject(CartStore).parked()?.lines).toEqual([
+      { productId: water.id, quantity: 1 },
+    ]);
+
+    button(el(fixture), 'Vaciar carrito').click();
+    fixture.detectChanges();
+    expect(lineNames(fixture)).toEqual([]);
+  });
+
+  it('lays a line out as name and unit price, quantity, total and the bin', () => {
+    const { fixture } = setup();
+    addToCart(fixture, 'Café');
+    const line = el(fixture).querySelector<HTMLElement>('.line')!;
+    expect([...line.children].map((node) => node.className.split(' ')[0])).toEqual([
+      'line-text',
+      'stepper',
+      'line-total',
+      'btn',
+    ]);
+    expect(line.querySelector('.line-unit')?.textContent).toContain('3,50');
   });
 
   it('adds with the button, up to the stock, and totals the cart', () => {
@@ -285,61 +323,128 @@ describe('SalesPage', () => {
     expect(lineNames(fixture)).toEqual([]);
   });
 
-  it('sells as a gift when "Regalo" is ticked, and unticks it afterwards', () => {
-    const { fixture, api } = setup();
-    const gift = () =>
-      Array.from(el(fixture).querySelectorAll<HTMLLabelElement>('.checks label'))
-        .find((label) => label.textContent?.includes('Regalo'))!
-        .querySelector('input')!;
-    addToCart(fixture, 'Agua');
-    gift().click();
-    fixture.detectChanges();
-    button(el(fixture), 'Imprimir ticket').click();
-    fixture.detectChanges();
+  describe('the foot', () => {
+    const opt = (fixture: ComponentFixture<SalesPage>, label: string) =>
+      button(el(fixture).querySelector<HTMLElement>('.opts')!, label);
+    const page = (fixture: ComponentFixture<SalesPage>) =>
+      fixture.componentInstance as unknown as {
+        giftOpen(): boolean;
+        customerOpen(): boolean;
+        setGift(on: boolean): void;
+        setCustomer(customer: unknown): void;
+      };
 
-    expect(api.createTicket).toHaveBeenCalledWith({
-      lines: [{ productId: water.id, quantity: 1 }],
-      gift: true,
+    it('shows the total, then the print button, then Factura and Regalo, always', () => {
+      const { fixture } = setup();
+      const foot = el(fixture).querySelector<HTMLElement>('.cart-foot')!;
+      expect([...foot.children].map((node) => node.className)).toEqual([
+        'cart-total',
+        'btn primary ticket',
+        'opts',
+      ]);
+      expect(foot.querySelector('.cart-total')?.textContent).toContain('Total · IVA incluido');
+      // No price on the button: the total is right above it.
+      expect(foot.querySelector('.ticket')?.textContent?.trim()).toBe('Imprimir ticket');
+      expect(opt(fixture, 'Factura')).toBeTruthy();
+      expect(opt(fixture, 'Regalo')).toBeTruthy();
     });
-    expect(gift().checked).toBe(false);
-  });
 
-  it('offers "Regalo" only with something in the cart', () => {
-    const { fixture } = setup();
-    const gift = () =>
-      Array.from(el(fixture).querySelectorAll<HTMLLabelElement>('.checks label'))
-        .find((label) => label.textContent?.includes('Regalo'))!
-        .querySelector('input')!;
-    expect(gift().disabled).toBe(true);
-    addToCart(fixture, 'Agua');
-    expect(gift().disabled).toBe(false);
+    it('sells as a gift once it is added from its window, and forgets it afterwards', () => {
+      const { fixture, api } = setup();
+      addToCart(fixture, 'Agua');
+      opt(fixture, 'Regalo').click();
+      expect(page(fixture).giftOpen()).toBe(true);
+      page(fixture).setGift(true);
+      fixture.detectChanges();
+      expect(opt(fixture, 'Regalo añadido').getAttribute('aria-pressed')).toBe('true');
+
+      button(el(fixture), 'Imprimir ticket').click();
+      fixture.detectChanges();
+      expect(api.createTicket).toHaveBeenCalledWith({
+        lines: [{ productId: water.id, quantity: 1 }],
+        gift: true,
+      });
+      expect(opt(fixture, 'Regalo').getAttribute('aria-pressed')).toBe('false');
+    });
+
+    it('makes the ticket out to the customer saved from «Factura»', () => {
+      const { fixture, api } = setup();
+      const customer = { name: 'Ana Ruiz', taxId: '12345678Z', address: 'Rua Augusta 120' };
+      addToCart(fixture, 'Agua');
+      opt(fixture, 'Factura').click();
+      expect(page(fixture).customerOpen()).toBe(true);
+      page(fixture).setCustomer(customer);
+      fixture.detectChanges();
+      expect(opt(fixture, 'Factura').textContent).toContain('Factura · Ana');
+      expect(opt(fixture, 'Factura').classList.contains('filled')).toBe(true);
+      expect(opt(fixture, 'Factura').querySelector('.edit-mark')).not.toBeNull();
+
+      button(el(fixture), 'Imprimir ticket').click();
+      expect(api.createTicket).toHaveBeenCalledWith({
+        lines: [{ productId: water.id, quantity: 1 }],
+        customer,
+      });
+    });
   });
 
   describe('exchange', () => {
-    const draft = (unitPriceCents: number) => ({
-      ticketId: 'd'.repeat(24),
-      ticketNumber: 4,
-      returns: [{ productId: water.id, name: 'Agua', quantity: 1, unitPriceCents, restock: true }],
+    const sold = (unitPriceCents: number, quantity = 1): Ticket => ({
+      id: 'd'.repeat(24),
+      number: 4,
+      lines: [{ productId: water.id, name: 'Agua', quantity, unitPriceCents }],
+      totalCents: unitPriceCents * quantity,
+      createdAt: new Date().toISOString(),
     });
-    const startExchange = (
-      fixture: ComponentFixture<SalesPage>,
-      value: ReturnType<typeof draft>,
-    ) => {
-      (
-        fixture.componentInstance as unknown as { exchange: { set(v: unknown): void } }
-      ).exchange.set(value);
+    const load = (fixture: ComponentFixture<SalesPage>, value: Ticket) => {
+      (fixture.componentInstance as unknown as { loadTicket(t: Ticket): void }).loadTicket(value);
+      fixture.detectChanges();
+    };
+    const tick = (fixture: ComponentFixture<SalesPage>) => {
+      el(fixture).querySelector<HTMLInputElement>('.return-check')!.click();
       fixture.detectChanges();
     };
 
-    it('takes the returns off the total and sends them with the sale', () => {
+    it('opens «Canjear» with the ticket sent from Tickets and drops it from the address', () => {
+      const tickets = vi.fn(() => of([]));
+      const { fixture } = setup({ tickets, business: () => of(EMPTY_SHOP) });
+      fixture.componentRef.setInput('cambio', '000051');
+      fixture.detectChanges();
+      const page = fixture.componentInstance as unknown as {
+        redeemOpen(): boolean;
+        redeemLookup(): string;
+      };
+      expect(page.redeemOpen()).toBe(true);
+      expect(page.redeemLookup()).toBe('000051');
+      expect(tickets).toHaveBeenCalledWith({ number: 51, limit: 1 });
+      expect(TestBed.inject(Router).navigate).toHaveBeenCalledWith([], {
+        queryParams: { cambio: null },
+        queryParamsHandling: 'merge',
+        replaceUrl: true,
+      });
+    });
+
+    it('shows the ticket as a card with every line unticked', () => {
+      const { fixture } = setup();
+      load(fixture, sold(200));
+      const card = el(fixture).querySelector<HTMLElement>('.card')!;
+      expect(card.querySelector('.card-head strong')?.textContent).toContain('Ticket n.º 000004');
+      expect(card.querySelector('.card-head .card-close')).not.toBeNull();
+      expect(card.textContent).toContain('Marca lo que devuelve el cliente.');
+      expect(card.querySelector<HTMLInputElement>('.return-check')!.checked).toBe(false);
+      // Nothing ticked: nothing to print yet.
+      expect(button(el(fixture), 'Imprimir ticket').disabled).toBe(true);
+    });
+
+    it('takes the ticked returns off the total and sends them with the sale', () => {
       const { fixture, api } = setup();
       addToCart(fixture, 'Café');
-      startExchange(fixture, draft(200));
-      expect(el(fixture).querySelector('.exchange')?.textContent).toContain(
-        'Devolución del ticket n.º 000004',
-      );
+      load(fixture, sold(200));
+      tick(fixture);
+      button(el(fixture), 'Defectuoso').click();
+      fixture.detectChanges();
       expect(el(fixture).querySelector('.cart-total')?.textContent).toContain('A pagar');
       expect(el(fixture).querySelector('.cart-total strong')?.textContent).toContain('1,50');
+      expect(el(fixture).querySelector('.breakdown')?.textContent).toContain('−2,00');
 
       button(el(fixture), 'Imprimir cambio').click();
       fixture.detectChanges();
@@ -347,28 +452,37 @@ describe('SalesPage', () => {
         lines: [{ productId: coffee.id, quantity: 1 }],
         exchange: {
           ticketId: 'd'.repeat(24),
-          returns: [{ productId: water.id, quantity: 1, restock: true }],
+          returns: [{ productId: water.id, quantity: 1, restock: false }],
         },
       });
-      // Once printed the returns are gone with the cart.
-      expect(el(fixture).querySelector('.exchange')).toBeNull();
+      // Once printed the ticket is gone with the cart.
+      expect(el(fixture).querySelector('.card')).toBeNull();
+    });
+
+    it('returns more than one unit with the stepper of the line', () => {
+      const { fixture } = setup();
+      load(fixture, sold(200, 3));
+      tick(fixture);
+      button(el(fixture).querySelector<HTMLElement>('.return')!, 'Una unidad más').click();
+      fixture.detectChanges();
+      expect(el(fixture).querySelector('.return-price')?.textContent).toContain('−4,00');
     });
 
     it('leaves what is over in a voucher and prints with nothing to pay', () => {
       const { fixture, api } = setup();
       addToCart(fixture, 'Agua');
-      startExchange(fixture, draft(500));
-      expect(el(fixture).querySelector('.alert.info')?.textContent).toContain('4,40');
+      load(fixture, sold(500));
+      tick(fixture);
+      expect(el(fixture).querySelector('.owed')?.textContent).toContain('4,40');
       expect(el(fixture).querySelector('.cart-total strong')?.textContent).toContain('0,00');
-      // Nothing is left to pay, so there is no voucher to pay with either.
-      expect(el(fixture).querySelector('.apply-voucher')).toBeNull();
       button(el(fixture), 'Imprimir cambio y vale').click();
       expect(api.createTicket).toHaveBeenCalledTimes(1);
     });
 
     it('closes a return with nothing new: all of it goes to a voucher', () => {
       const { fixture, api } = setup();
-      startExchange(fixture, draft(500));
+      load(fixture, sold(500));
+      tick(fixture);
       button(el(fixture), 'Imprimir cambio y vale').click();
       expect(api.createTicket).toHaveBeenCalledWith({
         lines: [],
@@ -379,14 +493,36 @@ describe('SalesPage', () => {
       });
     });
 
-    it('drops the returns when the cart is emptied or they are taken off', () => {
+    it('adds another of the same product with «Otro igual»', () => {
+      const { fixture } = setup();
+      load(fixture, sold(60));
+      tick(fixture);
+      button(el(fixture), 'Otro igual').click();
+      fixture.detectChanges();
+      expect(lineNames(fixture)).toEqual(['Agua']);
+    });
+
+    it('keeps the loaded ticket and its returns when leaving Ventas and coming back', () => {
+      const { fixture } = setup();
+      load(fixture, sold(200));
+      tick(fixture);
+      fixture.destroy();
+      const again = TestBed.createComponent(SalesPage);
+      again.detectChanges();
+      const card = (again.nativeElement as HTMLElement).querySelector('.card');
+      expect(card?.textContent).toContain('Ticket n.º 000004');
+      expect(card?.querySelector<HTMLInputElement>('.return-check')?.checked).toBe(true);
+    });
+
+    it('drops the ticket with the close button of its card', () => {
       const { fixture } = setup();
       addToCart(fixture, 'Café');
-      startExchange(fixture, draft(200));
-      button(el(fixture), 'Quitar').click();
+      load(fixture, sold(200));
+      tick(fixture);
+      button(el(fixture), 'Quitar el ticket').click();
       fixture.detectChanges();
-      expect(el(fixture).querySelector('.exchange')).toBeNull();
-      expect(button(el(fixture), 'Cambio de un ticket')).toBeTruthy();
+      expect(el(fixture).querySelector('.card')).toBeNull();
+      expect(el(fixture).querySelector('.cart-total')?.textContent).toContain('Total');
     });
   });
 
@@ -396,9 +532,10 @@ describe('SalesPage', () => {
       balanceCents: number,
       acceptExpired = false,
     ) => {
-      (fixture.componentInstance as unknown as { applyVoucher(v: unknown): void }).applyVoucher({
+      (fixture.componentInstance as unknown as { loadVoucher(v: unknown): void }).loadVoucher({
         code: 'VL-AAAAAA',
         balanceCents,
+        expiresAt: null,
         acceptExpired,
       });
       fixture.detectChanges();
@@ -407,9 +544,9 @@ describe('SalesPage', () => {
     it('pays part of the sale and leaves the rest to the till', () => {
       const { fixture, api } = setup();
       addToCart(fixture, 'Café');
-      expect(el(fixture).querySelector('.apply-voucher')).not.toBeNull();
       apply(fixture, 200);
-      expect(el(fixture).querySelector('.voucher-row')?.textContent).toContain('VL-AAAAAA');
+      expect(el(fixture).querySelector('.card')?.textContent).toContain('Vale VL-AAAAAA');
+      expect(el(fixture).querySelector('.breakdown')?.textContent).toContain('−2,00');
       expect(el(fixture).querySelector('.cart-total strong')?.textContent).toContain('1,50');
       button(el(fixture), 'Imprimir ticket').click();
       expect(api.createTicket).toHaveBeenCalledWith({
@@ -418,31 +555,35 @@ describe('SalesPage', () => {
       });
     });
 
-    it('takes no more than the sale costs and says what the voucher keeps', () => {
+    it('says what it pays only in the breakdown, not on its card', () => {
       const { fixture } = setup();
-      addToCart(fixture, 'Café');
       apply(fixture, 1000);
+      const card = () => el(fixture).querySelector<HTMLElement>('.card')!;
+      expect(card().textContent).toContain('Se aplicará cuando haya algo que pagar.');
+      addToCart(fixture, 'Café');
+      expect(card().textContent).not.toContain('Se aplicará');
+      expect(card().textContent).not.toContain('Paga');
       expect(el(fixture).querySelector('.cart-total strong')?.textContent).toContain('0,00');
-      expect(el(fixture).querySelector('.voucher-row')?.textContent).toContain('6,50');
     });
 
     it('sends that the cashier accepted an expired one', () => {
       const { fixture, api } = setup();
       addToCart(fixture, 'Café');
       apply(fixture, 100, true);
+      expect(el(fixture).querySelector('.card .alert.warning')).not.toBeNull();
       button(el(fixture), 'Imprimir ticket').click();
       expect(api.createTicket).toHaveBeenCalledWith(
         expect.objectContaining({ voucher: { code: 'VL-AAAAAA', acceptExpired: true } }),
       );
     });
 
-    it('is dropped with the cart and can be taken off', () => {
+    it('can be taken off with the close button of its card', () => {
       const { fixture } = setup();
       addToCart(fixture, 'Café');
       apply(fixture, 100);
-      button(el(fixture), 'Quitar').click();
+      button(el(fixture), 'Quitar el vale').click();
       fixture.detectChanges();
-      expect(el(fixture).querySelector('.voucher-row')).toBeNull();
+      expect(el(fixture).querySelector('.card')).toBeNull();
     });
   });
 

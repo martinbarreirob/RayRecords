@@ -25,11 +25,11 @@
   text-decoration: underline;
 }
 
-/* Products take three quarters; the cart never gets narrower than it needs. */
+/* Products take most of the width; the cart a bit more than a quarter, and never less than it needs. */
 .layout {
   display: grid;
   flex: 1 1 0;
-  grid-template-columns: minmax(0, 3fr) minmax(260px, 1fr);
+  grid-template-columns: minmax(0, 3fr) minmax(300px, 1.2fr);
   gap: var(--space-4);
   min-height: 0;
 }
@@ -612,23 +612,13 @@
     font-weight: 600;
   }
 
-  /* "Vaciar" moves from the header to the foot, next to the print button. */
-  .cart-head .clear {
+  /* «Canjear» leaves the bar of the sheet and becomes a link at the bottom of the body. */
+  .cart-head .redeem {
     display: none;
   }
 
-  .foot-actions {
-    flex-direction: row;
-    gap: var(--space-2);
-  }
-
-  .clear-foot {
-    display: inline-flex;
-    flex: none;
-  }
-
-  .foot-actions .ticket {
-    flex: 1 1 0;
+  .redeem-link {
+    display: inline;
   }
 
   .cart-body {
@@ -638,13 +628,21 @@
     min-height: 0;
   }
 
-  .lines {
+  .cart-scroll {
     flex: 1 1 auto;
     overflow-y: auto;
   }
 
   .cart-empty {
     flex: none;
+  }
+
+  /* Bigger targets for a finger: the name takes the first row, the quantity and the total the second. */
+  .line {
+    grid-template-areas:
+      'text text remove'
+      'stepper total total';
+    grid-template-columns: auto minmax(0, 1fr) auto;
   }
 
   .cart-foot {
@@ -656,12 +654,14 @@
   }
 
   .stepper .btn.icon,
-  .line-remove {
+  .line-remove,
+  .card-close {
     width: var(--control-height);
     min-height: var(--control-height);
   }
 
   .stepper .input {
+    width: 52px;
     min-height: var(--control-height);
     font-size: max(16px, var(--text-base));
   }
