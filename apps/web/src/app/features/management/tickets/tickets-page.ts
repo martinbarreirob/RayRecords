@@ -50,6 +50,10 @@ import {
   ticketsTotal,
   toTicketRows,
   unitsLabel,
+  vatBreakdown,
+  vatSummary,
+  canExchange,
+  exchangeDeadline,
   type DateRange,
   type RangePreset,
   type TicketRow,
@@ -60,6 +64,7 @@ import { FitViewport } from '../../../core/ui/fit-viewport';
 import { AddButton } from '../../../core/ui/add-button';
 import { StockSearchService } from '../../../core/stock-search/stock-search.service';
 import { TicketPrinter } from '../../../core/print/ticket-printer';
+import { BusinessStore } from '../../../core/business/business.store';
 import { ConfirmationService } from 'primeng/api';
 import { ConfirmDialogModule } from 'primeng/confirmdialog';
 import { RouterLink } from '@angular/router';
@@ -314,14 +319,19 @@ import { RouterLink } from '@angular/router';
             @if (ticket) {
               <span class="sheet-name">Ticket n.º {{ numberLabel(ticket.number) }}</span>
               <span class="muted">{{ ticket.when }}</span>
+              @if (deadline(); as limit) {
+                <span class="deadline" [class.late]="limit.late">{{ limit.text }}</span>
+              }
+              @if (ticket.giftCode) {
+                <span class="muted">
+                  Código regalo <strong class="num">{{ ticket.giftCode }}</strong>
+                </span>
+              }
             }
           </span>
           @if (ticket) {
             <div class="receipt-sheet">
               <ng-container *ngTemplateOutlet="lines; context: { $implicit: ticket }" />
-              <div class="sheet-actions">
-                <ng-container *ngTemplateOutlet="actions; context: { $implicit: ticket }" />
-              </div>
             </div>
           }
         </app-bottom-sheet>
@@ -332,13 +342,13 @@ import { RouterLink } from '@angular/router';
               <span class="head-title">
                 <h2>Ticket n.º {{ numberLabel(ticket.number) }}</h2>
                 <span class="muted" title="Fecha de expedición">{{ ticket.when }}</span>
-              </span>
-              <span class="head-actions">
-                <ng-container *ngTemplateOutlet="actions; context: { $implicit: ticket }" />
+                @if (deadline(); as limit) {
+                  <span class="deadline" [class.late]="limit.late">{{ limit.text }}</span>
+                }
               </span>
               @if (ticket.giftCode) {
                 <span class="head-gift">
-                  <span class="muted">Ticket regalo</span>
+                  <span class="muted">Código regalo</span>
                   <strong class="num">{{ ticket.giftCode }}</strong>
                 </span>
               }
@@ -352,44 +362,63 @@ import { RouterLink } from '@angular/router';
     </div>
 
     <ng-template #actions let-ticket>
-      <button type="button" class="btn" [class.sm]="!phone()" (click)="customerOpen.set(true)">
-        <app-icon name="file-invoice" />
-        {{ ticket.customer ? 'Datos de factura' : 'Pide factura' }}
-      </button>
-      <button
-        type="button"
-        class="btn"
-        [class.sm]="!phone()"
-        [disabled]="giftSaving()"
-        (click)="printer.print(ticket, { reprint: true })"
-      >
-        <app-icon name="printer" />
-        Imprimir
-      </button>
-      @if (!ticket.giftCode) {
-        <button
-          type="button"
-          class="btn"
-          [class.sm]="!phone()"
-          [disabled]="giftSaving()"
-          (click)="makeGift(ticket)"
-        >
-          <app-icon name="gift" />
-          Hacer regalo
+      <!-- Printing the ticket is what is asked for most: one wide button, the other copies under it. -->
+      <div class="ticket-actions">
+        <button type="button" class="btn primary" [disabled]="busy()" (click)="printTicket(ticket)">
+          <app-icon name="printer" />
+          Imprimir ticket
         </button>
-      }
+        <div class="more-actions">
+          <button
+            type="button"
+            class="btn"
+            [title]="
+              ticket.giftCode
+                ? 'Copia sin precios con el código ' + ticket.giftCode
+                : 'Crea el código y saca la copia sin precios'
+            "
+            [disabled]="busy()"
+            (click)="giftReceipt(ticket)"
+          >
+            <app-icon name="gift" />
+            Regalo
+          </button>
+          <!-- With the invoice data saved it looks filled and carries a pencil: it opens them to see or edit. -->
+          <button
+            type="button"
+            class="btn invoice"
+            [class.filled]="!!ticket.customer"
+            [title]="
+              ticket.customer
+                ? 'Factura a nombre de ' + ticket.customer.name + ': ver o editar los datos'
+                : 'Pide los datos del cliente y saca la copia'
+            "
+            [disabled]="busy()"
+            (click)="customerOpen.set(true)"
+          >
+            <app-icon name="file-invoice" />
+            Factura
+            @if (ticket.customer) {
+              <app-icon class="edit-mark" name="pencil" />
+            }
+          </button>
+          @if (exchangeable(ticket)) {
+            <a
+              class="btn"
+              title="Cambio o devolución: abre Ventas con este ticket"
+              routerLink="/gestion/ventas"
+              [queryParams]="{ cambio: numberLabel(ticket.number) }"
+            >
+              <app-icon name="arrows-exchange" />
+              Cambio
+            </a>
+          }
+        </div>
+      </div>
     </ng-template>
 
     <ng-template #lines let-ticket>
       @let receipt = detail();
-      @if (ticket.customer; as customer) {
-        <div class="customer">
-          <span class="muted">Cliente</span>
-          <strong>{{ customer.name }}</strong>
-          <span>NIF {{ customer.taxId }}</span>
-          <span>{{ customer.address }}</span>
-        </div>
-      }
       <ul class="lines">
         @for (line of receipt?.lines ?? []; track $index) {
           <li>
@@ -430,26 +459,10 @@ import { RouterLink } from '@angular/router';
         </ul>
       }
       <footer class="receipt-foot">
-        <table class="vat" aria-label="Desglose del IVA">
-          <thead>
-            <tr>
-              <th scope="col">IVA</th>
-              <th scope="col" class="num">Base</th>
-              <th scope="col" class="num">Cuota</th>
-            </tr>
-          </thead>
-          <tbody>
-            @for (row of receipt?.vat ?? []; track row.rate) {
-              <tr>
-                <td>{{ row.rate }} %</td>
-                <td class="num">{{ money(row.baseCents) }}</td>
-                <td class="num">{{ money(row.vatCents) }}</td>
-              </tr>
-            }
-          </tbody>
-        </table>
         <div class="foot-total">
-          <span class="muted">{{ units(ticket.units) }} · IVA incluido</span>
+          <span class="muted num" [title]="vatBreakdown(receipt?.vat ?? [])">
+            {{ units(ticket.units) }} · {{ vatSummary(receipt?.vat ?? []) }}
+          </span>
           <span class="total">
             Total <strong class="num">{{ money(ticket.totalCents) }}</strong>
           </span>
@@ -465,6 +478,7 @@ import { RouterLink } from '@angular/router';
             A favor del cliente: vale {{ issued.code }} por {{ money(issued.amountCents) }}.
           </p>
         }
+        <ng-container *ngTemplateOutlet="actions; context: { $implicit: ticket }" />
       </footer>
     </ng-template>
 
@@ -472,6 +486,7 @@ import { RouterLink } from '@angular/router';
       [open]="customerOpen()"
       [customer]="selected()?.customer ?? null"
       [removable]="!!selected()?.customer"
+      confirmLabel="Guardar e imprimir"
       [saving]="customerSaving()"
       [error]="customerError()"
       (confirmed)="saveCustomer($event)"
@@ -485,6 +500,7 @@ export class TicketsPage {
   protected readonly stockSearch = inject(StockSearchService);
   protected readonly printer = inject(TicketPrinter);
   private readonly api = inject(ApiClient);
+  private readonly business = inject(BusinessStore);
 
   /** Query parameter: the ticket to open. */
   readonly ticket = input<string>();
@@ -493,6 +509,9 @@ export class TicketsPage {
 
   protected readonly money = formatCents;
   protected readonly units = unitsLabel;
+  protected readonly vatSummary = vatSummary;
+  protected readonly vatBreakdown = vatBreakdown;
+  protected readonly exchangeable = canExchange;
   protected readonly numberLabel = ticketNumberLabel;
   protected readonly limit = TICKETS_LIMIT;
   protected readonly invoiceChoices = INVOICE_CHOICES;
@@ -562,12 +581,23 @@ export class TicketsPage {
     return `${visible.length} ${noun} · ${formatCents(ticketsTotal(visible))}`;
   });
 
+  /** The last day the chosen ticket can be exchanged, with the period set in «Formato de ticket». */
+  protected readonly deadline = computed(() => {
+    const ticket = this.selected();
+    return ticket ? exchangeDeadline(ticket, this.business.business().giftDays, Date.now()) : null;
+  });
+
+  /** A save is on its way: printing now would print the ticket as it was. */
+  protected readonly busy = computed(() => this.giftSaving() || this.customerSaving());
+
   /** Phone only: the chosen ticket rises from the bottom edge as a sheet. */
   protected readonly sheetOpen = signal(false);
   private deepLinkOpened = false;
 
   constructor() {
     this.load();
+    // The exchange period comes with the business data.
+    this.business.load();
     // An exact number not among the loaded tickets is looked up on the server.
     effect((onCleanup) => {
       const number = this.missingNumber();
@@ -733,6 +763,8 @@ export class TicketsPage {
         this.customerOpen.set(false);
         this.pickedId.set(saved.id);
         this.replace(saved);
+        // The customer asked for the invoice: it comes out with their data at once.
+        if (saved.customer) this.printer.print(saved, { reprint: true, only: 'customer' });
       },
       error: (error: unknown) => {
         this.customerSaving.set(false);
@@ -741,9 +773,20 @@ export class TicketsPage {
     });
   }
 
+  /** Another copy of the ticket with prices: what "can you print me the ticket?" asks for. */
+  protected printTicket(ticket: Ticket): void {
+    this.printer.print(ticket, { reprint: true, only: 'customer' });
+  }
+
+  /** The gift receipt: made the first time, printed again with the same code after that. */
+  protected giftReceipt(ticket: Ticket): void {
+    if (ticket.giftCode) this.printer.print(ticket, { reprint: true, only: 'gift' });
+    else this.makeGift(ticket);
+  }
+
   /**
-   * The customer decides afterwards that it is a gift: the ticket gets its code and prints again
-   * with the copy without prices. The code stays the same if it already had one.
+   * The customer decides afterwards that it is a gift: the ticket gets its code and its copy
+   * without prices is printed. The code stays the same if it already had one.
    */
   protected makeGift(ticket: Ticket): void {
     if (this.giftSaving()) return;
@@ -753,7 +796,7 @@ export class TicketsPage {
       next: (saved) => {
         this.giftSaving.set(false);
         this.replace(saved);
-        this.printer.print(saved, { reprint: true });
+        this.printer.print(saved, { reprint: true, only: 'gift' });
       },
       error: (error: unknown) => {
         this.giftSaving.set(false);

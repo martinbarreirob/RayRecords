@@ -9,6 +9,7 @@ import {
   PRINTABLE_MM,
   copiesOf,
   receiptHtml,
+  type ReceiptCopy,
   type ReceiptFormat,
 } from './receipt-html';
 
@@ -57,9 +58,13 @@ export class TicketPrinter {
    * invoice data, if they asked for one), the gift copy without them on a gift sale, and the voucher
    * when an exchange left something in the customer's favour. A `reprint` (from Tickets) leaves the
    * voucher out: it may be partly spent by now, and a second paper with its first amount would
-   * mislead.
+   * mislead. `only` prints that one copy and nothing else: what a customer asks for at the counter
+   * ("another ticket", "a gift receipt").
    */
-  print(ticket: Ticket, { reprint = false }: { reprint?: boolean } = {}): void {
+  print(
+    ticket: Ticket,
+    { reprint = false, only }: { reprint?: boolean; only?: ReceiptCopy } = {},
+  ): void {
     const { width, text } = this.settings.settings();
     const receipt = buildReceipt(ticket, this.business.business());
     const logo: Promise<PrintableLogo | undefined> = receipt.shop.logo
@@ -74,7 +79,9 @@ export class TicketPrinter {
         receiptHtml(receipt, width, RECEIPT_FORMAT, {
           text,
           printLogo,
-          copies: copiesOf(receipt).filter((copy) => !reprint || copy !== 'voucher'),
+          copies: only
+            ? [only]
+            : copiesOf(receipt).filter((copy) => !reprint || copy !== 'voucher'),
         }),
       ),
     );

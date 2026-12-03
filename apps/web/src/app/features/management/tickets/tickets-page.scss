@@ -125,7 +125,8 @@
     top: 0;
     z-index: 1;
     height: var(--thead-height);
-    background: var(--surface);
+    /* The header colour of every table (opaque, so the rows pass under it unseen). */
+    background: var(--surface-2);
   }
 
   .table-scroll::-webkit-scrollbar-track {
@@ -221,48 +222,70 @@
   background: var(--surface);
 }
 
-/* The number with its issue date right after it, no label. */
+/* The number over its issue date (no label) and the last day it can be exchanged. */
 .head-title {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 0 var(--space-2);
+  display: grid;
+  gap: 2px;
   min-width: 0;
 }
 
-/* The gift code, on its own row under the number. */
-.head-gift {
-  flex-basis: 100%;
-  display: flex;
-  align-items: baseline;
-  gap: var(--space-2);
+/* The exchange period: muted while it runs, in the warning colour once it is over. */
+.deadline {
+  color: var(--muted);
+  font-size: var(--text-xs);
 
-  strong {
-    font-weight: 600;
-    letter-spacing: 0.02em;
+  &.late {
+    color: var(--warning);
   }
 }
 
-/* The buttons of the head sit together at its end. */
-.head-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  margin-left: auto;
-}
-
-/* Who the ticket is made out to, when an invoice was asked for. */
-.customer {
-  flex: none;
+/* The gift code, labelled, across from the number. */
+.head-gift {
   display: grid;
   gap: 2px;
-  padding: var(--space-3) var(--space-4);
-  border-bottom: 1px dashed var(--line-strong);
-  font-size: var(--text-sm);
-  overflow-wrap: anywhere;
+  text-align: right;
 
   .muted {
     font-size: var(--text-xs);
+  }
+
+  strong {
+    font-weight: 600;
+    letter-spacing: 0.04em;
+  }
+}
+
+/* Printing the ticket is what is asked for most: one wide button, the other copies in a row below. */
+.ticket-actions {
+  display: grid;
+  gap: var(--space-2);
+
+  > .btn {
+    min-height: var(--touch-target);
+    font-weight: 600;
+  }
+}
+
+.more-actions {
+  display: grid;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+  gap: var(--space-2);
+
+  .btn {
+    min-width: 0;
+    text-decoration: none;
+  }
+}
+
+/* «Factura» with the customer's data saved: filled, with a pencil that says it opens them to edit. */
+.btn.invoice.filled {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+
+  .edit-mark {
+    margin-left: auto;
   }
 }
 
@@ -282,8 +305,7 @@
 .receipt-head {
   flex: none;
   display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
+  align-items: flex-start;
   justify-content: space-between;
   gap: var(--space-1) var(--space-3);
   padding: var(--space-4);
@@ -325,11 +347,12 @@
   white-space: nowrap;
 }
 
+/* The foot is kept short: units and VAT in one line by the total, then the actions. */
 .receipt-foot {
   flex: none;
   display: grid;
   gap: var(--space-3);
-  padding: var(--space-4);
+  padding: var(--space-3) var(--space-4) var(--space-4);
   border-top: 1px dashed var(--line-strong);
   font-size: var(--text-sm);
 
@@ -343,28 +366,9 @@
     align-items: baseline;
     justify-content: space-between;
     gap: var(--space-1) var(--space-3);
-  }
 
-  /* Base and VAT of each rate. */
-  .vat {
-    width: 100%;
-    border-collapse: collapse;
-    color: var(--muted);
-    font-size: var(--text-xs);
-
-    th,
-    td {
-      padding: 2px 0;
-      font-weight: 400;
-      text-align: left;
-    }
-
-    .num {
-      text-align: right;
-    }
-
-    thead th {
-      border-bottom: 1px solid var(--line-soft);
+    > .muted {
+      font-size: var(--text-xs);
     }
   }
 
@@ -578,17 +582,10 @@
     min-height: 0;
     overflow-y: auto;
     overscroll-behavior: contain;
-  }
 
-  .sheet-actions {
-    display: grid;
-    gap: var(--space-2);
-    padding: 0 var(--space-4) calc(var(--space-5) + env(safe-area-inset-bottom, 0px));
-
-    .btn {
-      width: 100%;
-      min-height: var(--touch-target);
-      justify-content: center;
+    /* The print button is the last thing of the sheet: clear of the phone's bottom edge. */
+    .receipt-foot {
+      padding-bottom: calc(var(--space-5) + env(safe-area-inset-bottom, 0px));
     }
   }
 

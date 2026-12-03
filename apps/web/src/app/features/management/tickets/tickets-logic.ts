@@ -3,10 +3,15 @@ import {
   EMPTY_SHOP,
   addDays,
   buildReceipt,
+  expiryAfter,
   ticketNumberLabel,
+  todayIn,
+  unitsLeft,
   type Ticket,
 } from '@rayrecords/shared';
+import { formatCents } from '../../../core/format';
 import { normalizeText } from '../../../core/text';
+import { isPastPeriod } from '../sales/exchange-logic';
 
 /** How many tickets the screen asks for: the newest ones. */
 export const TICKETS_LIMIT = 200;
@@ -274,4 +279,65 @@ export function ticketsFileName(
           ? `hasta-${range.to}`
           : today;
   return `${kind === 'tickets' ? 'tickets' : 'tickets-lineas'}-${span}.csv`;
+}
+
+/** The VAT of a receipt, as its `vat` rows give it: one per rate. */
+type VatRow = { rate: number; baseCents: number; vatCents: number };
+
+/**
+ * The VAT in one short phrase for the foot of the receipt: "IVA 21 % incluido: 13,85 €" with one
+ * rate, "IVA incluido: 15,85 €" with several (their breakdown goes in `vatBreakdown`).
+ */
+export function vatSummary(vat: readonly VatRow[]): string {
+  if (!vat.length) return '';
+  if (vat.length === 1) return `IVA ${vat[0].rate} % incluido: ${formatCents(vat[0].vatCents)}`;
+  const total = vat.reduce((sum, row) => sum + row.vatCents, 0);
+  return `IVA incluido: ${formatCents(total)}`;
+}
+
+/** "21 %: base 65,95 €, cuota 13,85 €", one rate after another: the printed table, in a line. */
+export function vatBreakdown(vat: readonly VatRow[]): string {
+  return vat
+    .map(
+      (row) =>
+        `${row.rate} %: base ${formatCents(row.baseCents)}, cuota ${formatCents(row.vatCents)}`,
+    )
+    .join(' · ');
+}
+
+const DEADLINE_FORMATS = new Map<string, Intl.DateTimeFormat>();
+
+/**
+ * The last day a ticket can be exchanged, as the gift receipt prints it, and whether it has passed
+ * (from the day after it, as the till warns). `null` with no exchange period (0 days).
+ */
+export function exchangeDeadline(
+  ticket: Pick<Ticket, 'createdAt'>,
+  days: number,
+  now: number,
+  timeZone: string = DEFAULT_TIME_ZONE,
+): { text: string; late: boolean } | null {
+  const until = expiryAfter(new Date(ticket.createdAt), days);
+  if (!until) return null;
+  const sameYear =
+    todayIn(timeZone, until).slice(0, 4) === todayIn(timeZone, new Date(now)).slice(0, 4);
+  const key = `${timeZone}|${sameYear}`;
+  let format = DEADLINE_FORMATS.get(key);
+  if (!format) {
+    format = new Intl.DateTimeFormat('es-ES', {
+      day: 'numeric',
+      month: 'short',
+      ...(sameYear ? {} : { year: 'numeric' }),
+      timeZone,
+    });
+    DEADLINE_FORMATS.set(key, format);
+  }
+  const day = format.format(until).replace(/\./g, '');
+  const late = isPastPeriod(ticket, days, now);
+  return { text: late ? `Plazo de cambio vencido el ${day}` : `Cambios hasta el ${day}`, late };
+}
+
+/** Something of the ticket can still be given back: the exchange in Ventas has work to do. */
+export function canExchange(ticket: Pick<Ticket, 'lines'>): boolean {
+  return ticket.lines.some((line) => unitsLeft(line) > 0);
 }

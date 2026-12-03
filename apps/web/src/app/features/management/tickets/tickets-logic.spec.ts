@@ -16,6 +16,10 @@ import {
   ticketsTotal,
   toTicketRows,
   unitsLabel,
+  canExchange,
+  exchangeDeadline,
+  vatBreakdown,
+  vatSummary,
 } from './tickets-logic';
 
 function ticket(number: number, lines: [string, number, number][], createdAt: string): Ticket {
@@ -203,5 +207,55 @@ describe('export', () => {
     expect(invoiceParam('all')).toEqual({});
     expect(invoiceParam('with')).toEqual({ invoice: true });
     expect(invoiceParam('without')).toEqual({ invoice: false });
+  });
+
+  describe('vatSummary', () => {
+    it('names the rate when there is one and adds them up when there are several', () => {
+      // The amounts keep their non-breaking space before the euro sign.
+      const spaced = (text: string) => text.replace(/ /g, ' ');
+      expect(vatSummary([])).toBe('');
+      expect(spaced(vatSummary([{ rate: 21, baseCents: 6595, vatCents: 1385 }]))).toBe(
+        'IVA 21 % incluido: 13,85 €',
+      );
+      const two = [
+        { rate: 21, baseCents: 6595, vatCents: 1385 },
+        { rate: 10, baseCents: 2000, vatCents: 200 },
+      ];
+      expect(spaced(vatSummary(two))).toBe('IVA incluido: 15,85 €');
+      expect(spaced(vatBreakdown(two))).toBe(
+        '21 %: base 65,95 €, cuota 13,85 € · 10 %: base 20,00 €, cuota 2,00 €',
+      );
+    });
+  });
+
+  describe('exchangeDeadline', () => {
+    const sold = { createdAt: '2026-12-02T13:48:00.000Z' };
+    const at = (iso: string) => Date.parse(iso);
+
+    it('gives the last day while it runs and says so once it is over', () => {
+      expect(exchangeDeadline(sold, 15, at('2026-12-03T10:00:00Z'))).toEqual({
+        text: 'Cambios hasta el 17 dic',
+        late: false,
+      });
+      expect(exchangeDeadline(sold, 15, at('2026-12-17T20:00:00Z'))?.late).toBe(false);
+      expect(exchangeDeadline(sold, 15, at('2026-12-18T10:00:00Z'))).toEqual({
+        text: 'Plazo de cambio vencido el 17 dic',
+        late: true,
+      });
+    });
+
+    it('adds the year when it is not this one, and gives nothing with no period', () => {
+      expect(exchangeDeadline(sold, 40, at('2026-12-03T10:00:00Z'))?.text).toBe(
+        'Cambios hasta el 11 ene 2027',
+      );
+      expect(exchangeDeadline(sold, 0, at('2026-12-03T10:00:00Z'))).toBeNull();
+    });
+  });
+
+  it('allows an exchange while some unit is left to give back', () => {
+    const line = { productId: 'a', name: 'Disco', quantity: 2, unitPriceCents: 100 };
+    expect(canExchange({ lines: [line] })).toBe(true);
+    expect(canExchange({ lines: [{ ...line, returnedQuantity: 1 }] })).toBe(true);
+    expect(canExchange({ lines: [{ ...line, returnedQuantity: 2 }] })).toBe(false);
   });
 });

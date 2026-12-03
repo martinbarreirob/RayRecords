@@ -67,6 +67,24 @@ describe('TicketPrinter', () => {
     expect(html).toContain('RG-7K3Q9X');
   });
 
+  it('prints only the copy asked for: the ticket, or the gift receipt', async () => {
+    const gift: Ticket = { ...ticket, giftCode: 'RG-7K3Q9X' };
+    const printer = TestBed.inject(TicketPrinter);
+    printer.print(gift, { reprint: true, only: 'customer' });
+    await vi.advanceTimersByTimeAsync(0);
+    let html = document.querySelector('iframe')!.srcdoc;
+    expect(html).toContain('Factura simplificada');
+    expect(html).not.toContain('Ticket regalo</p>');
+    document.querySelectorAll('iframe').forEach((frame) => frame.remove());
+
+    printer.print(gift, { reprint: true, only: 'gift' });
+    await vi.advanceTimersByTimeAsync(0);
+    html = document.querySelector('iframe')!.srcdoc;
+    expect(html).toContain('Ticket regalo</p>');
+    expect(html).toContain('RG-7K3Q9X');
+    expect(html).not.toContain('<title>Factura simplificada');
+  });
+
   it('prints the voucher of an exchange with the sale, but not on a reprint', async () => {
     const exchange: Ticket = {
       ...ticket,
