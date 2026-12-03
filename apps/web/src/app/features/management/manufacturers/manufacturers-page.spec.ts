@@ -93,9 +93,22 @@ describe('ManufacturersPage', () => {
     fixture.detectChanges();
   }
 
+  /** Opens the row menu of a manufacturer and gives its option (the menu lives at the page's end). */
+  function option(fixture: Fixture, name: string, label: string): HTMLElement {
+    el(fixture).querySelector<HTMLButtonElement>(`[aria-label="Opciones: ${name}"]`)!.click();
+    fixture.detectChanges();
+    return [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+      (node) => node.textContent?.trim() === label,
+    )!;
+  }
+
   /** Opens a dialog with the given button and waits for its form to be wired. */
   async function open(fixture: Fixture, selector: string): Promise<void> {
-    el(fixture).querySelector<HTMLButtonElement>(selector)!.click();
+    await wired(fixture, el(fixture).querySelector<HTMLButtonElement>(selector)!);
+  }
+
+  async function wired(fixture: Fixture, button: HTMLElement): Promise<void> {
+    button.click();
     fixture.detectChanges();
     await fixture.whenStable();
     fixture.detectChanges();
@@ -129,11 +142,18 @@ describe('ManufacturersPage', () => {
     expect(el(fixture).querySelector('.shown')?.textContent?.trim()).toBe('2 proveedores');
   });
 
+  it('shows each manufacturer with its avatar and nothing of its contact under the name', () => {
+    const { fixture } = setup();
+    const name = el(fixture).querySelector('tbody tr .c-name')!;
+    expect(name.querySelector('app-supplier-avatar')).not.toBeNull();
+    expect(name.textContent).not.toContain('Lucía Peña');
+  });
+
   it('links each manufacturer to its purchases and its products in the stock', () => {
     const { fixture } = setup();
     const row = el(fixture).querySelector('tbody tr')!;
-    const purchases = row.querySelector<HTMLAnchorElement>('.c-purchases a')!;
-    expect(purchases.textContent?.trim()).toBe('Ver compras');
+    expect(row.querySelectorAll('.c-actions button')).toHaveLength(1);
+    const purchases = option(fixture, 'Acme', 'Ver compras');
     expect(purchases.getAttribute('href')).toBe(`/gestion/compras?proveedor=${ACME.id}`);
     expect(row.querySelector<HTMLAnchorElement>('.c-count a')!.getAttribute('href')).toBe(
       `/gestion/stock?proveedor=${ACME.id}`,
@@ -199,7 +219,7 @@ describe('ManufacturersPage', () => {
   it('edits a manufacturer and clears the fields that were emptied', async () => {
     const edited = { ...ACME, name: 'Acme Norte', contact: undefined };
     const { fixture, api } = setup({ updateManufacturer: vi.fn(() => of(edited)) });
-    await open(fixture, '[aria-label="Editar Acme"]');
+    await wired(fixture, option(fixture, 'Acme', 'Editar'));
     expect(dialog()?.textContent).toContain('Editar proveedor');
     expect((document.getElementById('manufacturer-name') as HTMLInputElement).value).toBe('Acme');
 
@@ -235,7 +255,7 @@ describe('ManufacturersPage', () => {
 
   it('deletes a manufacturer after confirming, saying what happens to its products', () => {
     const { fixture, api } = setup();
-    el(fixture).querySelector<HTMLButtonElement>('[aria-label="Eliminar Acme"]')!.click();
+    option(fixture, 'Acme', 'Eliminar').click();
     fixture.detectChanges();
     const message = document.querySelector('.p-confirmdialog')?.textContent ?? '';
     expect(message).toContain('Sus 2 productos se quedarán sin proveedor');

@@ -8,9 +8,11 @@ import { forkJoin } from 'rxjs';
 import { ApiClient } from '../../../core/api/api-client';
 import { apiErrorMessage } from '../../../core/api/errors';
 import { AddButton } from '../../../core/ui/add-button';
+import { Dropdown } from '../../../core/ui/dropdown';
 import { Icon } from '../../../core/ui/icon';
 import { PageHeader } from '../../../core/ui/page-header';
 import { ManufacturerDialog } from './manufacturer-dialog';
+import { SupplierAvatar } from './supplier-avatar';
 import {
   filterManufacturers,
   productsLabel,
@@ -32,6 +34,8 @@ import {
     PageHeader,
     AddButton,
     Icon,
+    Dropdown,
+    SupplierAvatar,
     ManufacturerDialog,
   ],
   providers: [ConfirmationService],
@@ -81,7 +85,6 @@ import {
                 <th scope="col" class="c-phone">Teléfono</th>
                 <th scope="col" class="c-email">Email</th>
                 <th scope="col" class="num">Productos</th>
-                <th scope="col" class="c-purchases"><span class="sr-only">Compras</span></th>
                 <th scope="col" class="c-actions"><span class="sr-only">Acciones</span></th>
               </tr>
             </thead>
@@ -89,22 +92,20 @@ import {
               @for (row of visible(); track row.id) {
                 <tr>
                   <td class="c-name">
-                    <span class="name" [title]="row.notes ?? row.name">{{ row.name }}</span>
-                    @if (row.taxId) {
-                      <small class="muted">{{ row.taxId }}</small>
-                    }
-                    <!-- Phone only: the columns that are hidden there, under the name. -->
-                    @if (row.contact || row.phone) {
-                      <small class="muted ph-only">
-                        {{ row.contact }}
-                        @if (row.contact && row.phone) {
-                          ·
+                    <span class="name-cell">
+                      <app-supplier-avatar
+                        size="sm"
+                        [name]="row.name"
+                        [color]="row.color"
+                        [textColor]="row.textColor"
+                      />
+                      <span class="name-text">
+                        <span class="name" [title]="row.notes ?? row.name">{{ row.name }}</span>
+                        @if (row.taxId) {
+                          <small class="muted">{{ row.taxId }}</small>
                         }
-                        @if (row.phone) {
-                          <a [href]="'tel:' + row.phone">{{ row.phone }}</a>
-                        }
-                      </small>
-                    }
+                      </span>
+                    </span>
                   </td>
                   <td class="c-contact">{{ row.contact ?? '—' }}</td>
                   <td class="c-phone">
@@ -134,33 +135,43 @@ import {
                       <span class="muted">0</span>
                     }
                   </td>
-                  <td class="c-purchases">
-                    <a
-                      class="btn sm"
-                      routerLink="/gestion/compras"
-                      [queryParams]="{ proveedor: row.id }"
-                      [attr.aria-label]="'Ver compras de ' + row.name"
-                    >
-                      Ver compras
-                    </a>
-                  </td>
                   <td class="c-actions">
-                    <button
-                      type="button"
-                      class="btn ghost icon"
-                      [attr.aria-label]="'Editar ' + row.name"
-                      (click)="openEdit(row)"
+                    <app-dropdown
+                      buttonClass="btn ghost icon"
+                      align="end"
+                      [label]="'Opciones: ' + row.name"
                     >
-                      <app-icon name="pencil" />
-                    </button>
-                    <button
-                      type="button"
-                      class="btn ghost icon delete"
-                      [attr.aria-label]="'Eliminar ' + row.name"
-                      (click)="remove(row)"
-                    >
-                      <app-icon name="trash" />
-                    </button>
+                      <app-icon trigger name="dots" />
+                      <div panel class="dd-menu" role="menu" [attr.aria-label]="row.name">
+                        <a
+                          data-pick
+                          role="menuitem"
+                          class="dd-opt"
+                          routerLink="/gestion/compras"
+                          [queryParams]="{ proveedor: row.id }"
+                        >
+                          <app-icon name="receipt" /> Ver compras
+                        </a>
+                        <button
+                          type="button"
+                          data-pick
+                          role="menuitem"
+                          class="dd-opt"
+                          (click)="openEdit(row)"
+                        >
+                          <app-icon name="pencil" /> Editar
+                        </button>
+                        <button
+                          type="button"
+                          data-pick
+                          role="menuitem"
+                          class="dd-opt danger"
+                          (click)="remove(row)"
+                        >
+                          <app-icon name="trash" /> Eliminar
+                        </button>
+                      </div>
+                    </app-dropdown>
                   </td>
                 </tr>
               }

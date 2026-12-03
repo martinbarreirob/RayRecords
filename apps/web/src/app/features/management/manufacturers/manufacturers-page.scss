@@ -81,6 +81,17 @@
   }
 }
 
+/* The supplier's own avatar (its initials in its colours) next to its name and tax id. */
+.name-cell {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.name-text {
+  min-width: 0;
+}
+
 .c-name {
   .name {
     font-weight: 500;
@@ -99,7 +110,6 @@
 }
 
 .c-phone,
-.c-purchases,
 .c-actions {
   white-space: nowrap;
 }
@@ -108,19 +118,23 @@
   overflow-wrap: anywhere;
 }
 
-.c-purchases,
 .c-actions {
   width: 1%;
   text-align: right;
 }
 
-.c-actions .delete {
-  color: var(--danger);
-}
+/* The row menu lives at the end of the page, but keeps this screen's styles. */
+.dd-opt {
+  text-decoration: none;
 
-/* Shown only on a phone, where its columns are hidden. */
-.ph-only {
-  display: none;
+  app-icon {
+    color: var(--muted);
+  }
+
+  &.danger,
+  &.danger app-icon {
+    color: var(--danger);
+  }
 }
 
 /* Loading skeleton */
@@ -175,14 +189,9 @@
     border-radius: 0;
   }
 
-  /* Contact and phone move under the name. */
-  .c-contact,
-  .c-phone {
+  /* The contact goes; the phone stays, to call from the list. */
+  .c-contact {
     display: none;
-  }
-
-  .c-name .ph-only {
-    display: block;
   }
 
   .table tbody td {
@@ -203,12 +212,8 @@
     min-height: var(--touch-target);
   }
 
-  .c-purchases .btn,
-  .c-actions .btn {
-    min-height: var(--touch-target);
-  }
-
-  .c-actions .btn {
+  .c-actions ::ng-deep .btn {
     min-width: var(--touch-target);
+    min-height: var(--touch-target);
   }
 }
