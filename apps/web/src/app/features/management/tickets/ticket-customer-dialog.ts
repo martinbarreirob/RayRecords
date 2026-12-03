@@ -27,8 +27,10 @@ const EMPTY: TicketCustomer = { name: '', taxId: '', address: '' };
       font-size: var(--text-sm);
     }
 
+    /* No wider than its text: hovering it shows the info tip, hovering the field does not. */
     .label-row {
       display: flex;
+      align-self: flex-start;
       align-items: center;
       gap: var(--space-1);
       color: var(--muted);

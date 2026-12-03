@@ -129,6 +129,23 @@
   }
 }
 
+/*
+ * A chosen value drawn with its badge (a category, a manufacturer) is a little taller than plain
+ * text: lined up at the top and with the badge overlapping the padding, the field keeps its height.
+ */
+.p-select-label > * {
+  vertical-align: top;
+}
+
+.p-select-label :is(app-category-badge, app-supplier-avatar) {
+  margin-block: -2px;
+}
+
+/* With a badge first, its left gap matches the one above and below it, so it sits centered. */
+.p-select-label:has(app-category-badge, app-supplier-avatar) {
+  padding-left: var(--space-2);
+}
+
 .p-select-overlay {
   display: flex;
   flex-direction: column;

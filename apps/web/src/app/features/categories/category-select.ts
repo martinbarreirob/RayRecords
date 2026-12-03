@@ -55,17 +55,18 @@ export interface CategoryOption {
           </button>
         }
       </ng-template>
+      <!-- The chosen one with the small badge, so the field keeps its height. -->
       <ng-template #selectedItem let-option>
-        <ng-container *ngTemplateOutlet="row; context: { $implicit: option }" />
+        <ng-container *ngTemplateOutlet="row; context: { $implicit: option, size: 'xs' }" />
       </ng-template>
       <ng-template #item let-option>
-        <ng-container *ngTemplateOutlet="row; context: { $implicit: option }" />
+        <ng-container *ngTemplateOutlet="row; context: { $implicit: option, size: 'sm' }" />
       </ng-template>
     </p-select>
 
-    <ng-template #row let-option>
+    <ng-template #row let-option let-size="size">
       <app-category-label
-        size="sm"
+        [size]="size"
         [look]="option.look"
         [name]="option.label"
         [plain]="option.plain ?? false"

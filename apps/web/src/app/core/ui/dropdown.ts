@@ -122,7 +122,7 @@ const MAX_HEIGHT = 420;
     <button
       #trigger
       type="button"
-      class="trigger"
+      [class]="buttonClass() || 'trigger'"
       [class.compact]="compact()"
       aria-haspopup="true"
       [attr.aria-label]="label() || null"
@@ -160,6 +160,14 @@ export class Dropdown {
   readonly compact = input(false);
   /** A form field: full width, bordered, with a menu as wide as the button. */
   readonly block = input(false, { transform: booleanAttribute });
+
+  /**
+   * The button's own classes in place of the bare trigger look, e.g. "btn ghost icon" for the
+   * menu of a table row.
+   */
+  readonly buttonClass = input('');
+  /** Which edge of the button the menu lines up with: its start, or its end (a button at the right). */
+  readonly align = input<'start' | 'end'>('start');
 
   /** Emitted when the menu opens (its content may want to read something first). */
   readonly opened = output<void>();
@@ -235,7 +243,13 @@ export class Dropdown {
     this.position.set({
       top: up ? null : rect.bottom + GAP,
       bottom: up ? window.innerHeight - rect.top + GAP : null,
-      left: Math.max(EDGE, Math.min(rect.left, window.innerWidth - panel.offsetWidth - EDGE)),
+      left: Math.max(
+        EDGE,
+        Math.min(
+          this.align() === 'end' ? rect.right - panel.offsetWidth : rect.left,
+          window.innerWidth - panel.offsetWidth - EDGE,
+        ),
+      ),
       height: Math.min(wanted, Math.max(MIN_HEIGHT, up ? above : below)),
     });
   }

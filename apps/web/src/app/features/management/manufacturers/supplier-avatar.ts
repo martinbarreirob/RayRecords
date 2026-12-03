@@ -34,6 +34,14 @@ import {
       user-select: none;
     }
 
+    /* Next to a name in a field or a list line, where a bigger square would make it taller. */
+    :host(.size-xs) {
+      width: 20px;
+      height: 20px;
+      border-radius: 5px;
+      font-size: var(--text-2xs);
+    }
+
     :host(.size-sm) {
       width: 32px;
       height: 32px;
@@ -68,7 +76,7 @@ export class SupplierAvatar {
   readonly name = input.required<string | null>();
   readonly color = input<string | undefined>();
   readonly textColor = input<string | undefined>();
-  readonly size = input<'sm' | 'md' | 'lg'>('md');
+  readonly size = input<'xs' | 'sm' | 'md' | 'lg'>('md');
 
   protected readonly initials = computed(() => manufacturerInitials(this.name() ?? ''));
   protected readonly background = computed(() =>

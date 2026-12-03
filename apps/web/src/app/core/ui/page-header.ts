@@ -10,9 +10,10 @@ import { RouterLink } from '@angular/router';
   selector: 'app-page-header',
   imports: [RouterLink],
   styles: `
+    /* The same compact gap down to the toolbar or content on every screen. */
     :host {
       display: block;
-      margin-bottom: var(--space-5);
+      margin-bottom: var(--space-3);
     }
 
     .page-header {
@@ -76,10 +77,6 @@ import { RouterLink } from '@angular/router';
      * (a screen may add a second row with display: contents on .page-actions' children).
      */
     @media (width <= 767px) {
-      :host {
-        margin-bottom: var(--space-4);
-      }
-
       /* No fixed height: with no visible title and no actions the header takes no room at all. */
       .page-header {
         gap: var(--space-2) var(--space-3);

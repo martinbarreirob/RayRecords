@@ -12,10 +12,6 @@
 }
 
 @media (width >= 768px) {
-  app-page-header {
-    margin-bottom: var(--space-4);
-  }
-
   :host(.page) {
     padding-bottom: var(--space-4);
   }
