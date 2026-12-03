@@ -20,12 +20,19 @@
           </div>
         </div>
 
-        <!-- Right: the user menu (theme and logout) and, to its right, the search. -->
+        <!-- Right: the search and, at the far end, the user with their menu. -->
         <div class="end">
+          <button type="button" class="palette-trigger" (click)="palette.show()">
+            <app-icon name="search" />
+            <span class="palette-label">Buscar o ejecutar…</span>
+            <span class="kbd">Ctrl K</span>
+            <span class="sr-only">Abrir la paleta de comandos</span>
+          </button>
+
           <div class="user-menu">
             <button
               type="button"
-              class="btn ghost icon user-button"
+              class="user-button"
               aria-haspopup="true"
               aria-controls="user-menu-list"
               [attr.aria-expanded]="menuOpen()"
@@ -33,52 +40,62 @@
               [title]="user.username"
               (click)="menuOpen.set(!menuOpen())"
             >
-              <app-icon name="user" />
+              <span class="avatar" aria-hidden="true">{{ initial(user.username) }}</span>
             </button>
             <div class="actions" id="user-menu-list" [class.open]="menuOpen()">
+              <div class="account">
+                <span class="avatar lg" aria-hidden="true">{{ initial(user.username) }}</span>
+                <span class="account-text">
+                  <span class="who">{{ user.username }}</span>
+                  <span class="role">
+                    {{ user.role === 'admin' ? 'Administrador' : 'Usuario' }}
+                    @if (business().name; as shop) {
+                      · {{ shop }}
+                    }
+                  </span>
+                </span>
+              </div>
               @if (business().logo; as logo) {
                 <!-- The account's business logo lives here; the bar always shows the app's brand. -->
                 <img class="business-logo" [src]="logo" [alt]="business().name || 'Logo'" />
               }
-              <span class="who">{{ user.username }}</span>
-              <button
-                type="button"
-                class="btn ghost theme-toggle"
-                [attr.aria-label]="
-                  'Cambiar a tema ' + (theme.resolved() === 'dark' ? 'claro' : 'oscuro')
-                "
-                [title]="'Tema ' + theme.label().toLowerCase()"
-                (click)="toggleTheme()"
-              >
-                <app-icon [name]="theme.resolved() === 'dark' ? 'sun' : 'moon'" />
-                <span class="label">{{
-                  theme.resolved() === 'dark' ? 'Tema claro' : 'Tema oscuro'
-                }}</span>
-              </button>
-              @if (user.role === 'admin') {
-                <button type="button" class="btn ghost inspect" (click)="inspect()">
-                  <app-icon name="pointer" />
-                  <span class="label">Seleccionar un elemento</span>
+
+              <div class="menu-section">
+                <span class="menu-label" id="theme-label">Tema</span>
+                <div class="theme-choice" role="group" aria-labelledby="theme-label">
+                  @for (choice of themeChoices; track choice.id) {
+                    <button
+                      type="button"
+                      [attr.aria-pressed]="theme.preference() === choice.id"
+                      [title]="choice.label"
+                      (click)="setTheme(choice.id)"
+                    >
+                      <app-icon [name]="choice.icon" />
+                      <span>{{ choice.label }}</span>
+                    </button>
+                  }
+                </div>
+              </div>
+
+              <div class="menu-section">
+                @if (user.role === 'admin') {
+                  <button type="button" class="menu-item inspect" (click)="inspect()">
+                    <app-icon name="pointer" />
+                    <span class="label">Seleccionar un elemento</span>
+                  </button>
+                }
+                <button
+                  type="button"
+                  class="menu-item logout"
+                  [attr.aria-label]="'Salir (' + user.username + ')'"
+                  (click)="logout()"
+                >
+                  <app-icon name="logout" />
+                  <span class="label">Cerrar sesión</span>
                 </button>
-              }
-              <button
-                type="button"
-                class="btn ghost logout"
-                [attr.aria-label]="'Salir (' + user.username + ')'"
-                (click)="logout()"
-              >
-                <app-icon name="logout" />
-                <span class="label">Salir</span>
-              </button>
+              </div>
             </div>
           </div>
-
-          <button type="button" class="palette-trigger" (click)="palette.show()">
-            <app-icon name="search" />
-            <span class="palette-label">Buscar o ejecutar…</span>
-            <span class="kbd">Ctrl K</span>
-            <span class="sr-only">Abrir la paleta de comandos</span>
-          </button>
         </div>
       </div>
     </div>

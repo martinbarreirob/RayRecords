@@ -28,6 +28,14 @@ import { PAGE_SCROLLER_ID } from './core/ui/page-scroll';
 import { ElementInspector } from './features/inspector/element-inspector';
 import { CommandPalette } from './features/palette/command-palette';
 import { Icon } from './core/ui/icon';
+import type { IconName } from './core/ui/tabler-icons.generated';
+import type { ThemePreference } from '@rayrecords/shared';
+
+const THEME_CHOICES: readonly { id: ThemePreference; label: string; icon: IconName }[] = [
+  { id: 'light', label: 'Claro', icon: 'sun' },
+  { id: 'dark', label: 'Oscuro', icon: 'moon' },
+  { id: 'system', label: 'Sistema', icon: 'device-laptop' },
+];
 
 /** How far a screen travels while it enters, by direction; the stylesheet reads it as `--nav-shift`. */
 const ENTER_SHIFT: Record<NavDirection, string> = { forward: '16px', back: '-16px', fade: '0px' };
@@ -66,7 +74,7 @@ export class App {
     gestion: areaById('gestion').home,
   });
 
-  /** The user button, next to the search, opens a menu with the theme toggle and logout. */
+  /** The user button, at the far right of the bar, opens a menu with the theme and logout. */
   protected readonly menuOpen = signal(false);
 
   /** Where the area tab goes: the last section seen there, or its home the first time. */
@@ -125,9 +133,17 @@ export class App {
     });
   }
 
-  protected toggleTheme(): void {
-    this.theme.toggle();
-    this.menuOpen.set(false);
+  /** The three ways the theme can go; the system one follows the device. */
+  protected readonly themeChoices = THEME_CHOICES;
+
+  /** The menu stays open: the change is seen at once and another can be tried. */
+  protected setTheme(preference: ThemePreference): void {
+    this.theme.set(preference);
+  }
+
+  /** The user's initial, as their avatar. */
+  protected initial(username: string): string {
+    return username.trim().charAt(0).toLocaleUpperCase('es') || '?';
   }
 
   /** Starts picking an element (admins): the menu closes and the next press on the page picks. */

@@ -127,26 +127,35 @@ describe('App', () => {
     expect(el.querySelector('header .logout')?.getAttribute('aria-label')).toContain('martin');
   });
 
-  it('with a session offers the command palette and the theme toggle', async () => {
+  it('with a session offers the command palette, and the user at the far right of the bar', async () => {
     const el = await render(true);
 
     expect(el.querySelector('header .palette-trigger')?.textContent).toContain('Ctrl K');
-    expect(el.querySelector('header .theme-toggle')).not.toBeNull();
+    const end = el.querySelector('header .end')!;
+    expect(end.lastElementChild?.classList.contains('user-menu')).toBe(true);
+    expect(el.querySelector('header .user-button .avatar')?.textContent?.trim()).toBe('M');
+    expect(el.querySelector('header .theme-choice')).not.toBeNull();
   });
 
-  it('the theme toggle flips between light and dark and starts from the system theme', async () => {
+  it('the theme can be light, dark or the system one, and starts from the system theme', async () => {
     const el = await render(true);
-    const toggle = el.querySelector<HTMLButtonElement>('header .theme-toggle')!;
+    const choice = (label: string) =>
+      [...el.querySelectorAll<HTMLButtonElement>('header .theme-choice button')].find(
+        (node) => node.textContent?.trim() === label,
+      )!;
 
     expect(document.documentElement.getAttribute('data-theme')).toBe('light');
-    toggle.click();
+    expect(choice('Sistema').getAttribute('aria-pressed')).toBe('true');
+    choice('Oscuro').click();
     TestBed.flushEffects();
     expect(document.documentElement.getAttribute('data-theme')).toBe('dark');
-    toggle.click();
+    choice('Claro').click();
     TestBed.flushEffects();
     expect(document.documentElement.getAttribute('data-theme')).toBe('light');
+    choice('Sistema').click();
+    TestBed.flushEffects();
     // Each choice is saved in the account.
-    expect(updateMe.mock.calls.map(([input]) => input.theme)).toEqual(['dark', 'light']);
+    expect(updateMe.mock.calls.map(([input]) => input.theme)).toEqual(['dark', 'light', 'system']);
   });
 
   it('uses the theme saved in the account, whatever the system says', async () => {
@@ -206,7 +215,8 @@ describe('App', () => {
     fixture.detectChanges();
     expect(actions.classList.contains('open')).toBe(true);
     expect(button.getAttribute('aria-expanded')).toBe('true');
-    expect(actions.querySelector('.theme-toggle')).not.toBeNull();
+    expect(actions.querySelector('.theme-choice')).not.toBeNull();
+    expect(actions.querySelector('.who')?.textContent?.trim()).toBe('martin');
     expect(actions.querySelector('.logout')).not.toBeNull();
     expect(navigate).not.toHaveBeenCalled(); // opening the menu must not leave the screen
 
