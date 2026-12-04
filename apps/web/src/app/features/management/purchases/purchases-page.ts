@@ -201,7 +201,7 @@ import { SupplierPicker } from './supplier-picker';
             }
           </ul>
         } @else if (visible().length) {
-          <div class="table-scroll">
+          <div class="table-scroll sticky-head">
             <table class="table">
               <thead>
                 <tr>
@@ -218,7 +218,7 @@ import { SupplierPicker } from './supplier-picker';
                     <td>
                       <button
                         type="button"
-                        class="open"
+                        class="row-key"
                         [attr.aria-pressed]="row.id === selected()?.id"
                         [attr.aria-label]="'Ver la compra número ' + row.number"
                         (click)="select(row); $event.stopPropagation()"

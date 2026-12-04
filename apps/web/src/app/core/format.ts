@@ -29,3 +29,14 @@ const units = new Intl.NumberFormat('es-ES');
 export function formatUnits(value: number): string {
   return units.format(value);
 }
+
+/** A difference with its sign: "+1,20 €", "−0,50 €", or the amount alone when it is zero. */
+export function formatSignedCents(cents: number): string {
+  if (cents === 0) return formatCents(0);
+  return `${cents > 0 ? '+' : '−'}${formatCents(Math.abs(cents))}`;
+}
+
+/** "50 €", "0,50 €": a note or coin by its value, with the decimals only when it has them. */
+export function denominationLabel(cents: number): string {
+  return cents % 100 === 0 ? `${cents / 100} €` : `${centsToField(cents)} €`;
+}

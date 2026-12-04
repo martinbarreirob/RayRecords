@@ -125,6 +125,13 @@
   resize: vertical;
 }
 
+/* A field the screen marks as wrong (`aria-invalid`), the same everywhere. */
+.input[aria-invalid='true'],
+.select[aria-invalid='true'],
+.textarea[aria-invalid='true'] {
+  border-color: var(--danger);
+}
+
 /*
  * Float label: the label sits on the top edge of the field and the field holds a placeholder (an
  * example of what goes in it). The control comes first and the label after it:
@@ -259,6 +266,143 @@
     font-size: var(--text-lg);
     font-weight: 600;
     font-variant-numeric: tabular-nums;
+  }
+}
+
+/*
+ * `.stat-strip.grid`: the same box with its figures two by two (four figures on a narrow card, or
+ * any strip on a phone with `.wrap-phone`). A `.total` cell takes the header colour and a larger
+ * value: the figure the others add up to.
+ */
+.stat-strip.grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  overflow: hidden;
+
+  > div + div {
+    border-left: 0;
+  }
+
+  > div:nth-child(even) {
+    border-left: 1px solid var(--line-soft);
+  }
+
+  > div:nth-child(n + 3) {
+    border-top: 1px solid var(--line-soft);
+  }
+}
+
+@media (width <= 767px) {
+  .stat-strip.wrap-phone {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+
+    > div + div {
+      border-left: 0;
+    }
+
+    > div:nth-child(even) {
+      border-left: 1px solid var(--line-soft);
+    }
+
+    > div:nth-child(n + 3) {
+      border-top: 1px solid var(--line-soft);
+    }
+  }
+}
+
+.stat-strip .total {
+  background: var(--surface-2);
+
+  dt {
+    color: var(--text);
+    font-weight: 500;
+  }
+
+  dd {
+    font-size: var(--text-xl);
+  }
+}
+
+/*
+ * A list of sums in a soft box: label on the left, amount on the right, and a `.sum` row closing
+ * it with a rule (what the drawer should hold, a count against what was expected).
+ */
+.sum-list {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0;
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+  font-size: var(--text-sm);
+
+  > div {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--space-3);
+  }
+
+  dt {
+    color: var(--muted);
+  }
+
+  dd {
+    margin: 0;
+    font-variant-numeric: tabular-nums;
+  }
+
+  > .sum {
+    margin-top: var(--space-1);
+    padding-top: var(--space-2);
+    border-top: 1px solid var(--line);
+    font-size: var(--text-base);
+    font-weight: 600;
+
+    dt {
+      color: var(--text);
+    }
+  }
+}
+
+/*
+ * The number of a row as a pill: the real control of the row (keyboard and screen readers) in
+ * Tickets, Compras and Caja. Dark while its row is the one shown.
+ */
+.row-key {
+  padding: 2px var(--space-2);
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+
+  &[aria-pressed='true'],
+  &[aria-expanded='true'] {
+    background: var(--accent);
+    color: var(--on-accent);
+  }
+}
+
+/* A header tool that keeps its icon on a phone and hides its text (read aloud still). */
+@media (width <= 767px) {
+  .btn.icon-phone {
+    width: var(--touch-target);
+    min-height: var(--touch-target);
+    padding: 0;
+
+    > .label {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+    }
   }
 }
 
@@ -633,5 +777,108 @@ main > :not(router-outlet) {
     from {
       opacity: 0;
     }
+  }
+}
+
+/*
+ * `.table-scroll.sticky-head`: a box that scrolls a `.table` under a header that stays (from a
+ * tablet up). The header row has a fixed height, `--thead-height` (36px unless the screen sets
+ * another), so the scrollbar can start under it and run along the rows only; the box paints the
+ * header colour and its closing line in the strip above the scrollbar, and since its background
+ * stays put while the rows scroll, it always lines up with the sticky header.
+ */
+@media (width >= 768px) {
+  .sticky-head {
+    background: linear-gradient(
+      to bottom,
+      var(--surface-2) calc(var(--thead-height, 36px) - 1px),
+      var(--line) calc(var(--thead-height, 36px) - 1px) var(--thead-height, 36px),
+      transparent var(--thead-height, 36px)
+    );
+
+    &::-webkit-scrollbar-track {
+      margin-top: var(--thead-height, 36px);
+    }
+
+    > .table thead th {
+      position: sticky;
+      top: 0;
+      z-index: 1;
+      height: var(--thead-height, 36px);
+      /* The header colour of every table (opaque, so the rows pass under it unseen). */
+      background: var(--surface-2);
+    }
+  }
+}
+
+/*
+ * A card set inside another surface: what the customer brings to the cart of Ventas (a ticket to
+ * exchange, a voucher) and the exchange and vouchers of a ticket in Tickets. Its head is the title
+ * (`strong`) with an optional `.inset-card-close` button across, and an `.inset-card-meta` line
+ * under both; then notes (`.inset-card-note`, also as an `.alert`), lists and `.inset-card-sums`
+ * (label on the left, amount on the right, under a rule).
+ */
+.inset-card {
+  display: grid;
+  flex: none;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3) var(--space-3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+  font-size: var(--text-sm);
+}
+
+.inset-card-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: var(--space-2);
+
+  > strong {
+    grid-row: 1;
+    grid-column: 1;
+    font-size: var(--text-base);
+  }
+
+  > .inset-card-meta {
+    grid-row: 2;
+    grid-column: 1 / -1;
+  }
+}
+
+/* The close button (a `.btn.ghost.icon`) across the title: smaller than the icon button. */
+.btn.inset-card-close {
+  grid-row: 1;
+  grid-column: 2;
+  width: 28px;
+  min-height: 28px;
+  margin-right: calc(-1 * var(--space-1));
+  font-size: 15px;
+}
+
+.inset-card-note {
+  margin: 0;
+}
+
+.alert.inset-card-note {
+  padding: var(--space-2) var(--space-3);
+}
+
+.inset-card-sums {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--line);
+
+  > div {
+    display: flex;
+    justify-content: space-between;
+    gap: var(--space-2);
+  }
+
+  dd {
+    margin: 0;
   }
 }

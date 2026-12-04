@@ -100,7 +100,7 @@ describe('PurchasesPage', () => {
   type Fixture = ComponentFixture<PurchasesPage>;
   const el = (fixture: Fixture) => fixture.nativeElement as HTMLElement;
   const numbers = (fixture: Fixture) =>
-    [...el(fixture).querySelectorAll('.open')].map((node) => node.textContent?.trim());
+    [...el(fixture).querySelectorAll('.row-key')].map((node) => node.textContent?.trim());
   const detailTitle = (fixture: Fixture) =>
     el(fixture).querySelector('.detail h2')?.textContent?.trim();
   const text = (node: Element | null | undefined) => node?.textContent?.replace(/\s+/g, ' ').trim();
@@ -185,7 +185,7 @@ describe('PurchasesPage', () => {
       expect(meta).toContain('Albarán / factura n.ºALB-77');
       expect(meta).toContain('NotasLlegó una caja abierta');
 
-      el(fixture).querySelectorAll<HTMLButtonElement>('.open')[1]!.click();
+      el(fixture).querySelectorAll<HTMLButtonElement>('.row-key')[1]!.click();
       fixture.detectChanges();
       expect(detailTitle(fixture)).toBe('Compra n.º 2');
       expect(text(el(fixture).querySelector('.detail .meta'))).not.toContain('Albarán');
@@ -199,7 +199,7 @@ describe('PurchasesPage', () => {
       expect(foot).toMatch(/Base ?11,18/);
       expect(foot).toMatch(/IVA ?2,35/);
       expect(foot).toMatch(/Total ?13,53/);
-      expect(text(el(fixture).querySelector('tr.selected .open'))).toBe('#2');
+      expect(text(el(fixture).querySelector('tr.selected .row-key'))).toBe('#2');
     });
 
     it('searches by provider, delivery note or product', () => {
@@ -273,7 +273,7 @@ describe('PurchasesPage', () => {
         const { fixture } = setup();
         const sheet = el(fixture).querySelector('.sheet')!;
         expect(sheet.classList.contains('is-closed')).toBe(true);
-        el(fixture).querySelectorAll<HTMLElement>('.open')[1]!.click();
+        el(fixture).querySelectorAll<HTMLElement>('.row-key')[1]!.click();
         fixture.detectChanges();
         expect(sheet.classList.contains('is-expanded')).toBe(true);
         expect(text(sheet.querySelector('.sheet-name'))).toBe('Compra n.º 2');
@@ -341,7 +341,7 @@ describe('PurchasesPage', () => {
       expect(text(annul)).toBe('');
       expect(annul.getAttribute('aria-label')).toBe('Anular compra');
 
-      el(fixture).querySelectorAll<HTMLButtonElement>('.open')[1]!.click();
+      el(fixture).querySelectorAll<HTMLButtonElement>('.row-key')[1]!.click();
       fixture.detectChanges();
       expect(el(fixture).querySelector<HTMLAnchorElement>('.detail .open-link')!.title).toBe(
         'Editar la compra',

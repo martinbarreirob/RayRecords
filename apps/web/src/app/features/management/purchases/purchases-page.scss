@@ -8,8 +8,6 @@
   --date-width: 170px;
   --detail-min: 320px;
   --provider-width: 240px;
-  /* Height of the header row of the list; its scrollbar starts below it. */
-  --thead-height: 36px;
 }
 
 .alert {
@@ -127,20 +125,6 @@
     align-self: start;
   }
 
-  /* A fixed height, so the scrollbar can start under it: it runs along the rows only. */
-  .table thead th {
-    position: sticky;
-    top: 0;
-    z-index: 1;
-    height: var(--thead-height);
-    /* The header colour of every table (opaque, so the rows pass under it unseen). */
-    background: var(--surface-2);
-  }
-
-  .table-scroll::-webkit-scrollbar-track {
-    margin-top: var(--thead-height);
-  }
-
   .detail {
     height: 100%;
   }
@@ -177,23 +161,6 @@
 @media (hover: hover) {
   .table tbody tr:not(.selected):hover > td {
     background: var(--row-hover);
-  }
-}
-
-/* The purchase number is the real control of the row (keyboard and screen readers). */
-.open {
-  padding: 2px var(--space-2);
-  border: 0;
-  border-radius: var(--radius-pill);
-  background: var(--surface-2);
-  color: var(--text);
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
-  cursor: pointer;
-
-  &[aria-pressed='true'] {
-    background: var(--accent);
-    color: var(--on-accent);
   }
 }
 
@@ -556,7 +523,7 @@ td .badge {
       background: transparent;
     }
 
-    .open[aria-pressed='true'] {
+    .row-key[aria-pressed='true'] {
       background: var(--surface-2);
       color: var(--text);
     }

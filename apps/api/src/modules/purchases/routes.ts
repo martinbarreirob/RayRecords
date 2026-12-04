@@ -16,10 +16,7 @@ import { ObjectId } from 'mongodb';
 import { z } from 'zod';
 import type { ManufacturerDoc, ProductDoc, PurchaseDoc } from '../../db/documents';
 import { ApiError } from '../../http/errors';
-import { isDuplicateKey } from '../../http/mongo';
-
-/** How many times a purchase retries when another one takes its number first. */
-const NUMBER_ATTEMPTS = 5;
+import { insertNumbered } from '../../http/mongo';
 
 const IdParams = z.object({ id: ObjectIdString });
 const LineParams = z.object({ id: ObjectIdString, productId: ObjectIdString });
@@ -258,32 +255,19 @@ export const purchasesRoutes: FastifyPluginAsyncZod = async (app) => {
       );
 
       const now = new Date();
-      let doc: PurchaseDoc | undefined;
-      for (let attempt = 1; !doc; attempt++) {
-        const last = await c.purchases.findOne(
-          {},
-          { sort: { number: -1 }, projection: { number: 1 } },
-        );
-        const candidate: PurchaseDoc = {
-          _id: new ObjectId(),
-          number: (last?.number ?? 0) + 1,
-          manufacturerId: manufacturer?._id ?? null,
-          manufacturerName: manufacturer?.name ?? '',
-          date,
-          ...(reference !== undefined && { reference }),
-          ...(notes !== undefined && { notes }),
-          status: 'open',
-          lines,
-          ...storedTotals(lines),
-          createdAt: now,
-        };
-        try {
-          await c.purchases.insertOne(candidate);
-          doc = candidate;
-        } catch (error) {
-          if (!isDuplicateKey(error) || attempt === NUMBER_ATTEMPTS) throw error;
-        }
-      }
+      const doc = await insertNumbered(c.purchases, (last): PurchaseDoc => ({
+        _id: new ObjectId(),
+        number: (last?.number ?? 0) + 1,
+        manufacturerId: manufacturer?._id ?? null,
+        manufacturerName: manufacturer?.name ?? '',
+        date,
+        ...(reference !== undefined && { reference }),
+        ...(notes !== undefined && { notes }),
+        status: 'open',
+        lines,
+        ...storedTotals(lines),
+        createdAt: now,
+      }));
 
       // The purchase is on record: now the stock. Adding units cannot fail for lack of anything.
       await Promise.all(lines.map((line) => receive(line, manufacturer?._id ?? null, now)));
