@@ -6,10 +6,6 @@
   --search-width: 320px;
   --date-width: 170px;
   --receipt-min: 280px;
-  /* The chosen ticket is never shorter than this, even with one line. */
-  --receipt-min-height: 26rem;
-  /* Height of the header row of the list; its scrollbar starts below it. */
-  --thead-height: 36px;
 }
 
 .alert {
@@ -110,8 +106,14 @@
 }
 
 @media (width >= 768px) {
+  /* The same small gap under the screen as on «Ventas», so the ticket gets the room the page kept. */
+  :host {
+    padding-bottom: var(--space-4);
+  }
+
+  /* The floor is only for a window too short to hold the ticket's head and foot. */
   .layout {
-    height: max(20rem, calc(100dvh - var(--fit-top, 0px) - var(--page-pad-bottom)));
+    height: max(16rem, calc(100dvh - var(--fit-top, 0px) - var(--space-4)));
   }
 
   .list {
@@ -119,22 +121,9 @@
     align-self: start;
   }
 
-  /* A fixed height, so the scrollbar can start under it: it runs along the rows only. */
-  .table thead th {
-    position: sticky;
-    top: 0;
-    z-index: 1;
-    height: var(--thead-height);
-    /* The header colour of every table (opaque, so the rows pass under it unseen). */
-    background: var(--surface-2);
-  }
-
-  .table-scroll::-webkit-scrollbar-track {
-    margin-top: var(--thead-height);
-  }
-
+  /* The chosen ticket takes the whole height, however few lines it has: they scroll inside. */
   .receipt {
-    max-height: 100%;
+    align-self: stretch;
   }
 }
 
@@ -172,23 +161,6 @@
   }
 }
 
-/* The ticket number is the real control of the row (keyboard and screen readers). */
-.open {
-  padding: 2px var(--space-2);
-  border: 0;
-  border-radius: var(--radius-pill);
-  background: var(--surface-2);
-  color: var(--text);
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
-  cursor: pointer;
-
-  &[aria-pressed='true'] {
-    background: var(--accent);
-    color: var(--on-accent);
-  }
-}
-
 .c-when {
   color: var(--muted);
   white-space: nowrap;
@@ -214,7 +186,7 @@
 .receipt {
   display: flex;
   flex-direction: column;
-  min-height: min(var(--receipt-min-height), 100%);
+  min-height: 0;
   min-width: 0;
   overflow: hidden;
   border: 1px solid var(--line);
@@ -316,13 +288,49 @@
   }
 }
 
-.lines {
+/*
+ * Between the head and the foot, one box scrolls: the cards of the exchange and the voucher, then
+ * the lines. The head and the total never move.
+ */
+.receipt-body {
+  display: flex;
   flex: 1 1 auto;
+  flex-direction: column;
+  gap: var(--space-3);
   min-height: 0;
-  margin: 0;
+  padding: var(--space-3) var(--space-4);
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: var(--space-2) var(--space-4);
+}
+
+/*
+ * The exchange and the vouchers of the ticket are `.inset-card`s, as in the cart. With no close
+ * button its head is one column that keeps that height with a little top room, and the line under
+ * the title is smaller.
+ */
+.inset-card-head {
+  grid-template-columns: minmax(0, 1fr);
+  row-gap: 2px;
+  padding-top: var(--space-1);
+}
+
+.inset-card-meta {
+  font-size: var(--text-xs);
+}
+
+/* The returned lines inside the exchange card: a rule over them and tighter rows. */
+.inset-card .lines {
+  border-top: 1px solid var(--line);
+
+  li {
+    padding: var(--space-1) 0;
+  }
+}
+
+.lines {
+  flex: none;
+  margin: 0;
+  padding: 0;
   list-style: none;
 
   li {
@@ -347,6 +355,30 @@
   white-space: nowrap;
 }
 
+/* How the till took it, with the lock of the cash close or the button that corrects it. */
+.pay-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-1) var(--space-3);
+  min-height: 32px;
+}
+
+.pay-method {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  font-weight: 500;
+}
+
+.badge.closed {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
 /* The foot is kept short: units and VAT in one line by the total, then the actions. */
 .receipt-foot {
   flex: none;
@@ -355,10 +387,6 @@
   padding: var(--space-3) var(--space-4) var(--space-4);
   border-top: 1px dashed var(--line-strong);
   font-size: var(--text-sm);
-
-  .voucher-info {
-    margin: 0;
-  }
 
   .foot-total {
     display: flex;
@@ -556,7 +584,7 @@
       background: transparent;
     }
 
-    .open[aria-pressed='true'] {
+    .row-key[aria-pressed='true'] {
       background: var(--surface-2);
       color: var(--text);
     }

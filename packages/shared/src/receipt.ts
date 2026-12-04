@@ -1,5 +1,12 @@
 import type { Ticket, TicketLine } from './schemas/sales';
-import { DEFAULT_VAT_RATE, vatBreakdown, vatSplit, type VatRow } from './vat';
+import { DEFAULT_VAT_RATE, vatSplit, type VatRow } from './vat';
+import {
+  changeCents,
+  ticketDueCents,
+  ticketPayment,
+  ticketVatRows,
+  type PaymentMethod,
+} from './cash';
 
 /*
  * The receipt of a ticket, as data: what is printed, with no layout. Every way of printing (the
@@ -123,11 +130,11 @@ export interface Receipt {
   voucherPaid: { code: string; amountCents: number; balanceCents: number } | null;
   /** What was paid in the till: the total minus the voucher, never below zero. */
   dueCents: number;
-}
-
-/** What is paid in the till: the total minus what a voucher paid; never below zero. */
-export function ticketDueCents(ticket: Pick<Ticket, 'totalCents' | 'voucherPaid'>): number {
-  return Math.max(0, ticket.totalCents - (ticket.voucherPaid?.amountCents ?? 0));
+  /**
+   * How `dueCents` was paid, with what the customer handed over and the change when the cashier
+   * worked it out; `null` when nothing was due or the ticket predates recorded payments.
+   */
+  payment: { method: PaymentMethod; givenCents: number | null; changeCents: number | null } | null;
 }
 
 export const DAY_MS = 24 * 60 * 60 * 1000;
@@ -210,11 +217,9 @@ export function buildReceipt(ticket: Ticket, shop: ReceiptShop): Receipt {
   const lines = ticket.lines.map(toReceiptLine);
   const returns = (ticket.returns ?? []).map(toReceiptLine);
   // A returned line weighs negative: the VAT of each rate is the new sales minus what came back.
-  const vat = vatBreakdown([
-    ...lines.map((line) => ({ rate: line.vatRate, grossCents: line.totalCents })),
-    ...returns.map((line) => ({ rate: line.vatRate, grossCents: -line.totalCents })),
-  ]);
+  const vat = ticketVatRows(ticket);
   const { customer } = ticket;
+  const dueCents = ticketDueCents(ticket);
   return {
     shop: {
       logo: LOGO_PATTERN.test(shop.logo) ? shop.logo : '',
@@ -254,6 +259,18 @@ export function buildReceipt(ticket: Ticket, shop: ReceiptShop): Receipt {
       : null,
     voucherIssued: ticket.voucherIssued ?? null,
     voucherPaid: ticket.voucherPaid ?? null,
-    dueCents: ticketDueCents(ticket),
+    dueCents,
+    // A ticket made before payments were recorded prints no method: it would be a guess.
+    payment:
+      dueCents > 0 && ticket.payment
+        ? {
+            method: ticketPayment(ticket),
+            givenCents: ticket.cashGivenCents ?? null,
+            changeCents:
+              ticket.cashGivenCents !== undefined
+                ? changeCents(ticket.cashGivenCents, dueCents)
+                : null,
+          }
+        : null,
   };
 }

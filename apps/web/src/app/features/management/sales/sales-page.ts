@@ -27,6 +27,7 @@ import {
 import { TicketCustomerDialog } from '../tickets/ticket-customer-dialog';
 import { BusinessStore } from '../../../core/business/business.store';
 import { GiftDialog } from './gift-dialog';
+import { PaymentDialog, type PaymentChoice } from './payment-dialog';
 import { RedeemDialog } from './redeem-dialog';
 import {
   exchangeBalance,
@@ -72,6 +73,8 @@ import { TicketPrinter } from '../../../core/print/ticket-printer';
 const DRAG_SLOP = 6;
 /** Pixels of drag that are enough to open or close the sheet. */
 const DRAG_COMMIT = 60;
+/** How long the notice of a printed ticket stays on screen. */
+export const PRINTED_NOTICE_MS = 10_000;
 
 const DAY = new Intl.DateTimeFormat('es-ES', {
   day: 'numeric',
@@ -103,6 +106,7 @@ function clamp(value: number, min: number, max: number): number {
     TicketCustomerDialog,
     RedeemDialog,
     GiftDialog,
+    PaymentDialog,
   ],
   host: {
     class: 'page',
@@ -124,20 +128,44 @@ function clamp(value: number, min: number, max: number): number {
     @if (error(); as message) {
       <p class="alert" role="alert">{{ message }}</p>
     }
-    @if (printed(); as last) {
-      <p class="alert success" role="status">
-        Ticket n.º {{ numberLabel(last.number) }} impreso · {{ money(last.totalCents) }}
-        @if (last.voucherCode) {
-          · vale {{ last.voucherCode }}
-        }
-        <a class="see-ticket" routerLink="/gestion/tickets" [queryParams]="{ ticket: last.id }">
-          Ver ticket
-        </a>
-      </p>
-    }
-
     <div class="layout">
       <section class="catalog" aria-label="Productos">
+        <!-- The region is always there, so a screen reader announces the notice when it appears. -->
+        <div
+          class="toast-region"
+          role="status"
+          (mouseenter)="toastHeld.set(true)"
+          (mouseleave)="toastHeld.set(false)"
+          (focusin)="toastHeld.set(true)"
+          (focusout)="toastHeld.set(false)"
+        >
+          @if (printed(); as last) {
+            <div class="printed-toast">
+              <app-icon name="check" class="toast-icon" />
+              <span class="toast-text">
+                Ticket n.º {{ numberLabel(last.number) }} impreso · {{ money(last.totalCents) }}
+                @if (last.voucherCode) {
+                  · vale {{ last.voucherCode }}
+                }
+              </span>
+              <a
+                class="see-ticket"
+                routerLink="/gestion/tickets"
+                [queryParams]="{ ticket: last.id }"
+              >
+                Ver ticket
+              </a>
+              <button
+                type="button"
+                class="toast-close"
+                aria-label="Cerrar aviso"
+                (click)="closePrinted()"
+              >
+                <app-icon name="x" />
+              </button>
+            </div>
+          }
+        </div>
         <nav class="categories" aria-label="Categorías">
           <div #strip class="cat-strip" role="group" aria-label="Elegir categoría">
             @for (tab of tabs(); track tab.id) {
@@ -308,19 +336,19 @@ function clamp(value: number, min: number, max: number): number {
         <div id="cart-body" class="cart-body" [attr.inert]="phone() && !sheetOpen() ? '' : null">
           <div class="cart-scroll" appScrollFade>
             @if (loaded(); as ticket) {
-              <section class="card" aria-label="Ticket que trae el cliente">
-                <header class="card-head">
+              <section class="inset-card" aria-label="Ticket que trae el cliente">
+                <header class="inset-card-head">
                   <strong>Ticket n.º {{ numberLabel(ticket.number) }}</strong>
                   <button
                     type="button"
-                    class="btn ghost icon card-close"
+                    class="btn ghost icon inset-card-close"
                     aria-label="Quitar el ticket"
                     [disabled]="saving()"
                     (click)="dropTicket()"
                   >
                     <app-icon name="x" />
                   </button>
-                  <span class="card-meta muted">
+                  <span class="inset-card-meta muted">
                     {{ day(ticket.createdAt) }} · hace {{ ticketAge() }}
                     {{ ticketAge() === 1 ? 'día' : 'días' }}
                     @if (ticket.giftCode) {
@@ -329,7 +357,7 @@ function clamp(value: number, min: number, max: number): number {
                   </span>
                 </header>
                 @if (late()) {
-                  <p class="alert warning card-note" role="status">
+                  <p class="alert warning inset-card-note" role="status">
                     Fuera de plazo: el cambio es de {{ periodDays() }} días. Puedes seguir si es un
                     caso especial.
                   </p>
@@ -436,19 +464,19 @@ function clamp(value: number, min: number, max: number): number {
             }
 
             @if (voucher(); as applied) {
-              <section class="card" aria-label="Vale que trae el cliente">
-                <header class="card-head">
+              <section class="inset-card" aria-label="Vale que trae el cliente">
+                <header class="inset-card-head">
                   <strong>Vale {{ applied.code }}</strong>
                   <button
                     type="button"
-                    class="btn ghost icon card-close"
+                    class="btn ghost icon inset-card-close"
                     aria-label="Quitar el vale"
                     [disabled]="saving()"
                     (click)="voucher.set(null)"
                   >
                     <app-icon name="x" />
                   </button>
-                  <span class="card-meta muted">
+                  <span class="inset-card-meta muted">
                     saldo <span class="num">{{ money(applied.balanceCents) }}</span>
                     @if (applied.expiresAt) {
                       · {{ applied.acceptExpired ? 'caducó' : 'caduca' }} el
@@ -457,12 +485,12 @@ function clamp(value: number, min: number, max: number): number {
                   </span>
                 </header>
                 @if (applied.acceptExpired) {
-                  <p class="alert warning card-note" role="status">
+                  <p class="alert warning inset-card-note" role="status">
                     Vale caducado, aceptado como caso especial.
                   </p>
                 }
                 @if (!voucherUse()) {
-                  <p class="muted card-note">Se aplicará cuando haya algo que pagar.</p>
+                  <p class="muted inset-card-note">Se aplicará cuando haya algo que pagar.</p>
                 }
               </section>
             }
@@ -606,7 +634,7 @@ function clamp(value: number, min: number, max: number): number {
               type="button"
               class="btn primary ticket"
               [disabled]="(!rows().length && !exchange()) || saving()"
-              (click)="generateTicket()"
+              (click)="checkout()"
             >
               <app-icon name="printer" />
               {{ saving() ? 'Imprimiendo…' : printLabel() }}
@@ -658,6 +686,14 @@ function clamp(value: number, min: number, max: number): number {
       (closed)="redeemOpen.set(false)"
     />
 
+    <app-payment-dialog
+      [open]="paymentOpen()"
+      [dueCents]="dueCents()"
+      [busy]="saving()"
+      (paid)="generateTicket($event)"
+      (closed)="paymentOpen.set(false)"
+    />
+
     <app-gift-dialog
       [open]="giftOpen()"
       [rows]="rows()"
@@ -689,6 +725,8 @@ export class SalesPage {
   /** «Regalo»: besides the ticket for the customer, a copy without prices is printed. */
   protected readonly wantsGift = this.cart.gift;
   protected readonly giftOpen = signal(false);
+  /** «Cobrar»: how the customer pays what is due. */
+  protected readonly paymentOpen = signal(false);
   /** The ticket the customer brought, loaded from «Canjear», and the lines ticked to give back. */
   protected readonly loaded = this.cart.ticket;
   protected readonly choices = this.cart.choices;
@@ -706,7 +744,16 @@ export class SalesPage {
   protected readonly numberLabel = ticketNumberLabel;
   protected readonly unitsLeft = unitsLeft;
   protected readonly uncategorized = UNCATEGORIZED_LOOK;
-  protected readonly ghostTiles = ['xl', 'wide', 'normal', 'normal', 'wide', 'normal', 'normal'];
+  protected readonly ghostTiles = [
+    'wide',
+    'normal',
+    'normal',
+    'wide',
+    'normal',
+    'wide',
+    'normal',
+    'normal',
+  ];
 
   /** What the page has above it: the layout fills exactly the rest of the window. */
   protected readonly top = signal(0);
@@ -719,8 +766,9 @@ export class SalesPage {
   protected readonly saving = signal(false);
   protected readonly error = signal('');
   /**
-   * The last ticket printed, until something else is sold: the screen stays on the sale.
-   * `totalCents` is what the till took; `voucherCode` the voucher an exchange left, if any.
+   * The last ticket printed, shown as a floating notice for `PRINTED_NOTICE_MS`, until it is
+   * closed or something else is sold. `totalCents` is what the till took; `voucherCode` the
+   * voucher an exchange left, if any.
    */
   protected readonly printed = signal<{
     id: string;
@@ -728,6 +776,8 @@ export class SalesPage {
     totalCents: number;
     voucherCode?: string;
   } | null>(null);
+  /** The pointer or the focus is on that notice: it does not go away meanwhile. */
+  protected readonly toastHeld = signal(false);
 
   protected readonly category = signal<CategoryFilter>('all');
 
@@ -829,6 +879,13 @@ export class SalesPage {
           replaceUrl: true,
         });
       });
+    });
+    // The notice of a printed ticket goes away on its own; a new one starts the count again, and
+    // the count waits while the pointer or the focus is on the notice.
+    effect((onCleanup) => {
+      if (!this.printed() || this.toastHeld()) return;
+      const timer = setTimeout(() => this.printed.set(null), PRINTED_NOTICE_MS);
+      onCleanup(() => clearTimeout(timer));
     });
     // Leaving the phone layout drops the sheet.
     effect(() => {
@@ -933,7 +990,14 @@ export class SalesPage {
     this.stockSearch.show();
   }
 
-  /** A card with room for the word "Añadir": a large one, or any when there are few (never on a phone). */
+  /** Closes the notice from its X; the focus goes to the chosen category, not to the page. */
+  protected closePrinted(): void {
+    this.printed.set(null);
+    this.toastHeld.set(false);
+    this.strip()?.nativeElement.querySelector<HTMLElement>('[aria-pressed="true"]')?.focus();
+  }
+
+  /** A card with room for the word "Añadir": a wide one, or any when there are few (never on a phone). */
   protected roomy(size: TileSize): boolean {
     return !this.phone() && (size !== 'normal' || this.few());
   }
@@ -1157,7 +1221,17 @@ export class SalesPage {
     };
   }
 
-  protected generateTicket(): void {
+  /**
+   * The print button: with something to pay it asks how («Cobrar»); with nothing (a voucher or the
+   * returns cover it all) the ticket is made at once.
+   */
+  protected checkout(): void {
+    if ((!this.rows().length && !this.exchange()) || this.saving()) return;
+    if (this.dueCents() > 0) this.paymentOpen.set(true);
+    else this.generateTicket();
+  }
+
+  protected generateTicket(choice?: PaymentChoice): void {
     const rows = this.rows();
     // An exchange may take nothing new: all of what is returned goes to a voucher.
     if ((!rows.length && !this.exchange()) || this.saving()) return;
@@ -1190,10 +1264,13 @@ export class SalesPage {
             ...(voucher.acceptExpired && { acceptExpired: true }),
           },
         }),
+        ...(choice && { payment: choice.method }),
+        ...(choice?.givenCents !== undefined && { cashGivenCents: choice.givenCents }),
       })
       .subscribe({
         next: (ticket) => {
           this.saving.set(false);
+          this.paymentOpen.set(false);
           this.clearCart();
           this.closeSheet();
           this.printer.print(ticket);
@@ -1208,6 +1285,7 @@ export class SalesPage {
         },
         error: (error: unknown) => {
           this.saving.set(false);
+          this.paymentOpen.set(false);
           this.error.set(apiErrorMessage(error));
           // The stock may have changed under the cart: show what is really left.
           this.load();

@@ -66,7 +66,7 @@ describe('TicketsPage', () => {
 
   const el = (fixture: ComponentFixture<TicketsPage>) => fixture.nativeElement as HTMLElement;
   const numbers = (fixture: ComponentFixture<TicketsPage>) =>
-    [...el(fixture).querySelectorAll('.open')].map((node) => node.textContent?.trim());
+    [...el(fixture).querySelectorAll('.row-key')].map((node) => node.textContent?.trim());
   const receiptTitle = (fixture: ComponentFixture<TicketsPage>) =>
     el(fixture).querySelector('.receipt h2')?.textContent?.trim();
 
@@ -93,6 +93,29 @@ describe('TicketsPage', () => {
       expect.objectContaining({ id: tickets[0]!.id, number: 3 }),
       { reprint: true, only: 'customer' },
     );
+  });
+
+  it('switches the payment of a ticket that is not in a cash close yet', () => {
+    const paid = { ...tickets[0]!, payment: 'card' as const };
+    const { fixture, api } = setup(() => of([paid, ...tickets.slice(1)]));
+    const updateTicket = vi.fn(() => of({ ...paid, payment: 'cash' as const }));
+    (api as unknown as Record<string, unknown>)['updateTicket'] = updateTicket;
+    const row = () => el(fixture).querySelector('.pay-row');
+    expect(row()?.textContent).toContain('Tarjeta');
+    row()!.querySelector<HTMLButtonElement>('button')!.click();
+    fixture.detectChanges();
+
+    expect(updateTicket).toHaveBeenCalledWith(paid.id, { payment: 'cash' });
+    expect(row()?.textContent).toContain('Efectivo');
+    expect(row()?.textContent).toContain('Cambiar a tarjeta');
+  });
+
+  it('locks the payment of a ticket already in a cash close', () => {
+    const closed = { ...tickets[0]!, payment: 'cash' as const, cashClose: 4 };
+    const { fixture } = setup(() => of([closed, ...tickets.slice(1)]));
+    const row = el(fixture).querySelector('.pay-row');
+    expect(row?.textContent).toContain('Cierre n.º 4');
+    expect(row?.querySelector('button')).toBeNull();
   });
 
   it('makes the gift receipt once and prints it again with the same code afterwards', () => {
@@ -151,7 +174,7 @@ describe('TicketsPage', () => {
     );
     expect(action(fixture, 'Cambio')?.getAttribute('href')).toBe('/gestion/ventas?cambio=000003');
 
-    el(fixture).querySelectorAll<HTMLButtonElement>('.open')[1]!.click();
+    el(fixture).querySelectorAll<HTMLButtonElement>('.row-key')[1]!.click();
     fixture.detectChanges();
     expect(action(fixture, 'Regalo')).toBeTruthy();
     expect(action(fixture, 'Cambio')).toBeUndefined();
@@ -188,7 +211,7 @@ describe('TicketsPage', () => {
       const { fixture } = setup();
       const sheet = el(fixture).querySelector('.sheet')!;
       expect(sheet.classList.contains('is-closed')).toBe(true);
-      el(fixture).querySelectorAll<HTMLElement>('.open')[1]!.click();
+      el(fixture).querySelectorAll<HTMLElement>('.row-key')[1]!.click();
       fixture.detectChanges();
       expect(sheet.classList.contains('is-expanded')).toBe(true);
       expect(el(fixture).querySelector('.backdrop.dim')).not.toBeNull();
@@ -207,7 +230,7 @@ describe('TicketsPage', () => {
     window.matchMedia = (() => ({ matches: true })) as unknown as typeof window.matchMedia;
     try {
       const { fixture } = setup();
-      el(fixture).querySelectorAll<HTMLElement>('.open')[1]!.click();
+      el(fixture).querySelectorAll<HTMLElement>('.row-key')[1]!.click();
       fixture.detectChanges();
       const sheet = el(fixture).querySelector<HTMLElement>('.sheet')!;
       expect(sheet.classList.contains('is-expanded')).toBe(true);
@@ -234,7 +257,7 @@ describe('TicketsPage', () => {
 
   it('shows the lines and the total of the chosen ticket', () => {
     const { fixture } = setup();
-    el(fixture).querySelectorAll<HTMLButtonElement>('.open')[1]!.click();
+    el(fixture).querySelectorAll<HTMLButtonElement>('.row-key')[1]!.click();
     fixture.detectChanges();
 
     expect(receiptTitle(fixture)).toBe('Ticket n.º 000002');
@@ -247,7 +270,50 @@ describe('TicketsPage', () => {
     expect(el(fixture).querySelector('.receipt-foot')?.textContent).toContain('7 unidades');
     expect(el(fixture).querySelector('.foot-total .muted')?.textContent).toContain('incluido:');
     expect(el(fixture).querySelector('.receipt-foot strong')?.textContent).toContain('5,10');
-    expect(el(fixture).querySelector('tr.selected .open')?.textContent?.trim()).toBe('000002');
+    expect(el(fixture).querySelector('tr.selected .row-key')?.textContent?.trim()).toBe('000002');
+  });
+
+  it('shows an exchange as a card over the lines, in the same scroll', () => {
+    const exchange: Ticket = {
+      ...tickets[0]!,
+      returns: [
+        { productId: 'b'.repeat(24), name: 'Agua', quantity: 2, unitPriceCents: 60, restock: true },
+      ],
+      exchangeOf: { ticketId: tickets[1]!.id, number: 2 },
+      voucherIssued: { code: 'VL-BBBBBB', amountCents: 500, expiresAt: null },
+    };
+    const { fixture } = setup(() => of([exchange]));
+    const body = el(fixture).querySelector('.receipt .receipt-body')!;
+    const card = body.querySelector<HTMLElement>('.inset-card[aria-label="Devolución"]')!;
+    expect(card.textContent).toContain('Devolución del ticket n.º 000002');
+    expect(card.querySelector('.returns li')?.textContent?.replace(/\s+/g, ' ')).toContain(
+      '2 × Agua',
+    );
+    // The voucher it left is its own card, right after it: drawn once, never inside the exchange.
+    const voucher = body.querySelector<HTMLElement>('.inset-card[aria-label="Vale emitido"]')!;
+    expect(card.textContent).not.toContain('VL-BBBBBB');
+    expect(voucher.textContent).toContain('Vale VL-BBBBBB');
+    // The cards come before the lines sold, inside the one box that scrolls.
+    expect(body.firstElementChild).toBe(card);
+    expect(card.nextElementSibling).toBe(voucher);
+    expect(body.querySelector(':scope > .lines')?.textContent).toContain('Café molido');
+    expect(el(fixture).querySelector('.receipt-foot')?.textContent).not.toContain('VL-BBBBBB');
+  });
+
+  it('shows the voucher used to pay as a card, with what went to the till', () => {
+    const paid: Ticket = {
+      ...tickets[0]!,
+      voucherPaid: { code: 'VL-AAAAAA', amountCents: 400, balanceCents: 100 },
+    };
+    const { fixture } = setup(() => of([paid]));
+    const card = el(fixture).querySelector<HTMLElement>(
+      '.receipt-body .inset-card[aria-label="Vale usado"]',
+    )!;
+    const text = card.textContent!.replace(/\s+/g, ' ');
+    expect(text).toContain('Vale VL-AAAAAA');
+    expect(text).toContain('le quedan 1,00');
+    expect(text).toContain('Pagado con el vale−4,00');
+    expect(text).toContain('En caja3,00');
   });
 
   it('shows the date and the exchange period under the number, and the gift code across', () => {

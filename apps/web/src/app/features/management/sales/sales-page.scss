@@ -3,14 +3,14 @@
 /*
  * Desktop: the screen fills exactly what is left of the window under the header (--sales-top is
  * measured in the page). The product grid and the cart lines scroll inside their boxes, so the
- * category bar and the "Imprimir ticket" button never leave the screen. The cart is only as tall
- * as what it holds, up to the whole height.
+ * category bar and the "Imprimir ticket" button never leave the screen. The cart takes the whole
+ * height of the column. The floor is only for a window too short to hold the cart's head and foot.
  */
 :host {
   display: flex;
   flex-direction: column;
   height: calc(100dvh - var(--sales-top, 0px));
-  min-height: 560px;
+  min-height: 400px;
   padding-bottom: var(--space-4);
 }
 
@@ -18,24 +18,105 @@
   margin-bottom: var(--space-3);
 }
 
+/*
+ * The printed ticket: a notice that floats at the bottom of the products and goes away by itself.
+ * It stays over the products column, so it never covers the buttons of the cart. The region that
+ * holds it is always in the page (empty and without a box when there is no notice).
+ */
+.toast-region {
+  position: absolute;
+  bottom: var(--space-3);
+  left: 50%;
+  z-index: calc(var(--z-nav) + 1);
+  width: max-content;
+  max-width: calc(100% - 2 * var(--space-3));
+  translate: -50% 0;
+}
+
+.printed-toast {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4);
+  border-radius: var(--radius-pill);
+  background: var(--text);
+  color: var(--bg);
+  box-shadow: var(--shadow-lg);
+  font-size: var(--text-sm);
+  animation: toast-in 0.2s ease-out;
+}
+
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    translate: 0 8px;
+  }
+}
+
+.toast-icon {
+  flex: none;
+  font-size: var(--text-lg);
+}
+
+.toast-text {
+  min-width: 0;
+}
+
 .see-ticket {
-  margin-left: var(--space-2);
+  flex: none;
   color: inherit;
   font-weight: 600;
   text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
-/* Products take most of the width; the cart a bit more than a quarter, and never less than it needs. */
+.toast-close {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: inherit;
+  font-size: 16px;
+  cursor: pointer;
+
+  &:hover {
+    background: color-mix(in srgb, var(--bg) 18%, transparent);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--bg);
+    outline-offset: 1px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .printed-toast {
+    animation: none;
+  }
+}
+
+/*
+ * Products on the left, the cart on the right with about three eighths of the width. It never goes
+ * under 340px, nor over 46% on a narrow window, so the products always keep two columns.
+ */
 .layout {
   display: grid;
   flex: 1 1 0;
-  grid-template-columns: minmax(0, 3fr) minmax(300px, 1.2fr);
+  grid-template-columns: minmax(0, 5fr) minmax(min(340px, 46%), 3fr);
   gap: var(--space-4);
   min-height: 0;
 }
 
 /* Left column: category bar above, bento grid below */
 .catalog {
+  /* The notice of a printed ticket floats over its bottom edge. */
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
@@ -131,12 +212,6 @@
     cursor: grab;
   }
 
-  &.xl {
-    grid-column: span 2;
-    grid-row: span 2;
-    padding: var(--space-4);
-  }
-
   &.wide {
     grid-column: span 2;
   }
@@ -194,13 +269,6 @@
   line-clamp: 2;
 }
 
-.xl .tile-name {
-  font-size: var(--text-xl);
-  letter-spacing: -0.01em;
-  -webkit-line-clamp: 4;
-  line-clamp: 4;
-}
-
 .wide .tile-name {
   font-size: var(--text-lg);
 }
@@ -227,10 +295,6 @@
   font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.xl .tile-price {
-  font-size: var(--text-lg);
 }
 
 .add {
@@ -339,11 +403,6 @@
 .ghost-tile {
   border-radius: var(--radius-lg);
 
-  &.xl {
-    grid-column: span 2;
-    grid-row: span 2;
-  }
-
   &.wide {
     grid-column: span 2;
   }
@@ -382,6 +441,30 @@
     flex-direction: column;
   }
 
+  /* Above the closed bar of the cart, across the width, with a target a finger can hit. */
+  .toast-region {
+    position: fixed;
+    right: var(--page-gutter);
+    bottom: calc(var(--sheet-bar) + var(--sheet-gap) + var(--space-3));
+    left: var(--page-gutter);
+    width: auto;
+    max-width: none;
+    translate: none;
+  }
+
+  .printed-toast {
+    border-radius: var(--radius-lg);
+  }
+
+  .toast-text {
+    flex: 1 1 0;
+  }
+
+  .toast-close {
+    width: var(--touch-target);
+    height: var(--touch-target);
+  }
+
   .tiles {
     flex: none;
     overflow: visible;
@@ -396,7 +479,6 @@
   }
 
   .bento.few .tile,
-  .tile.xl,
   .tile.wide {
     grid-column: auto;
     grid-row: auto;
@@ -655,7 +737,7 @@
 
   .stepper .btn.icon,
   .line-remove,
-  .card-close {
+  .btn.inset-card-close {
     width: var(--control-height);
     min-height: var(--control-height);
   }

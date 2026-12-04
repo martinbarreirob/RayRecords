@@ -295,6 +295,8 @@ export function buildStock(now: Date, rng: Rng): SeededStock {
       ...(tickets.length % INVOICE_EVERY === INVOICE_EVERY - 1 && {
         customer: CUSTOMERS[Math.floor(tickets.length / INVOICE_EVERY) % CUSTOMERS.length]!,
       }),
+      // Three in five by card, also by position: a shop of today takes more cards than cash.
+      payment: tickets.length % 5 < 3 ? 'card' : 'cash',
       createdAt,
     });
   }

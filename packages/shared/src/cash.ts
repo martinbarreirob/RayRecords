@@ -1,0 +1,372 @@
+import { csvAmount, toCsv } from './csv';
+import type { Ticket, TicketLine } from './schemas/sales';
+import { DEFAULT_VAT_RATE, vatBreakdown, type VatRow } from './vat';
+
+/*
+ * The till: how each ticket was paid and what a cash close adds up. No Zod here, so the web can
+ * import it without pulling Zod into its bundle.
+ */
+
+/** How the customer paid what was left after any voucher. */
+export const PAYMENT_METHODS = ['cash', 'card'] as const;
+export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
+
+export const PAYMENT_LABELS: Record<PaymentMethod, string> = {
+  cash: 'Efectivo',
+  card: 'Tarjeta',
+};
+
+/**
+ * The notes and coins counted in a cash close, in cents, largest first: every euro note and coin
+ * in circulation.
+ */
+export const DENOMINATIONS_CENTS = [
+  50000, 20000, 10000, 5000, 2000, 1000, 500, 200, 100, 50, 20, 10, 5, 2, 1,
+] as const;
+
+/** Notes from 5 €; the rest are coins. */
+export const SMALLEST_NOTE_CENTS = 500;
+
+/** The most of one note or coin a close accepts: a typo guard, not a business rule. */
+export const MAX_DENOMINATION_COUNT = 100_000;
+
+/** A line as the till adds it up: units, price and VAT rate. */
+export type TotalsLine = Pick<TicketLine, 'quantity' | 'unitPriceCents' | 'vatRate'>;
+
+/** How a ticket was paid; tickets made before payments were recorded read as cash. */
+export function ticketPayment(ticket: Pick<Ticket, 'payment'>): PaymentMethod {
+  return ticket.payment ?? 'cash';
+}
+
+/** What is paid in the till: the total minus what a voucher paid; never below zero. */
+export function ticketDueCents(ticket: {
+  totalCents: number;
+  voucherPaid?: { amountCents: number };
+}): number {
+  return Math.max(0, ticket.totalCents - (ticket.voucherPaid?.amountCents ?? 0));
+}
+
+/**
+ * The VAT of a ticket by rate, as its receipt prints it: what it sold minus what came back, each
+ * line at its own rate.
+ */
+export function ticketVatRows(ticket: {
+  lines: readonly TotalsLine[];
+  returns?: readonly TotalsLine[];
+}): VatRow[] {
+  return vatBreakdown([
+    ...ticket.lines.map((line) => ({
+      rate: line.vatRate ?? DEFAULT_VAT_RATE,
+      grossCents: line.quantity * line.unitPriceCents,
+    })),
+    ...(ticket.returns ?? []).map((line) => ({
+      rate: line.vatRate ?? DEFAULT_VAT_RATE,
+      grossCents: -line.quantity * line.unitPriceCents,
+    })),
+  ]);
+}
+
+/** What the customer gets back from what they handed over; never below zero. */
+export function changeCents(givenCents: number, dueCents: number): number {
+  return Math.max(0, givenCents - dueCents);
+}
+
+/** The amounts of cash a customer is likely to hand over for `dueCents`: the exact one first. */
+export function cashSuggestions(dueCents: number): number[] {
+  if (dueCents <= 0) return [];
+  const rounded = [100, 500, 1000, 2000, 5000, 10000]
+    .map((step) => Math.ceil(dueCents / step) * step)
+    .filter((cents) => cents > dueCents);
+  return [dueCents, ...new Set(rounded)].slice(0, 5);
+}
+
+/** What the notes and coins of a count add up to. */
+export function countedCents(counts: readonly { valueCents: number; quantity: number }[]): number {
+  return counts.reduce((sum, row) => sum + row.valueCents * row.quantity, 0);
+}
+
+/** A rate of the VAT summary of a close: base, VAT and total, as the receipts added them up. */
+export interface CashVatRow {
+  rate: number;
+  baseCents: number;
+  vatCents: number;
+  totalCents: number;
+}
+
+/** What the tickets of a close add up to, before the cash is counted. */
+export interface CashTotals {
+  tickets: number;
+  /** The first and the last ticket number; `null` with no tickets. */
+  firstNumber: number | null;
+  lastNumber: number | null;
+  /** When the first and the last ticket were made; `null` with no tickets. */
+  firstAt: string | null;
+  lastAt: string | null;
+  /** The value of the operations: the tickets' totals, exchanges taken off (VAT included). */
+  totalCents: number;
+  /** What the till took, by how it was paid. */
+  cashCents: number;
+  cardCents: number;
+  /** Paid with vouchers: not money, but part of what was sold. */
+  voucherPaidCents: number;
+  /** Exchanges: how many and what was given back. */
+  exchanges: number;
+  returnedCents: number;
+  /** Vouchers the exchanges left in the customers' favour. */
+  vouchersIssued: number;
+  vouchersIssuedCents: number;
+  /** Base and VAT by rate, highest rate first: the sum of every receipt's own rows. */
+  vat: CashVatRow[];
+}
+
+/**
+ * What `cashTotals` reads of a ticket, and nothing more: a ticket, or a projection of the stored
+ * one with its date as ISO text.
+ */
+export interface TicketForTotals {
+  number: number;
+  lines: readonly TotalsLine[];
+  returns?: readonly TotalsLine[];
+  totalCents: number;
+  payment?: PaymentMethod;
+  voucherPaid?: { amountCents: number };
+  voucherIssued?: { amountCents: number };
+  exchangeOf?: unknown;
+  createdAt: string;
+}
+
+/** Adds up the tickets of a close: what was sold, how it was paid, exchanges, vouchers and VAT. */
+export function cashTotals(tickets: readonly TicketForTotals[]): CashTotals {
+  const sorted = [...tickets].sort((a, b) => a.number - b.number);
+  const first = sorted[0];
+  const last = sorted.at(-1);
+  const vat = new Map<number, CashVatRow>();
+  const totals: CashTotals = {
+    tickets: sorted.length,
+    firstNumber: first?.number ?? null,
+    lastNumber: last?.number ?? null,
+    firstAt: first?.createdAt ?? null,
+    lastAt: last?.createdAt ?? null,
+    totalCents: 0,
+    cashCents: 0,
+    cardCents: 0,
+    voucherPaidCents: 0,
+    exchanges: 0,
+    returnedCents: 0,
+    vouchersIssued: 0,
+    vouchersIssuedCents: 0,
+    vat: [],
+  };
+  for (const ticket of sorted) {
+    totals.totalCents += ticket.totalCents;
+    totals.voucherPaidCents += ticket.voucherPaid?.amountCents ?? 0;
+    const due = ticketDueCents(ticket);
+    if (ticketPayment(ticket) === 'card') totals.cardCents += due;
+    else totals.cashCents += due;
+    if (ticket.exchangeOf) {
+      totals.exchanges += 1;
+      totals.returnedCents += (ticket.returns ?? []).reduce(
+        (sum, line) => sum + line.quantity * line.unitPriceCents,
+        0,
+      );
+    }
+    if (ticket.voucherIssued) {
+      totals.vouchersIssued += 1;
+      totals.vouchersIssuedCents += ticket.voucherIssued.amountCents;
+    }
+    // The same rows the ticket's receipt printed, so the close matches the paper to the cent.
+    for (const row of ticketVatRows(ticket)) {
+      const sum = vat.get(row.rate) ?? { rate: row.rate, baseCents: 0, vatCents: 0, totalCents: 0 };
+      sum.baseCents += row.baseCents;
+      sum.vatCents += row.vatCents;
+      sum.totalCents += row.totalCents;
+      vat.set(row.rate, sum);
+    }
+  }
+  totals.vat = [...vat.values()].sort((a, b) => b.rate - a.rate);
+  return totals;
+}
+
+/**
+ * What a till sold, as the screen, the closes table, the export and the Z all show it: what was
+ * taken in cash and by card plus what vouchers paid. Exchanges are already inside each ticket's
+ * total; a voucher left to the customer is not a sale.
+ */
+export function salesCents(
+  totals: Pick<CashTotals, 'cashCents' | 'cardCents' | 'voucherPaidCents'>,
+): number {
+  return totals.cashCents + totals.cardCents + totals.voucherPaidCents;
+}
+
+/** Cash put into the drawer (`in`) or taken out of it (`out`) between two closes. */
+export const CASH_MOVEMENT_TYPES = ['in', 'out'] as const;
+export type CashMovementType = (typeof CASH_MOVEMENT_TYPES)[number];
+
+export const CASH_MOVEMENT_TYPE_LABELS: Record<CashMovementType, string> = {
+  in: 'Entrada',
+  out: 'Salida',
+};
+
+/** Why cash went in or out of the drawer, in the order the till offers them. */
+export const CASH_MOVEMENT_REASONS = [
+  'supplier',
+  'courier',
+  'shop',
+  'bank_deposit',
+  'bank_change',
+  'other',
+] as const;
+export type CashMovementReason = (typeof CASH_MOVEMENT_REASONS)[number];
+
+export const CASH_MOVEMENT_REASON_LABELS: Record<CashMovementReason, string> = {
+  supplier: 'Pago a proveedor',
+  courier: 'Mensajería o correos',
+  shop: 'Gasto de tienda',
+  bank_deposit: 'Retirada al banco',
+  bank_change: 'Cambio traído del banco',
+  other: 'Otro',
+};
+
+/** The most one movement may move: a typo guard, not a business rule. */
+export const MAX_CASH_MOVEMENT_CENTS = 100_000_00;
+
+/**
+ * Above this difference between counted and expected cash (either way), a close must say why:
+ * small differences are coins, larger ones need an explanation.
+ */
+export const DIFFERENCE_NOTE_THRESHOLD_CENTS = 200;
+
+/** Whether a close with this difference needs a reason written down. */
+export function needsDifferenceNote(differenceCents: number): boolean {
+  return Math.abs(differenceCents) > DIFFERENCE_NOTE_THRESHOLD_CENTS;
+}
+
+/** The figures of a close once the drawer is counted and what stays is chosen. */
+export interface CloseFigures {
+  /** Counted minus expected: above zero there is more cash than there should be. */
+  differenceCents: number;
+  /** Taken out of the drawer: counted minus what stays (never below zero). */
+  withdrawnCents: number;
+  /** What stays is not more than was counted. */
+  keptValid: boolean;
+  /** The difference is over the threshold: the close must say why. */
+  noteNeeded: boolean;
+}
+
+/**
+ * The arithmetic of a close, the one rule the API, the confirmation dialog and the seeder share:
+ * the difference against what was expected, what goes to the bank, and what the close requires.
+ */
+export function closeFigures(input: {
+  expectedCents: number;
+  countedCents: number;
+  keptCents: number;
+}): CloseFigures {
+  const differenceCents = input.countedCents - input.expectedCents;
+  return {
+    differenceCents,
+    withdrawnCents: Math.max(0, input.countedCents - input.keptCents),
+    keptValid: input.keptCents >= 0 && input.keptCents <= input.countedCents,
+    noteNeeded: needsDifferenceNote(differenceCents),
+  };
+}
+
+/** What the movements of a period add up to. */
+export interface CashMovementTotals {
+  count: number;
+  inCents: number;
+  outCents: number;
+}
+
+/** Adds up the movements of a period, cash in and cash out apart. */
+export function cashMovementTotals(
+  movements: readonly { type: CashMovementType; amountCents: number }[],
+): CashMovementTotals {
+  const totals: CashMovementTotals = { count: movements.length, inCents: 0, outCents: 0 };
+  for (const movement of movements) {
+    if (movement.type === 'in') totals.inCents += movement.amountCents;
+    else totals.outCents += movement.amountCents;
+  }
+  return totals;
+}
+
+/**
+ * What the drawer should hold: the float it started with, the cash the tickets took, plus what was
+ * put in and minus what was taken out by hand.
+ */
+export function expectedCashCents(
+  openingCents: number,
+  cashCents: number,
+  movements: Pick<CashMovementTotals, 'inCents' | 'outCents'>,
+): number {
+  return openingCents + cashCents + movements.inCents - movements.outCents;
+}
+
+/** The kinds of export of the till: one row per close, the VAT by day and rate, or every ticket. */
+export const CASH_EXPORT_KINDS = ['closes', 'vat', 'tickets'] as const;
+export type CashExportKind = (typeof CASH_EXPORT_KINDS)[number];
+
+/** How a cell of an export reads: text as it is, a count, an amount, or an amount with its sign. */
+export type CashExportCellKind = 'text' | 'int' | 'money' | 'signed';
+
+export interface CashExportColumn {
+  label: string;
+  kind: CashExportCellKind;
+}
+
+/** A cell: text for `text` columns, a number (cents for amounts) for the rest; `null` is blank. */
+export type CashExportCell = string | number | null;
+
+/** An export as a table: the CSV is written from it, and the preview shows its first rows. */
+export interface CashExportTable {
+  columns: CashExportColumn[];
+  rows: CashExportCell[][];
+  /** Total rows under the table. */
+  footer: CashExportCell[][];
+}
+
+/** The figures of an export period, whatever is exported. */
+export interface CashExportStats {
+  closes: number;
+  tickets: number;
+  totalCents: number;
+  vatCents: number;
+}
+
+/**
+ * The table as CSV for a Spanish spreadsheet (see `csv.ts`), with the byte order mark Excel needs
+ * for a downloaded file.
+ */
+export function cashExportCsv(table: CashExportTable): string {
+  const cell = (value: CashExportCell, column: CashExportColumn | undefined): string => {
+    if (value === null) return '';
+    if (typeof value === 'string') return value;
+    return column?.kind === 'int' ? String(value) : csvAmount(value);
+  };
+  const line = (cells: CashExportCell[]) =>
+    cells.map((value, index) => cell(value, table.columns[index]));
+  return toCsv(
+    [
+      table.columns.map((column) => column.label),
+      ...table.rows.map(line),
+      ...table.footer.map(line),
+    ],
+    { bom: true },
+  );
+}
+
+/** The word of each export in its file name. */
+const EXPORT_FILE_WORDS: Record<CashExportKind, string> = {
+  closes: 'cierres',
+  vat: 'iva',
+  tickets: 'tickets',
+};
+
+/**
+ * The name of a downloaded export, the same from the API and the web: «caja-cierres-2026-11.csv»,
+ * «caja-iva-2026-T4.csv», «caja-tickets-2026-11-01_2026-11-30.csv». `period` names the days: a
+ * month, a quarter, a year, or `from_to`.
+ */
+export function cashExportFileName(kind: CashExportKind, period: string): string {
+  return `caja-${EXPORT_FILE_WORDS[kind]}-${period}.csv`;
+}

@@ -26,6 +26,8 @@ export * from './schemas/review';
 export * from './schemas/stock';
 export * from './schemas/sales';
 export * from './schemas/voucher';
+export * from './cash';
+export * from './csv';
 export * from './schemas/manufacturer';
 export * from './manufacturer-look';
 export * from './schemas/purchase';

@@ -3,8 +3,11 @@ import {
   EMPTY_SHOP,
   addDays,
   buildReceipt,
+  csvAmount,
+  csvDate,
   expiryAfter,
   ticketNumberLabel,
+  toCsv,
   todayIn,
   unitsLeft,
   type Ticket,
@@ -154,38 +157,7 @@ export function invoiceParam(filter: InvoiceFilter): { invoice?: boolean } {
   return filter === 'all' ? {} : { invoice: filter === 'with' };
 }
 
-// Export. Spanish spreadsheets read `;` as the separator and `,` as the decimal mark, so the files
-// open with the amounts as numbers.
-
-const SEPARATOR = ';';
-
-function csvCell(value: string): string {
-  return /[";\r\n]/.test(value) ? `"${value.replaceAll('"', '""')}"` : value;
-}
-
-function toCsv(rows: readonly (readonly string[])[]): string {
-  return rows.map((row) => row.map(csvCell).join(SEPARATOR)).join('\r\n');
-}
-
-/** "12,50": an amount with no currency sign or thousands dots, so it is read as a number. */
-export function csvAmount(cents: number): string {
-  return (cents / 100).toFixed(2).replace('.', ',');
-}
-
-/** "18/11/2026" and "10:32" in the app's time zone (or the one given). */
-export function csvDate(iso: string, timeZone: string = DEFAULT_TIME_ZONE): [string, string] {
-  const parts = new Intl.DateTimeFormat('es-ES', {
-    day: '2-digit',
-    month: '2-digit',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-    hourCycle: 'h23',
-    timeZone,
-  }).formatToParts(new Date(iso));
-  const part = (type: string) => parts.find((p) => p.type === type)?.value ?? '';
-  return [`${part('day')}/${part('month')}/${part('year')}`, `${part('hour')}:${part('minute')}`];
-}
+// Export: the CSV writer of `@rayrecords/shared` (`;` separator, `,` decimal mark).
 
 /**
  * One row per ticket, for the accountant: number, issue date, units, base, VAT and total, the

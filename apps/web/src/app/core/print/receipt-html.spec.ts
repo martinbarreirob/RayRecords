@@ -43,6 +43,21 @@ describe('receiptHtml', () => {
     expect(html).toContain('6,10 €');
   });
 
+  it('says how the till took it, with what was handed over and the change', () => {
+    const card = receiptHtml(buildReceipt({ ...ticket, payment: 'card' }, shop), 80, format);
+    expect(card).toContain('Pagado con tarjeta');
+    expect(card).not.toContain('Cambio<');
+
+    const cash = receiptHtml(
+      buildReceipt({ ...ticket, payment: 'cash', cashGivenCents: 1000 }, shop),
+      80,
+      format,
+    );
+    expect(cash).toContain('<span>Pagado en efectivo</span><span>6,10 €</span>');
+    expect(cash).toContain('<span>Entregado</span><span>10,00 €</span>');
+    expect(cash).toContain('<span>Cambio</span><span>3,90 €</span>');
+  });
+
   it('prints the shop header and footer only when they are filled', () => {
     const full = receiptHtml(buildReceipt(ticket, shop), 80, format);
     expect(full).toContain('<h1>Tienda Ray</h1>');

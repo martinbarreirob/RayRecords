@@ -67,15 +67,15 @@ describe('bentoTiles', () => {
 
   it('gives the large cards only to products that have sold', () => {
     const tiles = bentoTiles(products, sales, 'all');
-    expect(tiles.map((tile) => tile.size)).toEqual(['xl', 'xl', 'normal', 'normal']);
+    expect(tiles.map((tile) => tile.size)).toEqual(['wide', 'wide', 'normal', 'normal']);
   });
 
-  it('uses two big cards, three wide ones and normal for the rest', () => {
+  it('uses five wide cards and normal for the rest', () => {
     const many = Array.from({ length: 7 }, (_, index) => product(10 + index, {}));
     const units = unitsByProduct(many.map((p, index) => ({ productId: p.id, units: 70 - index })));
     expect(bentoTiles(many, units, 'all').map((tile) => tile.size)).toEqual([
-      'xl',
-      'xl',
+      'wide',
+      'wide',
       'wide',
       'wide',
       'wide',
@@ -87,7 +87,7 @@ describe('bentoTiles', () => {
   it('ranks inside the category on screen', () => {
     const tiles = bentoTiles(products, sales, DRINKS);
     expect(tiles.map((tile) => [tile.product.name, tile.size])).toEqual([
-      ['Café', 'xl'],
+      ['Café', 'wide'],
       ['Agua', 'normal'],
     ]);
     expect(bentoTiles(products, sales, 'none').map((tile) => tile.product.name)).toEqual(['Pilas']);

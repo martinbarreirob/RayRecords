@@ -1,8 +1,6 @@
-import type { Ticket } from '@rayrecords/shared';
+import { csvAmount, csvDate, type Ticket } from '@rayrecords/shared';
 import { describe, expect, it } from 'vitest';
 import {
-  csvAmount,
-  csvDate,
   filterTickets,
   invoiceParam,
   ticketLinesToCsv,

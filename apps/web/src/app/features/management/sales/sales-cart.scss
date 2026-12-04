@@ -5,11 +5,10 @@
 .cart {
   display: flex;
   flex-direction: column;
-  /* As tall as its content, from a comfortable minimum up to the whole column. */
-  align-self: start;
+  /* The whole height of the column, whatever it holds: the lines scroll inside. */
+  align-self: stretch;
   min-width: 0;
-  min-height: min(440px, 100%);
-  max-height: 100%;
+  min-height: 0;
   border: 1px solid var(--line);
   border-radius: var(--radius-lg);
   background: var(--surface);
@@ -71,52 +70,9 @@
   overflow-y: auto;
 }
 
-/* A ticket or a voucher loaded from «Canjear». */
-.card {
-  display: grid;
-  gap: var(--space-2);
-  padding: var(--space-2) var(--space-3) var(--space-3);
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-md);
-  background: var(--surface-2);
-  font-size: var(--text-sm);
-}
-
-/* The number with the close button on the right; the date or the balance on the row below. */
-.card-head {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  column-gap: var(--space-2);
-
-  strong {
-    grid-row: 1;
-    grid-column: 1;
-    font-size: var(--text-base);
-  }
-
-  .card-meta {
-    grid-row: 2;
-    grid-column: 1 / -1;
-  }
-}
-
-.card-close {
-  grid-row: 1;
-  grid-column: 2;
-  width: 28px;
-  min-height: 28px;
-  margin-right: calc(-1 * var(--space-1));
-  font-size: 15px;
-}
-
-.card-note,
+/* A ticket or a voucher loaded from «Canjear» is an `.inset-card` (global), with its close button. */
 .pick-hint {
   margin: 0;
-}
-
-.alert.card-note {
-  padding: var(--space-2) var(--space-3);
 }
 
 .returns {

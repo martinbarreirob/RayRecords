@@ -14,7 +14,9 @@ import { BottomSheet } from '../../../core/ui/bottom-sheet';
 import {
   DEFAULT_TIME_ZONE,
   EMPTY_SHOP,
+  PAYMENT_LABELS,
   buildReceipt,
+  ticketPayment,
   exactTicketNumber,
   ticketNumberLabel,
   todayIn,
@@ -61,6 +63,7 @@ import {
 import { Icon } from '../../../core/ui/icon';
 import { injectIsPhone } from '../../../core/ui/viewport';
 import { FitViewport } from '../../../core/ui/fit-viewport';
+import { ScrollFade } from '../../../core/ui/scroll-fade';
 import { AddButton } from '../../../core/ui/add-button';
 import { StockSearchService } from '../../../core/stock-search/stock-search.service';
 import { TicketPrinter } from '../../../core/print/ticket-printer';
@@ -88,6 +91,7 @@ import { RouterLink } from '@angular/router';
     ConfirmDialogModule,
     Dropdown,
     TicketCustomerDialog,
+    ScrollFade,
   ],
   providers: [ConfirmationService],
   host: {
@@ -240,7 +244,7 @@ import { RouterLink } from '@angular/router';
             }
           </ul>
         } @else if (visible().length) {
-          <div class="table-scroll">
+          <div class="table-scroll sticky-head">
             <table class="table">
               <thead>
                 <tr>
@@ -256,7 +260,7 @@ import { RouterLink } from '@angular/router';
                     <td>
                       <button
                         type="button"
-                        class="open"
+                        class="row-key"
                         [attr.aria-pressed]="row.id === selected()?.id"
                         [attr.aria-label]="'Ver el ticket número ' + numberLabel(row.number)"
                         (click)="select(row); $event.stopPropagation()"
@@ -419,45 +423,78 @@ import { RouterLink } from '@angular/router';
 
     <ng-template #lines let-ticket>
       @let receipt = detail();
-      <ul class="lines">
-        @for (line of receipt?.lines ?? []; track $index) {
-          <li>
-            <span class="line-qty num">{{ line.quantity }} ×</span>
-            <span class="line-name">
-              {{ line.name }}
-              @if (line.sku) {
-                <small class="muted">Ref. {{ line.sku }}</small>
-              }
-              <small class="muted num">
-                {{ money(line.unitPriceCents) }} / ud. · IVA {{ line.vatRate }} %:
-                {{ money(line.vatCents) }}
-              </small>
-            </span>
-            <span class="line-total num">{{ money(line.totalCents) }}</span>
-          </li>
-        }
-      </ul>
-      @if (receipt?.exchangeOf; as exchangeOf) {
-        <ul class="lines returns" aria-label="Devolución">
-          <li>
-            <span class="line-qty"></span>
-            <span class="line-name">
+      <!-- One scroll for everything above the total: the exchange and the voucher as cards, as in
+           the cart of Ventas, then the lines sold. -->
+      <div class="receipt-body" appScrollFade>
+        @if (receipt?.exchangeOf; as exchangeOf) {
+          <section class="inset-card" aria-label="Devolución">
+            <header class="inset-card-head">
               <strong>Devolución del ticket n.º {{ numberLabel(exchangeOf.number) }}</strong>
-            </span>
-            <span class="line-total num"></span>
-          </li>
-          @for (line of receipt?.returns ?? []; track $index) {
+              <span class="inset-card-meta muted">Lo que el cliente devolvió en este cambio</span>
+            </header>
+            <ul class="lines returns">
+              @for (line of receipt?.returns ?? []; track $index) {
+                <li>
+                  <span class="line-qty num">{{ line.quantity }} ×</span>
+                  <span class="line-name">
+                    {{ line.name }}
+                    <small class="muted num">{{ money(line.unitPriceCents) }} / ud.</small>
+                  </span>
+                  <span class="line-total num">−{{ money(line.totalCents) }}</span>
+                </li>
+              }
+            </ul>
+          </section>
+        }
+        @if (ticket.voucherIssued; as issued) {
+          <section class="inset-card" aria-label="Vale emitido">
+            <header class="inset-card-head">
+              <strong>Vale {{ issued.code }}</strong>
+              <span class="inset-card-meta muted">
+                A favor del cliente por <span class="num">{{ money(issued.amountCents) }}</span>
+              </span>
+            </header>
+          </section>
+        }
+        @if (ticket.voucherPaid; as paid) {
+          <section class="inset-card" aria-label="Vale usado">
+            <header class="inset-card-head">
+              <strong>Vale {{ paid.code }}</strong>
+              <span class="inset-card-meta muted">
+                le quedan <span class="num">{{ money(paid.balanceCents) }}</span>
+              </span>
+            </header>
+            <dl class="inset-card-sums">
+              <div>
+                <dt>Pagado con el vale</dt>
+                <dd class="num">−{{ money(paid.amountCents) }}</dd>
+              </div>
+              <div>
+                <dt>En caja</dt>
+                <dd class="num">{{ money(receipt?.dueCents ?? 0) }}</dd>
+              </div>
+            </dl>
+          </section>
+        }
+        <ul class="lines">
+          @for (line of receipt?.lines ?? []; track $index) {
             <li>
               <span class="line-qty num">{{ line.quantity }} ×</span>
               <span class="line-name">
                 {{ line.name }}
-                <small class="muted num">{{ money(line.unitPriceCents) }} / ud.</small>
+                @if (line.sku) {
+                  <small class="muted">Ref. {{ line.sku }}</small>
+                }
+                <small class="muted num">
+                  {{ money(line.unitPriceCents) }} / ud. · IVA {{ line.vatRate }} %:
+                  {{ money(line.vatCents) }}
+                </small>
               </span>
-              <span class="line-total num">−{{ money(line.totalCents) }}</span>
+              <span class="line-total num">{{ money(line.totalCents) }}</span>
             </li>
           }
         </ul>
-      }
+      </div>
       <footer class="receipt-foot">
         <div class="foot-total">
           <span class="muted num" [title]="vatBreakdown(receipt?.vat ?? [])">
@@ -467,16 +504,39 @@ import { RouterLink } from '@angular/router';
             Total <strong class="num">{{ money(ticket.totalCents) }}</strong>
           </span>
         </div>
-        @if (ticket.voucherPaid; as paid) {
-          <p class="voucher-info muted">
-            Pagado con el vale {{ paid.code }}: −{{ money(paid.amountCents) }}, le quedan
-            {{ money(paid.balanceCents) }}. En caja: {{ money(receipt?.dueCents ?? 0) }}.
-          </p>
-        }
-        @if (ticket.voucherIssued; as issued) {
-          <p class="voucher-info muted">
-            A favor del cliente: vale {{ issued.code }} por {{ money(issued.amountCents) }}.
-          </p>
+        <!-- How the till took it; it can be corrected until a cash close takes the ticket in. -->
+        @if ((receipt?.dueCents ?? 0) > 0) {
+          @let method = ticketPayment(ticket);
+          <div class="pay-row">
+            <span class="pay-method">
+              <app-icon [name]="method === 'card' ? 'credit-card' : 'cash'" />
+              {{ paymentLabels[method] }}
+              @if (receipt?.payment?.givenCents; as given) {
+                <span class="muted num">
+                  · entregado {{ money(given) }}, cambio
+                  {{ money(receipt?.payment?.changeCents ?? 0) }}
+                </span>
+              }
+            </span>
+            @if (ticket.cashClose) {
+              <span
+                class="badge closed"
+                [title]="'En el cierre de caja n.º ' + ticket.cashClose + ': su pago ya no cambia'"
+              >
+                <app-icon name="lock" />
+                Cierre n.º {{ ticket.cashClose }}
+              </span>
+            } @else {
+              <button
+                type="button"
+                class="btn ghost sm"
+                [disabled]="busy()"
+                (click)="switchPayment(ticket)"
+              >
+                Cambiar a {{ method === 'card' ? 'efectivo' : 'tarjeta' }}
+              </button>
+            }
+          </div>
         }
         <ng-container *ngTemplateOutlet="actions; context: { $implicit: ticket }" />
       </footer>
@@ -508,6 +568,8 @@ export class TicketsPage {
   readonly buscar = input<string>();
 
   protected readonly money = formatCents;
+  protected readonly paymentLabels = PAYMENT_LABELS;
+  protected readonly ticketPayment = ticketPayment;
   protected readonly units = unitsLabel;
   protected readonly vatSummary = vatSummary;
   protected readonly vatBreakdown = vatBreakdown;
@@ -520,6 +582,7 @@ export class TicketsPage {
   protected readonly customerOpen = signal(false);
   protected readonly customerSaving = signal(false);
   protected readonly giftSaving = signal(false);
+  protected readonly paymentSaving = signal(false);
   protected readonly customerError = signal('');
   protected readonly ghostRows = [92, 84, 96, 78, 88, 82];
 
@@ -588,7 +651,9 @@ export class TicketsPage {
   });
 
   /** A save is on its way: printing now would print the ticket as it was. */
-  protected readonly busy = computed(() => this.giftSaving() || this.customerSaving());
+  protected readonly busy = computed(
+    () => this.giftSaving() || this.customerSaving() || this.paymentSaving(),
+  );
 
   /** Phone only: the chosen ticket rises from the bottom edge as a sheet. */
   protected readonly sheetOpen = signal(false);
@@ -800,6 +865,27 @@ export class TicketsPage {
       },
       error: (error: unknown) => {
         this.giftSaving.set(false);
+        this.error.set(apiErrorMessage(error));
+      },
+    });
+  }
+
+  /**
+   * The cashier took it the other way (cash for card or card for cash): corrected while no cash
+   * close has taken the ticket in. The server refuses it afterwards.
+   */
+  protected switchPayment(ticket: Ticket): void {
+    if (this.paymentSaving() || ticket.cashClose) return;
+    this.paymentSaving.set(true);
+    this.error.set('');
+    const payment = ticketPayment(ticket) === 'card' ? 'cash' : 'card';
+    this.api.updateTicket(ticket.id, { payment }).subscribe({
+      next: (saved) => {
+        this.paymentSaving.set(false);
+        this.replace(saved);
+      },
+      error: (error: unknown) => {
+        this.paymentSaving.set(false);
         this.error.set(apiErrorMessage(error));
       },
     });

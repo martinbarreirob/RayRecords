@@ -32,11 +32,46 @@ export const RECEIPT_TEXT_LABELS: Record<ReceiptText, string> = {
 };
 
 /** The body font of each option: weight, size and family. */
-const TEXT_FONTS: Record<ReceiptText, string> = {
+export const TEXT_FONTS: Record<ReceiptText, string> = {
   bold: "bold 12px/1.35 'Courier New', ui-monospace, monospace",
   consolas: "12px/1.35 Consolas, 'Lucida Console', ui-monospace, monospace",
   large: "13px/1.35 'Courier New', ui-monospace, monospace",
 };
+
+/**
+ * The stylesheet every page for the roll starts from (receipts and the «Z» of a close): the page
+ * sized to the roll, black on white in the chosen text, the shop's header, the dashed block of
+ * details (`.meta`), the section titles (`.sub`), the label-and-amount rows (`.sums`) and the VAT
+ * table. Each page adds its own rules after it.
+ */
+export function rollStyles(width: PaperWidth, text: ReceiptText): string {
+  return `
+  @page { size: ${width}mm auto; margin: 0; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: #fff; color: #000; }
+  body {
+    width: ${PRINTABLE_MM[width]}mm;
+    margin: 0 auto;
+    padding: 4mm 0;
+    font: ${TEXT_FONTS[text]};
+  }
+  h1 { margin: 0 0 1mm; font-size: 15px; text-align: center; }
+  header p { margin: 0; text-align: center; }
+  .meta { margin: 3mm 0; padding: 2mm 0; border-top: 1px dashed #000; border-bottom: 1px dashed #000; }
+  .meta p { margin: 0; }
+  .meta .kind { font-weight: bold; text-transform: uppercase; }
+  .sub { margin: 3mm 0 1mm; font-weight: bold; }
+  .sums { display: flex; justify-content: space-between; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { padding: 0; text-align: right; font-weight: inherit; }
+  th:first-child, td:first-child { text-align: left; }
+  thead th { border-bottom: 1px dashed #000; }`;
+}
+
+/** A row of the roll: a label on the left and its amount on the right; `cls` adds its variants. */
+export function sumsRow(label: string, value: string, cls = ''): string {
+  return `<div class="sums${cls && ` ${cls}`}"><span>${label}</span><span>${value}</span></div>`;
+}
 
 /** What a receipt is drawn with besides its data: the text option and, for the printer, the logo. */
 export interface ReceiptOptions {
@@ -109,8 +144,6 @@ export function receiptHtml(
   const unitsHtml = `<p class="units">${receipt.units} ${receipt.units === 1 ? 'artículo' : 'artículos'}</p>`;
   const note = (text: string) =>
     text ? `<div class="note md">${receiptMarkdown(text)}</div>` : '';
-  const sums = (label: string, value: string, cls = '') =>
-    `<div class="sums${cls && ` ${cls}`}"><span>${label}</span><span>${value}</span></div>`;
 
   /** One item: its name and reference, then what the copy shows of it (prices, or only units). */
   const item = (line: { name: string; sku: string }, rest: string) => `
@@ -143,8 +176,8 @@ export function receiptHtml(
 <p class="sub">Devolución del ticket n.º ${ticketNumberLabel(receipt.exchangeOf.number)}</p>
 <ul>${returned}
 </ul>
-${sums('Artículos nuevos', money(receipt.newCents))}
-${sums('Devuelto', `−${money(receipt.returnedCents)}`)}`
+${sumsRow('Artículos nuevos', money(receipt.newCents))}
+${sumsRow('Devuelto', `−${money(receipt.returnedCents)}`)}`
     : '';
 
   const vat = receipt.vat
@@ -177,23 +210,9 @@ ${sums('Devuelto', `−${money(receipt.returnedCents)}`)}`
 <head>
 <meta charset="utf-8">
 <title>${COPIES[copies[0] ?? 'customer'].title} n.º ${ticketNumberLabel(receipt.number)}</title>
-<style>
-  @page { size: ${width}mm auto; margin: 0; }
-  * { box-sizing: border-box; }
-  html, body { margin: 0; background: #fff; color: #000; }
-  body {
-    width: ${PRINTABLE_MM[width]}mm;
-    margin: 0 auto;
-    padding: 4mm 0;
-    font: ${TEXT_FONTS[text]};
-  }
+<style>${rollStyles(width, text)}
   .logo { display: block; max-width: ${LOGO_WIDTH_SHARE * 100}%; height: auto; margin: 0 auto 2mm; }
   .logo.print { image-rendering: pixelated; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-  h1 { margin: 0 0 1mm; font-size: 15px; text-align: center; }
-  header p { margin: 0; text-align: center; }
-  .meta { margin: 3mm 0; padding: 2mm 0; border-top: 1px dashed #000; border-bottom: 1px dashed #000; }
-  .meta p { margin: 0; }
-  .meta .kind { font-weight: bold; text-transform: uppercase; }
   .customer { margin: 0 0 3mm; padding-bottom: 2mm; border-bottom: 1px dashed #000; }
   .customer p { margin: 0; overflow-wrap: anywhere; }
   .customer .label { font-weight: bold; }
@@ -204,14 +223,9 @@ ${sums('Devuelto', `−${money(receipt.returnedCents)}`)}`
   .amount { text-align: right; }
   .total { display: flex; justify-content: space-between; margin-top: 3mm; padding-top: 2mm; border-top: 1px dashed #000; font-size: 15px; font-weight: bold; }
   .included { margin: 0; text-align: right; }
-  table { width: 100%; margin-top: 3mm; border-collapse: collapse; }
-  th, td { padding: 0; text-align: right; font-weight: inherit; }
-  th:first-child, td:first-child { text-align: left; }
-  thead th { border-bottom: 1px dashed #000; }
+  table { margin-top: 3mm; }
   .units { margin: 2mm 0 0; }
   footer { margin-top: 4mm; text-align: center; }
-  .sub { margin: 3mm 0 1mm; font-weight: bold; }
-  .sums { display: flex; justify-content: space-between; }
   .copy + .copy { break-before: page; page-break-before: always; }
   .code { margin: 0 0 3mm; text-align: center; font-size: 18px; font-weight: bold; letter-spacing: 1px; }
   .code span { display: block; font-size: 12px; letter-spacing: 0; }
@@ -257,31 +271,44 @@ ${footerHtml}`;
   }
 
   /**
-   * How the total was settled when a voucher is involved: what one paid and what it kept, or the
-   * voucher an exchange issued for what was left in the customer's favour. Then what the till took.
+   * How the total was settled: what a voucher paid and what it kept, or the voucher an exchange
+   * issued for what was left in the customer's favour, then what the till took; and how the till
+   * took it, with what the customer handed over and the change when the cashier worked it out.
    */
   function payment(): string {
-    const { voucherPaid, voucherIssued } = receipt;
+    const { voucherPaid, voucherIssued, payment: paid } = receipt;
     const rows: string[] = [];
     if (voucherPaid) {
       rows.push(
-        sums(
+        sumsRow(
           `Pagado con vale ${escapeHtml(voucherPaid.code)}`,
           `−${money(voucherPaid.amountCents)}`,
         ),
-        sums('Saldo que queda en el vale', money(voucherPaid.balanceCents)),
+        sumsRow('Saldo que queda en el vale', money(voucherPaid.balanceCents)),
       );
     }
     if (voucherIssued) {
       rows.push(
-        sums(
+        sumsRow(
           `A favor del cliente, en vale ${escapeHtml(voucherIssued.code)}`,
           money(voucherIssued.amountCents),
         ),
       );
     }
+    if (rows.length) rows.push(sumsRow('A pagar', money(receipt.dueCents), 'due'));
+    if (paid) {
+      rows.push(
+        sumsRow(
+          paid.method === 'card' ? 'Pagado con tarjeta' : 'Pagado en efectivo',
+          money(receipt.dueCents),
+        ),
+      );
+      if (paid.givenCents !== null) {
+        rows.push(sumsRow('Entregado', money(paid.givenCents)));
+        rows.push(sumsRow('Cambio', money(paid.changeCents ?? 0)));
+      }
+    }
     if (!rows.length) return '';
-    rows.push(sums('A pagar', money(receipt.dueCents), 'due'));
     return `
 <div class="payment">${rows.join('')}</div>`;
   }

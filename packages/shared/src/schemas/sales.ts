@@ -1,6 +1,10 @@
 import { z } from 'zod';
 import { Cents, IsoDateTime, ObjectIdString } from './common';
 import { VatRateSchema } from './stock';
+import { PAYMENT_METHODS } from '../cash';
+
+/** How the customer paid what was left after any voucher. */
+export const PaymentMethodSchema = z.enum(PAYMENT_METHODS);
 
 const SoldQuantity = z.number().int().positive().max(1_000_000);
 
@@ -76,21 +80,35 @@ export const TicketSchema = z.object({
   voucherPaid: z
     .object({ code: z.string(), amountCents: Cents.positive(), balanceCents: Cents.nonnegative() })
     .optional(),
+  /**
+   * How the till took what was due (`dueCents`). Missing on tickets made before payments were
+   * recorded: they read as cash (`ticketPayment`).
+   */
+  payment: PaymentMethodSchema.optional(),
+  /** Paid in cash with the change worked out: what the customer handed over (the change is the rest). */
+  cashGivenCents: Cents.positive().optional(),
+  /**
+   * The number of the cash close that took this ticket in. From then on how it was paid cannot
+   * change: the close printed it.
+   */
+  cashClose: z.number().int().positive().optional(),
   /** When the sale was made: the issue date of the receipt. */
   createdAt: IsoDateTime,
 });
 export type Ticket = z.infer<typeof TicketSchema>;
 
 /**
- * Changes a ticket already made: sets its customer (or removes it with `null`) and/or makes it a
- * gift, which gives it a code. At least one of them.
+ * Changes a ticket already made: sets its customer (or removes it with `null`), makes it a gift,
+ * which gives it a code, and/or corrects how it was paid (only until a cash close takes it in). At
+ * least one of them.
  */
 export const UpdateTicketSchema = z
   .object({
     customer: TicketCustomerSchema.nullable().optional(),
     gift: z.literal(true).optional(),
+    payment: PaymentMethodSchema.optional(),
   })
-  .refine((body) => body.customer !== undefined || body.gift, 'Nada que cambiar');
+  .refine((body) => body.customer !== undefined || body.gift || body.payment, 'Nada que cambiar');
 export type UpdateTicket = z.infer<typeof UpdateTicketSchema>;
 
 /**
@@ -122,6 +140,10 @@ export const CreateTicketSchema = z
     voucher: z
       .object({ code: z.string().trim().min(1).max(20), acceptExpired: z.boolean().optional() })
       .optional(),
+    /** How the rest is paid; cash when left out. Ignored when nothing is left to pay. */
+    payment: PaymentMethodSchema.optional(),
+    /** Cash only: what the customer handed over, at least what is due, to print the change. */
+    cashGivenCents: Cents.positive().max(100_000_00).optional(),
   })
   .refine((body) => body.lines.length > 0 || body.exchange, {
     message: 'El carrito está vacío',

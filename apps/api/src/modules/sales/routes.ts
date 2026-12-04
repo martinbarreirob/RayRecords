@@ -1,6 +1,5 @@
 import {
   CreateTicketSchema,
-  DEFAULT_TIME_ZONE,
   DEFAULT_VOUCHER_DAYS,
   DEFAULT_VAT_RATE,
   DateOnlySchema,
@@ -8,9 +7,9 @@ import {
   ProductSalesSchema,
   TicketSchema,
   UpdateTicketSchema,
-  addDays,
-  startOfDayIn,
   expiryAfter,
+  ticketDueCents,
+  ticketPayment,
   normalizeCode,
   unitsLeft,
   voucherState,
@@ -21,15 +20,12 @@ import { ObjectId } from 'mongodb';
 import { z } from 'zod';
 import type { TicketDoc, VoucherDoc } from '../../db/documents';
 import { ApiError } from '../../http/errors';
-import { isDuplicateKey } from '../../http/mongo';
+import { RETRY_ATTEMPTS, dayRange, insertNumbered, isDuplicateKey } from '../../http/mongo';
 import { newCode } from './codes';
-
-/** How many times a ticket retries when another sale takes its number first. */
-const NUMBER_ATTEMPTS = 5;
 
 const newGiftCode = () => newCode('RG');
 
-function toTicket(doc: TicketDoc): Ticket {
+export function toTicket(doc: TicketDoc): Ticket {
   return {
     id: doc._id.toHexString(),
     number: doc.number,
@@ -53,6 +49,9 @@ function toTicket(doc: TicketDoc): Ticket {
       },
     }),
     ...(doc.voucherPaid && { voucherPaid: doc.voucherPaid }),
+    ...(doc.payment && { payment: doc.payment }),
+    ...(doc.cashGivenCents !== undefined && { cashGivenCents: doc.cashGivenCents }),
+    ...(doc.cashClose !== undefined && { cashClose: doc.cashClose }),
     createdAt: doc.createdAt.toISOString(),
   };
 }
@@ -83,13 +82,10 @@ export const salesRoutes: FastifyPluginAsyncZod = async (app) => {
     },
     async (request) => {
       const { limit, from, to, invoice, number, giftCode } = request.query;
-      const createdAt = {
-        ...(from && { $gte: startOfDayIn(from, DEFAULT_TIME_ZONE) }),
-        ...(to && { $lt: startOfDayIn(addDays(to, 1), DEFAULT_TIME_ZONE) }),
-      };
+      const createdAt = dayRange(from, to);
       const docs = await c.tickets
         .find({
-          ...((from || to) && { createdAt }),
+          ...(createdAt && { createdAt }),
           ...(invoice && { customer: { $exists: invoice === 'true' } }),
           ...(number && { number }),
           ...(giftCode && { giftCode: normalizeCode(giftCode, 'RG') }),
@@ -179,6 +175,24 @@ export const salesRoutes: FastifyPluginAsyncZod = async (app) => {
           throw new ApiError(409, 'voucher_expired', 'Ese vale está caducado');
         }
         payment = { voucher, amountCents: Math.min(voucher.balanceCents, totalCents) };
+      }
+
+      // How the rest is paid: cash unless the cashier picked card. Nothing to pay, nothing to record.
+      const dueCents = ticketDueCents({
+        totalCents,
+        ...(payment && { voucherPaid: { amountCents: payment.amountCents } }),
+      });
+      const method = dueCents > 0 ? (request.body.payment ?? 'cash') : null;
+      const given = method === 'cash' ? request.body.cashGivenCents : undefined;
+      if (request.body.cashGivenCents !== undefined && method !== 'cash') {
+        throw new ApiError(
+          400,
+          'validation_error',
+          'Lo entregado solo cuenta en un pago en efectivo',
+        );
+      }
+      if (given !== undefined && given < dueCents) {
+        throw new ApiError(400, 'validation_error', 'Lo entregado no llega a lo que hay que pagar');
       }
 
       // Returns worth more than what is taken: the rest is a voucher, since money is never given
@@ -285,41 +299,30 @@ export const salesRoutes: FastifyPluginAsyncZod = async (app) => {
         }
 
         const ticketId = new ObjectId();
-        for (let attempt = 1; ; attempt++) {
-          const last = await c.tickets.findOne(
-            {},
-            { sort: { number: -1 }, projection: { number: 1 } },
-          );
-          const candidate: TicketDoc = {
-            _id: ticketId,
-            number: (last?.number ?? 0) + 1,
-            lines,
-            totalCents,
-            ...(original && {
-              returns,
-              exchangeOf: { ticketId: original._id, number: original.number },
+        doc = await insertNumbered(c.tickets, (last): TicketDoc => ({
+          _id: ticketId,
+          number: (last?.number ?? 0) + 1,
+          lines,
+          totalCents,
+          ...(original && {
+            returns,
+            exchangeOf: { ticketId: original._id, number: original.number },
+          }),
+          ...(request.body.customer && { customer: request.body.customer }),
+          ...(request.body.gift && { giftCode: newGiftCode() }),
+          ...(issued && { voucherIssued: issued }),
+          ...(spent &&
+            payment && {
+              voucherPaid: {
+                code: payment.voucher.code,
+                amountCents: spent.amountCents,
+                balanceCents: spent.balanceCents,
+              },
             }),
-            ...(request.body.customer && { customer: request.body.customer }),
-            ...(request.body.gift && { giftCode: newGiftCode() }),
-            ...(issued && { voucherIssued: issued }),
-            ...(spent &&
-              payment && {
-                voucherPaid: {
-                  code: payment.voucher.code,
-                  amountCents: spent.amountCents,
-                  balanceCents: spent.balanceCents,
-                },
-              }),
-            createdAt: now,
-          };
-          try {
-            await c.tickets.insertOne(candidate);
-            doc = candidate;
-            break;
-          } catch (error) {
-            if (!isDuplicateKey(error) || attempt === NUMBER_ATTEMPTS) throw error;
-          }
-        }
+          ...(method && { payment: method }),
+          ...(given !== undefined && { cashGivenCents: given }),
+          createdAt: now,
+        }));
 
         const voucherIssued = doc.voucherIssued;
         if (voucherIssued) {
@@ -338,7 +341,7 @@ export const salesRoutes: FastifyPluginAsyncZod = async (app) => {
               });
               break;
             } catch (error) {
-              if (!isDuplicateKey(error) || attempt === NUMBER_ATTEMPTS) {
+              if (!isDuplicateKey(error) || attempt === RETRY_ATTEMPTS) {
                 await c.tickets.deleteOne({ _id: doc._id });
                 throw error;
               }
@@ -388,8 +391,10 @@ export const salesRoutes: FastifyPluginAsyncZod = async (app) => {
   );
 
   /**
-   * Makes a ticket out to a customer who asks for an invoice afterwards, or takes the customer
-   * off with `null`. Nothing else of a ticket can change.
+   * Makes a ticket out to a customer who asks for an invoice afterwards (or takes the customer off
+   * with `null`), makes it a gift, or corrects how it was paid. The payment only changes while no
+   * cash close has taken the ticket in, and only when something was paid in the till. Nothing else
+   * of a ticket can change.
    */
   app.patch(
     '/tickets/:id',
@@ -401,35 +406,59 @@ export const salesRoutes: FastifyPluginAsyncZod = async (app) => {
       },
     },
     async (request) => {
-      const { customer, gift } = request.body;
+      const { customer, gift, payment } = request.body;
       const _id = new ObjectId(request.params.id);
       for (let attempt = 1; ; attempt++) {
         const existing = await c.tickets.findOne({ _id });
         if (!existing) throw new ApiError(404, 'not_found', 'El ticket no existe');
         // A ticket that is already a gift keeps its code: it is printed on a receipt out there.
         const wantsCode = gift && !existing.giftCode;
+        const repay = payment !== undefined && payment !== ticketPayment(existing);
+        if (repay) {
+          if (existing.cashClose !== undefined) {
+            throw new ApiError(
+              409,
+              'conflict',
+              `El ticket está en el cierre de caja n.º ${existing.cashClose}: su pago ya no cambia`,
+            );
+          }
+          if (ticketDueCents(existing) === 0) {
+            throw new ApiError(400, 'validation_error', 'En ese ticket no se pagó nada en caja');
+          }
+        }
         const $set = {
           ...(customer && { customer }),
           ...(wantsCode && { giftCode: newGiftCode() }),
+          ...(repay && { payment }),
+        };
+        // What was handed over in cash means nothing once it was paid by card.
+        const $unset = {
+          ...(customer === null && { customer: '' as const }),
+          ...(repay && existing.cashGivenCents !== undefined && { cashGivenCents: '' as const }),
         };
         const ops = {
           ...(Object.keys($set).length && { $set }),
-          ...(customer === null && { $unset: { customer: '' as const } }),
+          ...(Object.keys($unset).length && { $unset }),
         };
         if (!Object.keys(ops).length) return toTicket(existing);
         try {
           // Only while it still has no code: another request may have given it one meanwhile.
           const doc = await c.tickets.findOneAndUpdate(
-            { _id, ...(wantsCode && { giftCode: { $exists: false } }) },
+            {
+              _id,
+              ...(wantsCode && { giftCode: { $exists: false } }),
+              // A close may take the ticket in meanwhile: then its payment is left as it was.
+              ...(repay && { cashClose: { $exists: false } }),
+            },
             ops,
             { returnDocument: 'after' },
           );
           if (doc) return toTicket(doc);
-          if (attempt === NUMBER_ATTEMPTS) {
+          if (attempt === RETRY_ATTEMPTS) {
             throw new ApiError(409, 'conflict', 'El ticket cambió mientras se guardaba');
           }
         } catch (error) {
-          if (!isDuplicateKey(error) || attempt === NUMBER_ATTEMPTS) throw error;
+          if (!isDuplicateKey(error) || attempt === RETRY_ATTEMPTS) throw error;
         }
       }
     },

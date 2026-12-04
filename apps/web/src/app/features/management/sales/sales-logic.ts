@@ -17,8 +17,8 @@ export interface CartRow extends CartLine {
   max: number;
 }
 
-/** Size of a product card in the bento grid: the best sellers get the larger ones. */
-export type TileSize = 'xl' | 'wide' | 'normal';
+/** Size of a product card in the bento grid: the best sellers get the wide one. */
+export type TileSize = 'wide' | 'normal';
 
 export interface Tile {
   product: Product;
@@ -36,9 +36,8 @@ export interface CategoryTab {
   look?: CategoryLook;
 }
 
-/** How many of the best sellers on screen get the big card and how many the wide one. */
-const XL_TILES = 2;
-const WIDE_TILES = 3;
+/** How many of the best sellers on screen get the wide card. */
+const WIDE_TILES = 5;
 
 export function unitsByProduct(sales: readonly ProductSales[]): Map<string, number> {
   return new Map(sales.map((row) => [row.productId, row.units]));
@@ -69,14 +68,7 @@ export function bentoTiles(
     .map(({ product, units: sold }, index) => ({
       product,
       units: sold,
-      size:
-        sold === 0
-          ? 'normal'
-          : index < XL_TILES
-            ? 'xl'
-            : index < XL_TILES + WIDE_TILES
-              ? 'wide'
-              : 'normal',
+      size: sold > 0 && index < WIDE_TILES ? 'wide' : 'normal',
     }));
 }
 

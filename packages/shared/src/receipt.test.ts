@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
+import { ticketDueCents } from './cash';
 import {
   EMPTY_SHOP,
   buildReceipt,
-  ticketDueCents,
   ticketNumberLabel,
   exactTicketNumber,
   normalizeCode,
