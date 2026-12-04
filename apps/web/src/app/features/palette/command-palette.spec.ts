@@ -28,6 +28,7 @@ describe('CommandPalette (shell)', () => {
       id: 'u'.repeat(24),
       username: 'martin',
       theme: 'system',
+      contrast: false,
       role: 'user',
     });
     router = TestBed.inject(Router);

@@ -50,15 +50,28 @@ export const authRoutes: FastifyPluginAsyncZod = async (app) => {
     return publicUser(request.user!);
   });
 
-  /** The user's own preferences; for now, the theme. */
+  /**
+   * The user's own preferences: the theme and high contrast. Only the fields sent change, and the
+   * answer is the user as stored after the change, so a quick second change sent before the first
+   * one answered is not undone by it.
+   */
   app.patch(
     '/auth/me',
     { schema: { body: UpdateUserSchema, response: { 200: UserSchema } } },
     async (request) => {
       const user = request.user!;
-      const { theme } = request.body;
-      await app.db.collections.users.updateOne({ _id: new ObjectId(user.id) }, { $set: { theme } });
-      return { ...publicUser(user), theme };
+      const { theme, contrast } = request.body;
+      const changes = {
+        ...(theme !== undefined && { theme }),
+        ...(contrast !== undefined && { contrast }),
+      };
+      const doc = await app.db.collections.users.findOneAndUpdate(
+        { _id: new ObjectId(user.id) },
+        { $set: changes },
+        { returnDocument: 'after' },
+      );
+      if (!doc) throw new ApiError(401, 'unauthorized', 'Sesión no válida o caducada');
+      return toUser(doc);
     },
   );
 };

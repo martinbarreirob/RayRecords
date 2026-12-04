@@ -47,12 +47,7 @@
                 <span class="avatar lg" aria-hidden="true">{{ initial(user.username) }}</span>
                 <span class="account-text">
                   <span class="who">{{ user.username }}</span>
-                  <span class="role">
-                    {{ user.role === 'admin' ? 'Administrador' : 'Usuario' }}
-                    @if (business().name; as shop) {
-                      · {{ shop }}
-                    }
-                  </span>
+                  <span class="app-name">RayRecords</span>
                 </span>
               </div>
               @if (business().logo; as logo) {
@@ -75,6 +70,17 @@
                     </button>
                   }
                 </div>
+                <button
+                  type="button"
+                  class="menu-item contrast-switch"
+                  role="switch"
+                  [attr.aria-checked]="theme.contrast()"
+                  (click)="toggleContrast()"
+                >
+                  <app-icon name="contrast" />
+                  <span class="label">Alto contraste</span>
+                  <span class="switch" aria-hidden="true"></span>
+                </button>
               </div>
 
               <div class="menu-section">

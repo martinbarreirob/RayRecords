@@ -11,12 +11,20 @@ import { App } from './app';
 describe('App', () => {
   /** Saving the theme answers with the user as the server would return it. */
   const updateMe = vi.fn((input: UpdateUser) =>
-    of({ id: 'a'.repeat(24), username: 'martin', role: 'user' as const, ...input }),
+    of({
+      id: 'a'.repeat(24),
+      username: 'martin',
+      role: 'user' as const,
+      theme: 'light' as const,
+      contrast: false,
+      ...input,
+    }),
   );
 
   beforeEach(async () => {
     // The theme leaves a copy in the browser: each test starts without one.
     localStorage.clear();
+    document.documentElement.removeAttribute('data-contrast');
     updateMe.mockClear();
     await TestBed.configureTestingModule({
       imports: [App],
@@ -51,6 +59,7 @@ describe('App', () => {
         id: 'a'.repeat(24),
         username: 'martin',
         theme: 'system',
+        contrast: false,
         role: 'user',
       });
     const fixture = TestBed.createComponent(App);
@@ -79,6 +88,7 @@ describe('App', () => {
       id: 'a'.repeat(24),
       username: 'martin',
       theme: 'system',
+      contrast: false,
       role: 'user',
     });
     const router = TestBed.inject(Router);
@@ -90,7 +100,15 @@ describe('App', () => {
     const el = fixture.nativeElement as HTMLElement;
 
     const links = [...el.querySelectorAll('header nav a')].map((a) => a.textContent?.trim());
-    expect(links).toEqual(['Dashboard', 'Stock', 'Ventas', 'Tickets', 'Compras', 'Proveedores']);
+    expect(links).toEqual([
+      'Dashboard',
+      'Stock',
+      'Ventas',
+      'Tickets',
+      'Caja',
+      'Compras',
+      'Proveedores',
+    ]);
     const tabs = [...el.querySelectorAll('header .areas a')];
     expect(tabs[1]?.getAttribute('aria-current')).toBe('true');
   });
@@ -100,6 +118,7 @@ describe('App', () => {
       id: 'a'.repeat(24),
       username: 'martin',
       theme: 'system',
+      contrast: false,
       role: 'user',
     });
     const router = TestBed.inject(Router);
@@ -137,25 +156,74 @@ describe('App', () => {
     expect(el.querySelector('header .theme-choice')).not.toBeNull();
   });
 
-  it('the theme can be light, dark or the system one, and starts from the system theme', async () => {
+  it('the theme can be light or dark, and an old account with the system one still shows', async () => {
     const el = await render(true);
-    const choice = (label: string) =>
-      [...el.querySelectorAll<HTMLButtonElement>('header .theme-choice button')].find(
-        (node) => node.textContent?.trim() === label,
-      )!;
+    const buttons = [...el.querySelectorAll<HTMLButtonElement>('header .theme-choice button')];
+    const choice = (label: string) => buttons.find((node) => node.textContent?.trim() === label)!;
 
+    expect(buttons.map((node) => node.textContent?.trim())).toEqual(['Claro', 'Oscuro']);
     expect(document.documentElement.getAttribute('data-theme')).toBe('light');
-    expect(choice('Sistema').getAttribute('aria-pressed')).toBe('true');
     choice('Oscuro').click();
     TestBed.flushEffects();
     expect(document.documentElement.getAttribute('data-theme')).toBe('dark');
+    expect(choice('Oscuro').getAttribute('aria-pressed')).toBe('true');
     choice('Claro').click();
     TestBed.flushEffects();
     expect(document.documentElement.getAttribute('data-theme')).toBe('light');
-    choice('Sistema').click();
-    TestBed.flushEffects();
     // Each choice is saved in the account.
-    expect(updateMe.mock.calls.map(([input]) => input.theme)).toEqual(['dark', 'light', 'system']);
+    expect(updateMe.mock.calls.map(([input]) => input.theme)).toEqual(['dark', 'light']);
+  });
+
+  it('the high contrast switch works with either theme and is saved in the account', async () => {
+    TestBed.inject(AuthStore).user.set({
+      id: 'a'.repeat(24),
+      username: 'martin',
+      theme: 'light',
+      contrast: false,
+      role: 'user',
+    });
+    const fixture = TestBed.createComponent(App);
+    await fixture.whenStable();
+    const el = fixture.nativeElement as HTMLElement;
+    const toggle = el.querySelector<HTMLButtonElement>('header .contrast-switch')!;
+    const html = document.documentElement;
+
+    expect(toggle.getAttribute('role')).toBe('switch');
+    expect(toggle.textContent).toContain('Alto contraste');
+    expect(toggle.getAttribute('aria-checked')).toBe('false');
+    expect(html.hasAttribute('data-contrast')).toBe(false);
+
+    toggle.click();
+    await fixture.whenStable();
+    expect(html.getAttribute('data-contrast')).toBe('high');
+    expect(toggle.getAttribute('aria-checked')).toBe('true');
+    expect(localStorage.getItem('rayrecords.contrast')).toBe('1');
+    // The theme does not change with it.
+    expect(html.getAttribute('data-theme')).toBe('light');
+
+    toggle.click();
+    await fixture.whenStable();
+    expect(html.hasAttribute('data-contrast')).toBe(false);
+    expect(updateMe.mock.calls.map(([input]) => input)).toEqual([
+      { contrast: true },
+      { contrast: false },
+    ]);
+  });
+
+  it('uses the high contrast saved in the account', async () => {
+    TestBed.inject(AuthStore).user.set({
+      id: 'a'.repeat(24),
+      username: 'martin',
+      theme: 'dark',
+      contrast: true,
+      role: 'user',
+    });
+    await render(false);
+    TestBed.flushEffects();
+
+    expect(document.documentElement.getAttribute('data-theme')).toBe('dark');
+    expect(document.documentElement.getAttribute('data-contrast')).toBe('high');
+    expect(updateMe).not.toHaveBeenCalled();
   });
 
   it('uses the theme saved in the account, whatever the system says', async () => {
@@ -163,6 +231,7 @@ describe('App', () => {
       id: 'a'.repeat(24),
       username: 'martin',
       theme: 'dark',
+      contrast: false,
       role: 'user',
     });
     await render(false);
@@ -178,6 +247,7 @@ describe('App', () => {
     const el = await render(true);
     expect(el.querySelector('header .theme-system')).toBeNull();
     expect(el.textContent).not.toContain('Tema del sistema');
+    expect(el.textContent).not.toContain('Sistema');
   });
 
   it('starts from the system theme when it is dark', async () => {
@@ -201,6 +271,7 @@ describe('App', () => {
       id: 'a'.repeat(24),
       username: 'martin',
       theme: 'system',
+      contrast: false,
       role: 'user',
     });
     const fixture = TestBed.createComponent(App);
@@ -245,6 +316,7 @@ describe('App', () => {
       id: 'a'.repeat(24),
       username: 'martin',
       theme: 'system',
+      contrast: false,
       role: 'admin',
     });
     const fixture = TestBed.createComponent(App);

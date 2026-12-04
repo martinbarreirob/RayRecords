@@ -34,7 +34,6 @@ import type { ThemePreference } from '@rayrecords/shared';
 const THEME_CHOICES: readonly { id: ThemePreference; label: string; icon: IconName }[] = [
   { id: 'light', label: 'Claro', icon: 'sun' },
   { id: 'dark', label: 'Oscuro', icon: 'moon' },
-  { id: 'system', label: 'Sistema', icon: 'device-laptop' },
 ];
 
 /** How far a screen travels while it enters, by direction; the stylesheet reads it as `--nav-shift`. */
@@ -133,12 +132,16 @@ export class App {
     });
   }
 
-  /** The three ways the theme can go; the system one follows the device. */
+  /** Light or dark; high contrast is a separate switch that works with both. */
   protected readonly themeChoices = THEME_CHOICES;
 
   /** The menu stays open: the change is seen at once and another can be tried. */
   protected setTheme(preference: ThemePreference): void {
     this.theme.set(preference);
+  }
+
+  protected toggleContrast(): void {
+    this.theme.setContrast(!this.theme.contrast());
   }
 
   /** The user's initial, as their avatar. */

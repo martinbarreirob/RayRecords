@@ -17,6 +17,7 @@ const USER = {
   id: 'a'.repeat(24),
   username: 'martin',
   theme: 'system' as const,
+  contrast: false,
   role: 'user' as const,
 };
 

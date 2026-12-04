@@ -181,6 +181,8 @@ export interface UserDoc {
   dataPrefix?: string;
   /** Missing until the user picks one: the light theme is used. */
   theme?: ThemePreference;
+  /** High contrast; missing means off. */
+  contrast?: boolean;
   /** Missing means `user`; only the `set-role` CLI and the seeder grant `admin`. */
   role?: UserRole;
   /**

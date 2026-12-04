@@ -47,6 +47,42 @@ describe.skipIf(!h)('user preferences (integration)', () => {
     expect(login.json()).toMatchObject({ theme: 'dark' });
   });
 
+  it('saves high contrast apart from the theme', async () => {
+    expect((await call('GET', '/auth/me')).body).toMatchObject({ contrast: false });
+    const on = await call('PATCH', '/auth/me', { contrast: true });
+    expect(on.status).toBe(200);
+    // Only the field sent changes: the theme stays as it was.
+    expect(on.body).toMatchObject({ theme: 'dark', contrast: true });
+    expect((await call('GET', '/auth/me')).body).toMatchObject({ theme: 'dark', contrast: true });
+    const user = await h!.database.collections.users.findOne({ username: 'martin' });
+    expect(user).toMatchObject({ theme: 'dark', contrast: true });
+  });
+
+  it('answers with both preferences when they change one right after the other', async () => {
+    await call('PATCH', '/auth/me', { theme: 'light', contrast: false });
+    const theme = await call('PATCH', '/auth/me', { theme: 'dark' });
+    expect(theme.body).toMatchObject({ theme: 'dark', contrast: false });
+    const contrast = await call('PATCH', '/auth/me', { contrast: true });
+    expect(contrast.body).toMatchObject({ theme: 'dark', contrast: true });
+
+    // Sent together, the one stored last carries both: neither answer goes back to the old ones.
+    await call('PATCH', '/auth/me', { theme: 'light', contrast: false });
+    const both = await Promise.all([
+      call('PATCH', '/auth/me', { theme: 'dark' }),
+      call('PATCH', '/auth/me', { contrast: true }),
+    ]);
+    expect(both.map((res) => res.status)).toEqual([200, 200]);
+    expect(both.some((res) => res.body.theme === 'dark' && res.body.contrast === true)).toBe(true);
+    expect(both[0]!.body.theme).toBe('dark');
+    expect(both[1]!.body.contrast).toBe(true);
+    expect((await call('GET', '/auth/me')).body).toMatchObject({ theme: 'dark', contrast: true });
+  });
+
+  it('rejects an empty change and a contrast that is not a boolean', async () => {
+    expect((await call('PATCH', '/auth/me', {})).status).toBe(400);
+    expect((await call('PATCH', '/auth/me', { contrast: 'yes' })).status).toBe(400);
+  });
+
   it('still accepts the system theme saved by older accounts', async () => {
     const back = await call('PATCH', '/auth/me', { theme: 'system' });
     expect(back.body).toMatchObject({ theme: 'system' });

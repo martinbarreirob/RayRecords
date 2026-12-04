@@ -1,5 +1,5 @@
 import { Injectable, Injector, computed, effect, inject, signal, untracked } from '@angular/core';
-import type { ThemePreference } from '@rayrecords/shared';
+import type { ThemePreference, UpdateUser } from '@rayrecords/shared';
 import { ApiClient } from '../api/api-client';
 import { AuthStore } from '../auth/auth.store';
 import { readStored, writeStored } from '../storage';
@@ -8,6 +8,8 @@ export type Theme = 'light' | 'dark';
 
 /** Where this browser remembers the last known preference (see `theme-init.js`). */
 export const THEME_CACHE_KEY = 'rayrecords.theme';
+/** Same, for high contrast (`'1'` when it is on). */
+export const CONTRAST_CACHE_KEY = 'rayrecords.contrast';
 
 /**
  * Light/dark theme. The default is the light one. Picking a theme saves it in the user's account,
@@ -17,8 +19,11 @@ export const THEME_CACHE_KEY = 'rayrecords.theme';
  * `theme-init.js` can paint the right theme before Angular boots and before the session is
  * known; it is corrected as soon as the user arrives.
  *
- * The theme is applied as `data-theme` on <html>, which the tokens (styles/_tokens.scss) and
- * PrimeNG read.
+ * High contrast is a separate switch that works with either theme: stronger borders, text and
+ * surfaces, so sections stay apart on screens that wash out the soft greys. It is saved the same way.
+ *
+ * The theme is applied as `data-theme` on <html> and high contrast as `data-contrast="high"`;
+ * the tokens (styles/_tokens.scss) and PrimeNG read them.
  */
 @Injectable({ providedIn: 'root' })
 export class ThemeService {
@@ -28,6 +33,8 @@ export class ThemeService {
   private readonly systemDark = signal(false);
   /** What the user wants: the system's theme or a fixed one. */
   readonly preference = signal<ThemePreference>(readCache());
+  /** High contrast on or off, on top of the theme. */
+  readonly contrast = signal(readStored(CONTRAST_CACHE_KEY) === '1');
 
   /** Theme actually being shown. */
   readonly resolved = computed<Theme>(() => {
@@ -49,10 +56,18 @@ export class ThemeService {
     // The account decides: when the user arrives (login or an existing session), use its theme.
     effect(() => {
       const user = this.auth.user();
-      if (user) untracked(() => this.apply(user.theme ?? 'light'));
+      if (user)
+        untracked(() => {
+          this.apply(user.theme ?? 'light');
+          this.applyContrast(user.contrast ?? false);
+        });
     });
 
     effect(() => document.documentElement.setAttribute('data-theme', this.resolved()));
+    effect(() => {
+      if (this.contrast()) document.documentElement.setAttribute('data-contrast', 'high');
+      else document.documentElement.removeAttribute('data-contrast');
+    });
   }
 
   /** Light becomes dark and dark becomes light; the choice is saved. */
@@ -63,12 +78,21 @@ export class ThemeService {
   /** Picks a theme (or "system") and saves it in the account when there is a session. */
   set(preference: ThemePreference): void {
     this.apply(preference);
-    const user = this.auth.user();
-    if (!user || user.theme === preference) return;
-    // Shown at once; if saving fails the theme stays for this visit and the account keeps its own.
+    if (this.auth.user()?.theme !== preference) this.save({ theme: preference });
+  }
+
+  /** Turns high contrast on or off and saves it in the account when there is a session. */
+  setContrast(on: boolean): void {
+    this.applyContrast(on);
+    if (this.auth.user()?.contrast !== on) this.save({ contrast: on });
+  }
+
+  /** Shown at once; if saving fails the change stays for this visit and the account keeps its own. */
+  private save(changes: UpdateUser): void {
+    if (!this.auth.user()) return;
     this.injector
       .get(ApiClient)
-      .updateMe({ theme: preference })
+      .updateMe(changes)
       .subscribe({
         next: (saved) => this.auth.user.set(saved),
         error: () => undefined,
@@ -78,6 +102,11 @@ export class ThemeService {
   private apply(preference: ThemePreference): void {
     this.preference.set(preference);
     writeCache(preference);
+  }
+
+  private applyContrast(on: boolean): void {
+    this.contrast.set(on);
+    writeStored(CONTRAST_CACHE_KEY, on ? '1' : '0');
   }
 }
 

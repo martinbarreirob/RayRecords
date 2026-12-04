@@ -12,13 +12,14 @@ export function toUser(doc: UserDoc): User {
     id: doc._id.toHexString(),
     username: doc.username,
     theme: doc.theme ?? 'light',
+    contrast: doc.contrast ?? false,
     role: doc.role ?? 'user',
   };
 }
 
 /** `user` with only what the API shows of it: a session user carries more (its session, its data). */
-export function publicUser({ id, username, theme, role }: User): User {
-  return { id, username, theme, role };
+export function publicUser({ id, username, theme, contrast, role }: User): User {
+  return { id, username, theme, contrast, role };
 }
 
 /**
