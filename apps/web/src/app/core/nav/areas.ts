@@ -40,6 +40,7 @@ export const AREAS: readonly Area[] = [
       { label: 'Stock', url: '/gestion/stock' },
       { label: 'Ventas', url: '/gestion/ventas' },
       { label: 'Tickets', url: '/gestion/tickets' },
+      { label: 'Caja', url: '/gestion/caja' },
       { label: 'Compras', url: '/gestion/compras' },
       { label: 'Proveedores', url: '/gestion/proveedores' },
     ],

@@ -28,6 +28,14 @@ import type {
   CreateRule,
   CreateStockCategory,
   CreateTicket,
+  CashClose,
+  CashClosesQuery,
+  CashExportPreview,
+  CashExportQuery,
+  CashMovement,
+  CreateCashClose,
+  CreateCashMovement,
+  CurrentCash,
   Dashboard,
   DashboardLayout,
   ImportBatch,
@@ -71,6 +79,15 @@ import type {
 } from '@rayrecords/shared';
 import { map, type Observable } from 'rxjs';
 import { ApiClient, type ItemFilters, type PurchasesQuery, type TicketsQuery } from './api-client';
+
+/** A query as URL parameters: every field that has a value, as text; empty ones are left out. */
+function toParams(query: object): HttpParams {
+  let params = new HttpParams();
+  for (const [key, value] of Object.entries(query)) {
+    if (value !== undefined && value !== '') params = params.set(key, String(value));
+  }
+  return params;
+}
 
 /**
  * Implementation against the real API. Types come from `@rayrecords/shared`; the server validates
@@ -269,11 +286,7 @@ export class HttpApiClient extends ApiClient {
   }
 
   override transactions(query: Partial<TransactionQuery>): Observable<TransactionPage> {
-    let params = new HttpParams();
-    for (const [key, value] of Object.entries(query)) {
-      if (value !== undefined && value !== '') params = params.set(key, String(value));
-    }
-    return this.http.get<TransactionPage>('/api/transactions', { params });
+    return this.http.get<TransactionPage>('/api/transactions', { params: toParams(query) });
   }
 
   override setCategory(id: string, input: SetTransactionCategory): Observable<Transaction> {
@@ -366,11 +379,7 @@ export class HttpApiClient extends ApiClient {
   }
 
   override tickets(query: TicketsQuery = {}): Observable<Ticket[]> {
-    let params = new HttpParams();
-    for (const [key, value] of Object.entries(query)) {
-      if (value !== undefined && value !== '') params = params.set(key, String(value));
-    }
-    return this.http.get<Ticket[]>('/api/tickets', { params });
+    return this.http.get<Ticket[]>('/api/tickets', { params: toParams(query) });
   }
 
   override updateTicket(id: string, input: UpdateTicket): Observable<Ticket> {
@@ -379,6 +388,43 @@ export class HttpApiClient extends ApiClient {
 
   override voucher(code: string): Observable<Voucher> {
     return this.http.get<Voucher>(`/api/vouchers/${encodeURIComponent(code.trim())}`);
+  }
+
+  override currentCash(): Observable<CurrentCash> {
+    return this.http.get<CurrentCash>('/api/cash/current');
+  }
+
+  override cashCloses(query: CashClosesQuery = {}): Observable<CashClose[]> {
+    return this.http.get<CashClose[]>('/api/cash-closes', { params: toParams(query) });
+  }
+
+  override cashMovements(): Observable<CashMovement[]> {
+    return this.http.get<CashMovement[]>('/api/cash-movements');
+  }
+
+  override createCashMovement(input: CreateCashMovement): Observable<CashMovement> {
+    return this.http.post<CashMovement>('/api/cash-movements', input);
+  }
+
+  override deleteCashMovement(id: string): Observable<void> {
+    return this.http.delete<null>(`/api/cash-movements/${id}`).pipe(map(() => undefined));
+  }
+
+  override cashExportPreview(query: CashExportQuery): Observable<CashExportPreview> {
+    return this.http.get<CashExportPreview>('/api/cash-closes/export/preview', {
+      params: toParams(query),
+    });
+  }
+
+  override cashExport(query: CashExportQuery): Observable<Blob> {
+    return this.http.get('/api/cash-closes/export', {
+      params: toParams(query),
+      responseType: 'blob',
+    });
+  }
+
+  override createCashClose(input: CreateCashClose): Observable<CashClose> {
+    return this.http.post<CashClose>('/api/cash-closes', input);
   }
 
   override manufacturers(): Observable<Manufacturer[]> {
@@ -398,11 +444,7 @@ export class HttpApiClient extends ApiClient {
   }
 
   override purchases(query: PurchasesQuery = {}): Observable<Purchase[]> {
-    let params = new HttpParams();
-    for (const [key, value] of Object.entries(query)) {
-      if (value !== undefined && value !== '') params = params.set(key, String(value));
-    }
-    return this.http.get<Purchase[]>('/api/purchases', { params });
+    return this.http.get<Purchase[]>('/api/purchases', { params: toParams(query) });
   }
 
   override purchase(id: string): Observable<Purchase> {

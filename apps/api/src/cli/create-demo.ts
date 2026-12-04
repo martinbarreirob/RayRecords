@@ -57,6 +57,8 @@ async function main() {
       c.manufacturers,
       c.purchases,
       c.vouchers,
+      c.cashCloses,
+      c.cashMovements,
     ];
     for (const collection of own) {
       if (!collection.collectionName.startsWith(PREFIX)) {

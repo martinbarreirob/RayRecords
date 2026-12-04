@@ -1,0 +1,33 @@
+@use '../../../core/ui/breakpoints' as bp;
+
+:host {
+  display: block;
+  /* The least the card of the day needs to keep its figures in two columns. */
+  --today-min: 300px;
+}
+
+.alert {
+  margin-bottom: var(--space-3);
+}
+
+/* The day on the left, the closes made on the right. */
+.layout {
+  display: grid;
+  grid-template-columns: minmax(var(--today-min), 2fr) minmax(0, 3fr);
+  align-items: start;
+  gap: var(--space-4);
+}
+
+/* A tablet stacks the two areas. */
+@include bp.below(laptop) {
+  .layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* A phone keeps the header on one row: the tools become icons (the global .btn.icon-phone). */
+@include bp.below(tablet) {
+  .export {
+    min-height: var(--touch-target);
+  }
+}

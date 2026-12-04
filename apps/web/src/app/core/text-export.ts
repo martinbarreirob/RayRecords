@@ -8,7 +8,12 @@ export const COPY_FAILED = 'No se pudo copiar al portapapeles.';
 
 /** Downloads `text` as a file called `name`. */
 export function downloadText(name: string, text: string, type = 'text/plain'): void {
-  const url = URL.createObjectURL(new Blob([text], { type: `${type};charset=utf-8` }));
+  downloadBlob(name, new Blob([text], { type: `${type};charset=utf-8` }));
+}
+
+/** Downloads a file the app already holds (one the server wrote, say) as `name`. */
+export function downloadBlob(name: string, blob: Blob): void {
+  const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
   link.download = name;

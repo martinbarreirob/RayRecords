@@ -1,5 +1,6 @@
 import { Injectable, inject } from '@angular/core';
-import { buildReceipt, DEFAULT_TIME_ZONE, type Ticket } from '@rayrecords/shared';
+import { buildReceipt, DEFAULT_TIME_ZONE, type CashClose, type Ticket } from '@rayrecords/shared';
+import { cashCloseHtml } from './cash-close-html';
 import { formatCents } from '../format';
 import { BusinessStore } from '../business/business.store';
 import { PrintSettingsStore } from './print-settings';
@@ -85,6 +86,12 @@ export class TicketPrinter {
         }),
       ),
     );
+  }
+
+  /** The report of a cash close («Z»), on the same roll and with the same text as the receipts. */
+  printCashClose(close: CashClose): void {
+    const { width, text } = this.settings.settings();
+    this.printHtml(cashCloseHtml(close, this.business.business(), width, RECEIPT_FORMAT, text));
   }
 
   private printHtml(html: string): void {

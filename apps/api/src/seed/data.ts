@@ -9,6 +9,7 @@ import { ObjectId } from 'mongodb';
 import type { Collections } from '../db/client';
 import type { AccountDoc, ImportBatchDoc, TransactionDoc } from '../db/documents';
 import { prepareTransactions } from '../modules/expenses/prepare';
+import { buildCash } from './cash';
 import { buildCatalog } from './catalog';
 import { createRng } from './rng';
 import { buildStock } from './stock';
@@ -29,6 +30,8 @@ export interface SeedCounts {
   purchases: number;
   tickets: number;
   invoices: number;
+  cashCloses: number;
+  cashMovements: number;
   accounts: number;
   transactions: number;
 }
@@ -59,11 +62,15 @@ export async function seedData(c: Collections, now = new Date()): Promise<SeedCo
   // Stock, sales and tickets (its own generator, so it does not shift the transactions)
   const stock = buildStock(now, createRng(2026));
   const { tickets } = stock;
+  // The till: a close per past day of sales (it marks their tickets), today's left open.
+  const cash = buildCash(tickets, now);
   await c.stockCategories.insertMany(stock.categories);
   await c.products.insertMany(stock.products);
   await c.manufacturers.insertMany(stock.manufacturers);
   await c.purchases.insertMany(stock.purchases);
   await c.tickets.insertMany(tickets);
+  if (cash.closes.length) await c.cashCloses.insertMany(cash.closes);
+  await c.cashMovements.insertMany(cash.movements);
 
   // Accounts and transactions
   const rng = createRng(42);
@@ -125,6 +132,8 @@ export async function seedData(c: Collections, now = new Date()): Promise<SeedCo
     purchases: stock.purchases.length,
     tickets: tickets.length,
     invoices: tickets.filter((ticket) => ticket.customer).length,
+    cashCloses: cash.closes.length,
+    cashMovements: cash.movements.length,
     accounts: 1,
     transactions: checkingDocs.length,
   };
@@ -142,6 +151,7 @@ export function formatSeedCounts(n: SeedCounts): string {
     `  manufacturers: ${n.manufacturers}`,
     `  purchases:     ${n.purchases}`,
     `  tickets:       ${n.tickets} (${n.invoices} with an invoice)`,
+    `  cash closes:   ${n.cashCloses} (with ${n.cashMovements} cash movements)`,
     `  accounts:      ${n.accounts}`,
     `  transactions:  ${n.transactions}`,
   ].join('\n');

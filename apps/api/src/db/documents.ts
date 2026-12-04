@@ -2,6 +2,9 @@ import type { Binary, ObjectId } from 'mongodb';
 import type {
   Account,
   CalendarEvent,
+  CashClose,
+  CashMovement,
+  CashTotals,
   CategorizationRule,
   Category,
   DailyNote,
@@ -159,6 +162,26 @@ export interface VoucherDoc {
   redemptions: { ticketId: ObjectId; number: number; amountCents: number; createdAt: Date }[];
   createdAt: Date;
 }
+
+/**
+ * A cash close. Its totals are worked out from the tickets when it is made and kept as they were:
+ * the tickets it took in carry its number (`cashClose`) and cannot change how they were paid.
+ */
+export type CashCloseDoc = Omit<CashClose, 'id' | 'since' | 'totals' | 'createdAt'> & {
+  _id: ObjectId;
+  since: Date | null;
+  totals: Omit<CashTotals, 'firstAt' | 'lastAt'> & { firstAt: Date | null; lastAt: Date | null };
+  createdAt: Date;
+};
+
+/**
+ * Cash put into or taken out of the drawer by hand. A close takes in the open ones and marks them
+ * with its number (`cashClose`); from then on they cannot be deleted.
+ */
+export type CashMovementDoc = Omit<CashMovement, 'id' | 'createdAt'> & {
+  _id: ObjectId;
+  createdAt: Date;
+};
 
 export interface ImportBatchDoc {
   _id: ObjectId;

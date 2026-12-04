@@ -1,0 +1,276 @@
+import {
+  DEFAULT_TIME_ZONE,
+  DENOMINATIONS_CENTS,
+  SMALLEST_NOTE_CENTS,
+  addDays,
+  salesCents,
+  type CashClose,
+  type CashExportKind,
+  type DenominationCount,
+} from '@rayrecords/shared';
+
+/** How many of each note and coin were counted, by value in cents. */
+export type CountState = Readonly<Record<number, number>>;
+
+/** Notes first (500 € to 5 €), then coins (2 € to 1 cent). */
+export const NOTES = DENOMINATIONS_CENTS.filter((cents) => cents >= SMALLEST_NOTE_CENTS);
+export const COINS = DENOMINATIONS_CENTS.filter((cents) => cents < SMALLEST_NOTE_CENTS);
+
+/** A count from a typed quantity: a whole number from 0 up, anything else is 0. */
+export function quantityFrom(value: unknown): number {
+  const number = typeof value === 'number' ? value : Number(value);
+  return Number.isFinite(number) && number > 0 ? Math.floor(number) : 0;
+}
+
+/** The count as the API takes it: only the notes and coins there are, largest first. */
+export function countRows(state: CountState): DenominationCount[] {
+  return DENOMINATIONS_CENTS.filter((cents) => (state[cents] ?? 0) > 0).map((cents) => ({
+    valueCents: cents,
+    quantity: state[cents]!,
+  }));
+}
+
+/** The note or coin after `cents` in the count (Enter moves there); `null` after the last one. */
+export function nextDenomination(cents: number): number | null {
+  const index = (DENOMINATIONS_CENTS as readonly number[]).indexOf(cents);
+  return index < 0 ? null : (DENOMINATIONS_CENTS[index + 1] ?? null);
+}
+
+/** Whether the drawer matches: exact, more than expected, or less. */
+export type Balance = 'exact' | 'over' | 'short';
+
+export function balanceOf(differenceCents: number): Balance {
+  return differenceCents === 0 ? 'exact' : differenceCents > 0 ? 'over' : 'short';
+}
+
+export const BALANCE_LABELS: Record<Balance, string> = {
+  exact: 'Cuadra',
+  over: 'Sobra',
+  short: 'Falta',
+};
+
+/** The variant of the global `.badge` each balance takes. */
+export const BALANCE_BADGES: Record<Balance, string> = {
+  exact: 'success',
+  over: 'warning',
+  short: 'danger',
+};
+
+/** «Cuadra», «Sobra 1,20 €», «Falta 5,20 €»: the chip of a count. */
+export function balanceChip(differenceCents: number, money: (cents: number) => string): string {
+  const balance = balanceOf(differenceCents);
+  return differenceCents === 0
+    ? BALANCE_LABELS[balance]
+    : `${BALANCE_LABELS[balance]} ${money(Math.abs(differenceCents))}`;
+}
+
+/**
+ * The count being made, kept in the browser so a reload does not lose it. It belongs to the period
+ * after one close (`period` is that close's number, 0 before the first): once the till is closed it
+ * no longer applies. `saved` is whether «Guardar recuento» was pressed, and `expectedCents` what the
+ * drawer should have held then: a sale or a movement after it makes the count out of date.
+ */
+export interface CountDraft {
+  period: number;
+  counts: CountState;
+  saved: boolean;
+  /** What the drawer should have held when the count was saved; `null` if unknown or not saved. */
+  expectedCents: number | null;
+}
+
+export const COUNT_DRAFT_KEY = 'rayrecords.cashCount';
+
+/**
+ * The draft stored for `period`, or an empty one when there is none or it is of another period. A
+ * saved draft from before `expectedCents` was kept reads with `null`, so it counts as out of date.
+ */
+export function readCountDraft(text: string | null, period: number): CountDraft {
+  const empty: CountDraft = { period, counts: {}, saved: false, expectedCents: null };
+  if (!text) return empty;
+  try {
+    const value = JSON.parse(text) as Partial<CountDraft>;
+    if (value.period !== period || typeof value.counts !== 'object' || !value.counts) return empty;
+    const counts: Record<number, number> = {};
+    for (const cents of DENOMINATIONS_CENTS) {
+      const quantity = quantityFrom((value.counts as Record<string, unknown>)[cents]);
+      if (quantity) counts[cents] = quantity;
+    }
+    const saved = value.saved === true;
+    const expected = value.expectedCents;
+    const expectedCents = saved && Number.isSafeInteger(expected) ? (expected as number) : null;
+    return { period, counts, saved, expectedCents };
+  } catch {
+    return empty;
+  }
+}
+
+/**
+ * Whether the saved count can be taken as good: `none` when it was not saved, `stale` when the
+ * drawer should hold something else now than when it was counted (a sale or a movement since).
+ */
+export function countStatus(
+  saved: boolean,
+  savedExpectedCents: number | null,
+  expectedCents: number,
+): 'none' | 'current' | 'stale' {
+  if (!saved) return 'none';
+  return savedExpectedCents === expectedCents ? 'current' : 'stale';
+}
+
+/** What the movements add or take from the drawer: in minus out. */
+export function movementsNetCents(movements: { inCents: number; outCents: number }): number {
+  return movements.inCents - movements.outCents;
+}
+
+/** The quick choices of what stays in the drawer: the same float, 200 € or nothing. */
+export function keepPresets(openingCents: number): { label: string; cents: number }[] {
+  return [
+    { label: 'Mismo fondo', cents: openingCents },
+    { label: '200 €', cents: 20000 },
+    { label: 'Nada', cents: 0 },
+  ];
+}
+
+/** «7 cierres · 5.032,10 € vendidos · 2.476,40 € al banco»: the foot of the closes table. */
+export function closesSummary(
+  closes: readonly CashClose[],
+  money: (cents: number) => string,
+): string {
+  if (!closes.length) return '';
+  const sold = closes.reduce((sum, close) => sum + salesCents(close.totals), 0);
+  const bank = closes.reduce((sum, close) => sum + close.withdrawnCents, 0);
+  const noun = closes.length === 1 ? 'cierre' : 'cierres';
+  return `${closes.length} ${noun} · ${money(sold)} vendidos · ${money(bank)} al banco`;
+}
+
+const TIME_FORMAT = new Intl.DateTimeFormat('es-ES', {
+  hour: '2-digit',
+  minute: '2-digit',
+  hourCycle: 'h23',
+  timeZone: DEFAULT_TIME_ZONE,
+});
+
+/** «20:47»: the time of a close. */
+export function closeTime(iso: string): string {
+  return TIME_FORMAT.format(new Date(iso));
+}
+
+/* The export screen: which days. */
+
+export type ExportPeriodKind = 'month' | 'quarter' | 'year' | 'range';
+
+export const EXPORT_PERIODS: { id: ExportPeriodKind; label: string }[] = [
+  { id: 'month', label: 'Mes' },
+  { id: 'quarter', label: 'Trimestre' },
+  { id: 'year', label: 'Año' },
+  { id: 'range', label: 'Fechas' },
+];
+
+export const EXPORT_KINDS: { id: CashExportKind; label: string; hint: string }[] = [
+  {
+    id: 'closes',
+    label: 'Cierres',
+    hint: 'Una fila por cierre: forma de pago, arqueo y lo que fue al banco.',
+  },
+  {
+    id: 'vat',
+    label: 'IVA para la gestoría',
+    hint: 'Base y cuota por tipo y día, con el total del periodo.',
+  },
+  { id: 'tickets', label: 'Tickets', hint: 'Cada ticket con su cierre y forma de pago.' },
+];
+
+/** A period to pick: its key (`2026-11`, `2026-T4`, `2026`), its label and its days. */
+export interface PeriodOption {
+  key: string;
+  label: string;
+  from: string;
+  to: string;
+}
+
+const MONTHS = [
+  'Enero',
+  'Febrero',
+  'Marzo',
+  'Abril',
+  'Mayo',
+  'Junio',
+  'Julio',
+  'Agosto',
+  'Septiembre',
+  'Octubre',
+  'Noviembre',
+  'Diciembre',
+];
+
+const pad = (n: number) => String(n).padStart(2, '0');
+
+/** The last day of a month (`month` from 1). */
+function monthEnd(year: number, month: number): string {
+  return addDays(`${month === 12 ? year + 1 : year}-${pad(month === 12 ? 1 : month + 1)}-01`, -1);
+}
+
+/** The months up to the one of `today`, newest first. */
+export function monthOptions(today: string, count = 24): PeriodOption[] {
+  let year = Number(today.slice(0, 4));
+  let month = Number(today.slice(5, 7));
+  const options: PeriodOption[] = [];
+  for (let i = 0; i < count; i++) {
+    options.push({
+      key: `${year}-${pad(month)}`,
+      label: `${MONTHS[month - 1]} ${year}`,
+      from: `${year}-${pad(month)}-01`,
+      to: monthEnd(year, month),
+    });
+    month -= 1;
+    if (month === 0) {
+      month = 12;
+      year -= 1;
+    }
+  }
+  return options;
+}
+
+const QUARTER_ORDINALS = ['1.er', '2.º', '3.er', '4.º'];
+
+/** The quarters up to the one of `today`, newest first. */
+export function quarterOptions(today: string, count = 8): PeriodOption[] {
+  let year = Number(today.slice(0, 4));
+  let quarter = Math.ceil(Number(today.slice(5, 7)) / 3);
+  const options: PeriodOption[] = [];
+  for (let i = 0; i < count; i++) {
+    const first = (quarter - 1) * 3 + 1;
+    options.push({
+      key: `${year}-T${quarter}`,
+      label: `${QUARTER_ORDINALS[quarter - 1]} trimestre ${year}`,
+      from: `${year}-${pad(first)}-01`,
+      to: monthEnd(year, first + 2),
+    });
+    quarter -= 1;
+    if (quarter === 0) {
+      quarter = 4;
+      year -= 1;
+    }
+  }
+  return options;
+}
+
+/** The years up to the one of `today`, newest first. */
+export function yearOptions(today: string, count = 5): PeriodOption[] {
+  const year = Number(today.slice(0, 4));
+  return Array.from({ length: count }, (_, i) => ({
+    key: String(year - i),
+    label: `Año ${year - i}`,
+    from: `${year - i}-01-01`,
+    to: `${year - i}-12-31`,
+  }));
+}
+
+/** «3 nov 2026 – 30 nov 2026»: a range of days for the preview's title. */
+export function rangeLabel(from: string, to: string): string {
+  const day = (date: string) => {
+    const [y, m, d] = date.split('-');
+    return `${Number(d)} ${MONTHS[Number(m) - 1]!.slice(0, 3).toLowerCase()} ${y}`;
+  };
+  return from === to ? day(from) : `${day(from)} – ${day(to)}`;
+}

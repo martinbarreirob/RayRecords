@@ -107,7 +107,18 @@ export async function ensureIndexes(c: Collections): Promise<void> {
         partialFilterExpression: { giftCode: { $type: 'string' } },
         name: 'giftCode_unique',
       },
+      // The tickets still open for the next cash close, and those a close took in.
+      { key: { cashClose: 1 }, name: 'cashClose' },
     ]),
+
+    // Unique: two closes racing for the same number cannot both get it. Also the newest-first list.
+    c.cashCloses.createIndexes([
+      { key: { number: 1 }, unique: true, name: 'number_unique' },
+      { key: { createdAt: -1 }, name: 'created' }, // the date range of the list and the export
+    ]),
+
+    // The movements still open for the next close, and those a close took in.
+    c.cashMovements.createIndexes([{ key: { cashClose: 1, createdAt: 1 }, name: 'cashClose' }]),
 
     // The printed code finds the voucher in the till.
     c.vouchers.createIndexes([{ key: { code: 1 }, unique: true, name: 'code_unique' }]),

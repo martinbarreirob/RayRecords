@@ -1,0 +1,244 @@
+@use '../../../core/ui/breakpoints' as bp;
+
+/* The three dialogs of the till: cash movements, the count of the drawer and the close. */
+
+.num {
+  font-variant-numeric: tabular-nums;
+}
+
+.hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-xs);
+
+  &.danger {
+    color: var(--danger);
+  }
+}
+
+.alert {
+  margin: 0;
+}
+
+/* Entradas y salidas */
+.moves {
+  display: grid;
+  margin: 0 0 var(--space-4);
+  padding: 0;
+  list-style: none;
+
+  li {
+    display: grid;
+    grid-template-columns: 44px minmax(0, 1fr) auto auto;
+    align-items: center;
+    gap: var(--space-3);
+    padding: var(--space-2) 0;
+    border-bottom: 1px solid var(--line-soft);
+  }
+
+  .muted {
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .note {
+    display: block;
+    color: var(--muted);
+    font-size: var(--text-xs);
+  }
+
+  .amt {
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+
+    &.in {
+      color: var(--success);
+    }
+  }
+}
+
+.none {
+  margin: 0 0 var(--space-4);
+}
+
+/* One row: the kind, why, how much and the button. */
+.add {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1.4fr) minmax(0, 0.8fr) auto;
+  align-items: end;
+  gap: var(--space-3);
+
+  .alert,
+  .hint {
+    grid-column: 1 / -1;
+  }
+}
+
+.amount {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Contar efectivo: the grid of the old «Arqueo» panel. */
+.denoms {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-2) var(--space-5);
+  margin-bottom: var(--space-4);
+}
+
+.denom-group {
+  display: grid;
+  align-content: start;
+  gap: 6px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+
+  legend {
+    margin-bottom: var(--space-2);
+    padding: 0;
+    color: var(--muted);
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+  }
+}
+
+.denom {
+  display: grid;
+  grid-template-columns: 52px 72px minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-3);
+
+  .input {
+    min-height: 32px;
+    padding: 0 var(--space-2);
+    text-align: right;
+  }
+}
+
+.denom-value {
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.denom-sum {
+  text-align: right;
+
+  &.muted {
+    color: var(--muted);
+    opacity: 0.7;
+  }
+}
+
+/* What the drawer should hold, alone and in large, before the count (the global `.sum-list`). */
+.sum-list .single {
+  font-size: var(--text-base);
+  font-weight: 600;
+
+  dt {
+    color: var(--text);
+  }
+}
+
+/* How the expected figure is worked out, next to its label in the count. */
+.sum-hint {
+  font-size: var(--text-xs);
+}
+
+/* The footer of the count: «Poner a cero» on the left, away from the two that close it. */
+.zero {
+  margin-right: auto;
+}
+
+/* Cerrar caja */
+.close-body {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.lead {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+
+.with-action {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-3);
+}
+
+.link {
+  margin-left: var(--space-2);
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--text-xs);
+  text-decoration: underline;
+  cursor: pointer;
+
+  &:hover {
+    color: var(--text);
+  }
+}
+
+.keep {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: var(--space-3);
+
+  .field > label {
+    color: var(--muted);
+  }
+}
+
+.big,
+.bank {
+  min-height: var(--touch-target);
+  font-size: var(--text-xl);
+  font-weight: 600;
+  text-align: right;
+}
+
+.bank {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--surface-2);
+}
+
+.presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  margin-top: var(--space-1);
+}
+
+@include bp.below(tablet) {
+  .add {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+
+    .segmented,
+    .btn {
+      grid-column: 1 / -1;
+    }
+  }
+
+  .denoms,
+  .keep {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

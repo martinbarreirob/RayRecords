@@ -2,8 +2,8 @@ import type { Routes } from '@angular/router';
 import { providePrimeNgTheme } from '../../core/theme/provide-primeng';
 
 /**
- * The management area: dashboard, stock, sales, tickets, purchases and manufacturers, each loaded
- * on first visit.
+ * The management area: dashboard, stock, sales, tickets, the cash close, purchases and
+ * manufacturers, each loaded on first visit.
  */
 export const MANAGEMENT_ROUTES: Routes = [
   { path: '', pathMatch: 'full', redirectTo: 'dashboard' },
@@ -35,6 +35,18 @@ export const MANAGEMENT_ROUTES: Routes = [
     path: 'tickets/formato',
     title: 'Formato de ticket · Gestión · RayRecords',
     loadComponent: () => import('./tickets/ticket-format-page').then((m) => m.TicketFormatPage),
+    providers: [providePrimeNgTheme()],
+  },
+  {
+    path: 'caja',
+    title: 'Caja · Gestión · RayRecords',
+    loadComponent: () => import('./cash/cash-page').then((m) => m.CashPage),
+    providers: [providePrimeNgTheme()],
+  },
+  {
+    path: 'caja/exportar',
+    title: 'Exportar · Caja · Gestión · RayRecords',
+    loadComponent: () => import('./cash/cash-export-page').then((m) => m.CashExportPage),
     providers: [providePrimeNgTheme()],
   },
   {

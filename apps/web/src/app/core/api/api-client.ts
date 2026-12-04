@@ -26,6 +26,14 @@ import type {
   CreateRule,
   CreateStockCategory,
   CreateTicket,
+  CashClose,
+  CashClosesQuery,
+  CashExportPreview,
+  CashExportQuery,
+  CashMovement,
+  CreateCashClose,
+  CreateCashMovement,
+  CurrentCash,
   Dashboard,
   DashboardLayout,
   ImportBatch,
@@ -106,7 +114,7 @@ export abstract class ApiClient {
   abstract logout(): Observable<void>;
   /** Current session user; fails with 401 when there is no session. */
   abstract me(): Observable<User>;
-  /** Saves the user's own preferences (the theme) in the account. */
+  /** Saves the user's own preferences (theme, high contrast) in the account. */
   abstract updateMe(input: UpdateUser): Observable<User>;
   /** The business of the account: receipt texts and the logo (a PNG data URL, empty for none). */
   abstract business(): Observable<Business>;
@@ -221,12 +229,31 @@ export abstract class ApiClient {
    * a range). `from` and `to` are days (`YYYY-MM-DD`, both included) in the app's time zone.
    */
   abstract tickets(query?: TicketsQuery): Observable<Ticket[]>;
-  /** Makes a ticket out to a customer (an invoice was asked for), or removes them with `null`. */
+  /**
+   * Makes a ticket out to a customer (an invoice was asked for) or removes them with `null`, makes
+   * it a gift, or corrects how it was paid (409 once a cash close took it in).
+   */
   abstract updateTicket(id: string, input: UpdateTicket): Observable<Ticket>;
   /** A voucher by its printed code (however it was typed), to show its balance before using it. */
   abstract voucher(code: string): Observable<Voucher>;
   /** Units sold per product over every ticket, best seller first. */
   abstract topProducts(): Observable<ProductSales[]>;
+
+  /** The till now: the tickets since the last close added up, and the float it left. */
+  abstract currentCash(): Observable<CurrentCash>;
+  /** The cash closes, newest first: a page (`limit`, `before` a number) of some days or of all. */
+  abstract cashCloses(query?: CashClosesQuery): Observable<CashClose[]>;
+  /** The cash put in or taken out of the drawer since the last close, oldest first. */
+  abstract cashMovements(): Observable<CashMovement[]>;
+  abstract createCashMovement(input: CreateCashMovement): Observable<CashMovement>;
+  /** Only while the till is open (409 once a close took it in). */
+  abstract deleteCashMovement(id: string): Observable<void>;
+  /** What an export of the till holds: its first rows, totals and the period's figures. */
+  abstract cashExportPreview(query: CashExportQuery): Observable<CashExportPreview>;
+  /** The export itself, as the CSV file the server writes. */
+  abstract cashExport(query: CashExportQuery): Observable<Blob>;
+  /** Closes the till: the tickets still open are taken in and can no longer change their payment. */
+  abstract createCashClose(input: CreateCashClose): Observable<CashClose>;
 
   /** Who the shop buys from, sorted by name. */
   abstract manufacturers(): Observable<Manufacturer[]>;

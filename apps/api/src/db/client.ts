@@ -4,6 +4,8 @@ import { syncCatalog } from '../modules/expenses/catalog-sync';
 import { ensureIndexes } from './indexes';
 import type {
   AccountDoc,
+  CashCloseDoc,
+  CashMovementDoc,
   CategoryDoc,
   CredentialDoc,
   DailyNoteDoc,
@@ -48,6 +50,8 @@ export function getCollections(db: Db, prefix = '') {
     manufacturers: data<ManufacturerDoc>('manufacturers'),
     purchases: data<PurchaseDoc>('purchases'),
     vouchers: data<VoucherDoc>('vouchers'),
+    cashCloses: data<CashCloseDoc>('cash_closes'),
+    cashMovements: data<CashMovementDoc>('cash_movements'),
     users: db.collection<UserDoc>('users'),
     sessions: db.collection<SessionDoc>('sessions'),
     credentials: db.collection<CredentialDoc>('credentials'),
