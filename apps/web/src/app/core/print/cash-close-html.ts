@@ -64,6 +64,13 @@ export function cashCloseHtml(
     .join('');
   const notes = countedCents(close.counts.filter((c) => c.valueCents >= SMALLEST_NOTE_CENTS));
 
+  // What compensation vouchers paid: given away, not sold, so apart and only when there was some.
+  const compensationCents = totals.compensationCents ?? 0;
+  const compensationRow = compensationCents
+    ? `
+${row('Compensaciones (no son ventas)', money(compensationCents))}`
+    : '';
+
   // Cash put in or taken out by hand: a row each, only when there was some.
   const moved = close.movements;
   const movementRows =
@@ -105,7 +112,7 @@ ${row('Salidas de caja', `−${money(moved.outCents)}`)}`
 ${row('Efectivo', money(totals.cashCents))}
 ${row('Tarjeta', money(totals.cardCents))}
 ${row('Pagado con vales', money(totals.voucherPaidCents))}
-${row('Total ventas', money(salesCents(totals)), 'strong rule')}
+${row('Total ventas', money(salesCents(totals)), 'strong rule')}${compensationRow}
 <p class="sub">Cambios y vales</p>
 ${row(`Cambios (${totals.exchanges})`, `−${money(totals.returnedCents)}`)}
 ${row(`Vales emitidos (${totals.vouchersIssued})`, money(totals.vouchersIssuedCents))}
@@ -114,7 +121,11 @@ ${row(`Vales emitidos (${totals.vouchersIssued})`, money(totals.vouchersIssuedCe
   <thead><tr><th scope="col">IVA</th><th scope="col">Base</th><th scope="col">Cuota</th></tr></thead>
   <tbody>${vat}
   </tbody>
-</table>
+</table>${
+    totals.compensationCents
+      ? '\n<p class="note">El IVA incluye lo pagado con vales de compensación.</p>'
+      : ''
+  }
 <p class="sub">Arqueo</p>
 ${row('Fondo inicial', money(close.openingCents))}
 ${row('Efectivo cobrado', money(totals.cashCents))}${movementRows}

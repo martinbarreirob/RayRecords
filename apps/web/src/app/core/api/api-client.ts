@@ -33,6 +33,7 @@ import type {
   CashMovement,
   CreateCashClose,
   CreateCashMovement,
+  CreateCompensationVoucher,
   CurrentCash,
   Dashboard,
   DashboardLayout,
@@ -71,6 +72,7 @@ import type {
   UpdateCategory,
   UpdateStockCategory,
   UpdateTicket,
+  VoidTicket,
   Voucher,
   UpdateUser,
   User,
@@ -234,8 +236,23 @@ export abstract class ApiClient {
    * it a gift, or corrects how it was paid (409 once a cash close took it in).
    */
   abstract updateTicket(id: string, input: UpdateTicket): Observable<Ticket>;
+  /**
+   * Voids a ticket, with its number typed again as the confirmation (409 once a cash close took it
+   * in, on an exchange ticket or on one with units given back).
+   */
+  abstract voidTicket(id: string, input: VoidTicket): Observable<Ticket>;
+  /**
+   * Undoes the void of a ticket: it counts again and its units leave the stock again (409 without
+   * the stock, or when the voucher it was paid with no longer has the balance).
+   */
+  abstract reopenTicket(id: string): Observable<Ticket>;
   /** A voucher by its printed code (however it was typed), to show its balance before using it. */
   abstract voucher(code: string): Observable<Voucher>;
+  /**
+   * A compensation voucher: given to a customer at no charge, so what it pays for is not a sale in
+   * the cash close. It lasts the shop's voucher days, like any other.
+   */
+  abstract createCompensationVoucher(input: CreateCompensationVoucher): Observable<Voucher>;
   /** Units sold per product over every ticket, best seller first. */
   abstract topProducts(): Observable<ProductSales[]>;
 

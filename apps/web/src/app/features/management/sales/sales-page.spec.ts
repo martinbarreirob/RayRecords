@@ -2,10 +2,12 @@ import { TestBed, type ComponentFixture } from '@angular/core/testing';
 import { provideRouter, Router } from '@angular/router';
 import {
   EMPTY_SHOP,
+  type CreateCompensationVoucher,
   type CreateTicket,
   type Product,
   type StockCategory,
   type Ticket,
+  type Voucher,
 } from '@rayrecords/shared';
 import { NEVER, of, throwError } from 'rxjs';
 import { describe, expect, it, vi } from 'vitest';
@@ -58,10 +60,11 @@ describe('SalesPage', () => {
       products: () => of(products),
       stockCategories: () => of(categories),
       topProducts: () => of([{ productId: coffee.id, units: 30 }]),
+      business: () => of(EMPTY_SHOP),
       createTicket: vi.fn((_input: CreateTicket) => of(ticket)),
       ...overrides,
     };
-    const printer = { print: vi.fn() };
+    const printer = { print: vi.fn(), printVoucher: vi.fn() };
     TestBed.configureTestingModule({
       providers: [
         provideRouter([]),
@@ -737,6 +740,71 @@ describe('SalesPage', () => {
     fixture.detectChanges();
     expect(printer.print).not.toHaveBeenCalled();
     expect(el(fixture).querySelector('.printed-toast')).toBeNull();
+  });
+
+  describe('compensation voucher', () => {
+    const voucher: Voucher = {
+      id: 'd'.repeat(24),
+      code: 'VL-7K3Q9X',
+      amountCents: 1250,
+      balanceCents: 1250,
+      expiresAt: null,
+      issuedBy: null,
+      compensation: { reason: '' },
+      redemptions: [],
+      createdAt: '2026-12-05T10:00:00.000Z',
+    };
+
+    /** Opens the dialog from the header, types the amount and confirms. */
+    async function create(fixture: ComponentFixture<SalesPage>, amount: string): Promise<void> {
+      button(el(fixture), 'Vale de compensación').click();
+      fixture.detectChanges();
+      await fixture.whenStable();
+      fixture.detectChanges();
+      await fixture.whenStable();
+      const input = document.querySelector<HTMLInputElement>('#compensation-voucher-amount')!;
+      input.value = amount;
+      input.dispatchEvent(new Event('input'));
+      fixture.detectChanges();
+      document.querySelector('#compensation-voucher-form')!.dispatchEvent(new Event('submit'));
+      fixture.detectChanges();
+    }
+
+    it('heads the page with «Buscar producto» and the voucher button', () => {
+      const { fixture } = setup();
+      const header = el(fixture).querySelector('app-page-header')!;
+      expect(header.textContent).toContain('Buscar producto');
+      expect(header.textContent).not.toContain('Nueva venta');
+      expect(button(el(fixture), 'Vale de compensación')).toBeDefined();
+    });
+
+    it('creates the voucher, prints it and says so', async () => {
+      const createCompensationVoucher = vi.fn((_input: CreateCompensationVoucher) => of(voucher));
+      const { fixture, printer } = setup({ createCompensationVoucher });
+      await create(fixture, '12,50');
+
+      expect(createCompensationVoucher).toHaveBeenCalledWith({ amountCents: 1250 });
+      expect(printer.printVoucher).toHaveBeenCalledWith(voucher);
+      expect(printer.print).not.toHaveBeenCalled();
+      expect(document.querySelector('#compensation-voucher-form')).toBeNull();
+      const notice = el(fixture).querySelector('.printed-toast')!;
+      expect(notice.textContent?.replace(/\s+/g, ' ')).toContain(
+        'Vale VL-7K3Q9X de 12,50 € creado',
+      );
+      expect(notice.querySelector('a')).toBeNull();
+    });
+
+    it('keeps the dialog open with the error when it fails', async () => {
+      const { fixture, printer } = setup({
+        createCompensationVoucher: () => throwError(() => new Error('sin conexión')),
+      });
+      await create(fixture, '5');
+
+      expect(printer.printVoucher).not.toHaveBeenCalled();
+      expect(document.querySelector('#compensation-voucher-form')).not.toBeNull();
+      expect(document.querySelector('.p-dialog [role="alert"]')).not.toBeNull();
+      expect(el(fixture).querySelector('.printed-toast')).toBeNull();
+    });
   });
 
   it('keeps the cart and shows the error when the ticket fails', () => {

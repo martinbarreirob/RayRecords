@@ -35,6 +35,7 @@ import type {
   CashMovement,
   CreateCashClose,
   CreateCashMovement,
+  CreateCompensationVoucher,
   CurrentCash,
   Dashboard,
   DashboardLayout,
@@ -73,6 +74,7 @@ import type {
   UpdateCategory,
   UpdateStockCategory,
   UpdateTicket,
+  VoidTicket,
   Voucher,
   UpdateUser,
   User,
@@ -386,8 +388,20 @@ export class HttpApiClient extends ApiClient {
     return this.http.patch<Ticket>(`/api/tickets/${id}`, input);
   }
 
+  override voidTicket(id: string, input: VoidTicket): Observable<Ticket> {
+    return this.http.post<Ticket>(`/api/tickets/${id}/void`, input);
+  }
+
+  override reopenTicket(id: string): Observable<Ticket> {
+    return this.http.post<Ticket>(`/api/tickets/${id}/reopen`, {});
+  }
+
   override voucher(code: string): Observable<Voucher> {
     return this.http.get<Voucher>(`/api/vouchers/${encodeURIComponent(code.trim())}`);
+  }
+
+  override createCompensationVoucher(input: CreateCompensationVoucher): Observable<Voucher> {
+    return this.http.post<Voucher>('/api/vouchers', input);
   }
 
   override currentCash(): Observable<CurrentCash> {

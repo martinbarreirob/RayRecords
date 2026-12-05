@@ -8,6 +8,7 @@ import {
   countedCents,
   expectedCashCents,
   needsDifferenceNote,
+  salesCents,
   ticketPayment,
 } from './cash';
 import { csvAmount } from './csv';
@@ -101,6 +102,27 @@ describe('cashTotals', () => {
       cardCents: 1000,
       voucherPaidCents: 400,
     });
+  });
+
+  it('keeps what compensation vouchers paid out of the vouchers and out of the sales', () => {
+    const totals = cashTotals([
+      ticket(1),
+      ticket(2, {
+        payment: 'card',
+        voucherPaid: { code: 'VL-AAAAAA', amountCents: 300, balanceCents: 0, compensation: true },
+      }),
+      ticket(3, {
+        voucherPaid: { code: 'VL-BBBBBB', amountCents: 200, balanceCents: 0 },
+      }),
+    ]);
+    expect(totals).toMatchObject({
+      totalCents: 3000,
+      cashCents: 1000 + 800,
+      cardCents: 700,
+      voucherPaidCents: 200,
+      compensationCents: 300,
+    });
+    expect(salesCents(totals)).toBe(2700);
   });
 
   it('counts exchanges, the vouchers they issued and the VAT net of returns', () => {

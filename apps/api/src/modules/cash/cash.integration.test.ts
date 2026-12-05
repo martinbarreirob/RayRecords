@@ -305,9 +305,9 @@ describe.skipIf(!h)('payments and cash closes (integration)', () => {
     expect(response.headers['content-disposition']).toContain('caja-tickets-');
     expect(response.body.startsWith('﻿')).toBe(true);
     const lines = response.body.slice(1).trim().split('\r\n');
-    expect(lines[0]).toBe('Ticket;Fecha;Hora;Cierre;Pago;Vale;Base;IVA;Total');
+    expect(lines[0]).toBe('Ticket;Fecha;Hora;Cierre;Pago;Vale;Compensación;Base;IVA;Total');
     expect(lines).toHaveLength(1 + 5 + 1);
-    expect(lines[1]).toMatch(/^000001;.*;1;(Efectivo|Tarjeta);0,00;10,66;2,24;12,90$/);
+    expect(lines[1]).toMatch(/^000001;.*;1;(Efectivo|Tarjeta);0,00;0,00;10,66;2,24;12,90$/);
 
     const missing = await call('GET', '/cash-closes/export?kind=closes');
     expect(missing.status).toBe(400);

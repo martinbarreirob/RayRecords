@@ -274,6 +274,41 @@
   font-size: var(--text-xs);
 }
 
+/* «Anular»: red, apart from the copies next to it; greyed out when the ticket cannot be voided. */
+.btn.void {
+  border-color: var(--danger);
+  background: var(--danger-soft);
+  color: var(--danger);
+
+  &:hover:not(:disabled) {
+    background: var(--danger);
+    color: var(--surface);
+  }
+}
+
+/* A voided ticket: its total struck through in the list, and a note instead of the actions. */
+.table tbody tr.voided .c-total {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+
+.voided-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  padding: var(--space-3);
+  border-radius: var(--radius-control);
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-size: var(--text-sm);
+
+  .voided-text {
+    flex: 1 1 200px;
+  }
+}
+
 .receipt-head {
   flex: none;
   display: flex;

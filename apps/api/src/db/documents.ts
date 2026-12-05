@@ -139,7 +139,7 @@ export type PurchaseDoc = Omit<
 /** A sale. `number` is consecutive and unique; the lines copy the name and price of the moment. */
 export type TicketDoc = Omit<
   Ticket,
-  'id' | 'lines' | 'returns' | 'exchangeOf' | 'voucherIssued' | 'createdAt'
+  'id' | 'lines' | 'returns' | 'exchangeOf' | 'voucherIssued' | 'voidedAt' | 'createdAt'
 > & {
   _id: ObjectId;
   lines: (Omit<TicketLine, 'productId'> & { productId: ObjectId })[];
@@ -148,6 +148,8 @@ export type TicketDoc = Omit<
   exchangeOf?: { ticketId: ObjectId; number: number };
   /** Only on an exchange that left something in the customer's favour. */
   voucherIssued?: { code: string; amountCents: number; expiresAt: Date | null };
+  /** Only on a voided ticket: when it was voided. */
+  voidedAt?: Date;
   createdAt: Date;
 };
 
@@ -158,7 +160,9 @@ export interface VoucherDoc {
   amountCents: number;
   balanceCents: number;
   expiresAt: Date | null;
-  issuedBy: { ticketId: ObjectId; number: number };
+  /** `null` on a compensation voucher, made by hand with no ticket behind it. */
+  issuedBy: { ticketId: ObjectId; number: number } | null;
+  compensation?: { reason: string };
   redemptions: { ticketId: ObjectId; number: number; amountCents: number; createdAt: Date }[];
   createdAt: Date;
 }

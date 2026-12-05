@@ -32,7 +32,7 @@ export const dashboardRoutes: FastifyPluginAsyncZod = async (app) => {
         DEFAULT_TIME_ZONE,
       );
       const [tickets, products, purchases] = await Promise.all([
-        c.tickets.find({ createdAt: { $gte: since } }).toArray(),
+        c.tickets.find({ createdAt: { $gte: since }, voidedAt: { $exists: false } }).toArray(),
         c.products.find().toArray(),
         c.purchases.find({ date: { $gte: addDays(today, -(days - 1)), $lte: today } }).toArray(),
       ]);

@@ -8,6 +8,7 @@ import {
   normalizeCode,
   unitsLeft,
   voucherState,
+  voidBlock,
   expiryAfter,
 } from './receipt';
 import type { Ticket } from './schemas/sales';
@@ -264,5 +265,26 @@ describe('voucherState', () => {
     );
     expect(voucherState({ balanceCents: 100, expiresAt: new Date(now + 1) }, now)).toBe('ok');
     expect(voucherState({ balanceCents: 100, expiresAt: null }, now)).toBe('ok');
+  });
+});
+
+describe('voidBlock', () => {
+  it('lets an open sale with nothing given back be voided', () => {
+    expect(voidBlock(ticket)).toBeNull();
+  });
+
+  it('refuses one already voided, closed, an exchange or one with units given back', () => {
+    expect(voidBlock({ ...ticket, voidedAt: '2026-11-18T10:00:00.000Z' })).toMatch(
+      /ya está anulado/,
+    );
+    expect(voidBlock({ ...ticket, cashClose: 4 })).toMatch(/cierre de caja n\.º 4/);
+    expect(voidBlock({ ...ticket, exchangeOf: { ticketId: 'd'.repeat(24), number: 3 } })).toMatch(
+      /cambio/,
+    );
+    const returned = ticket.lines.map((line, i) => ({
+      ...line,
+      returnedQuantity: i === 0 ? 1 : 0,
+    }));
+    expect(voidBlock({ ...ticket, lines: returned })).toMatch(/devolvió/);
   });
 });

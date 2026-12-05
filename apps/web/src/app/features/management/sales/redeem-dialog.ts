@@ -200,7 +200,9 @@ type Found = { kind: 'ticket'; ticket: Ticket } | { kind: 'voucher'; voucher: Vo
               </tbody>
             </table>
           </section>
-          @if (nothingLeft()) {
+          @if (ticket.voidedAt) {
+            <p class="alert" role="status">Este ticket está anulado: no admite cambios.</p>
+          } @else if (nothingLeft()) {
             <p class="alert" role="status">Ya se devolvió todo lo de este ticket.</p>
           } @else if (late()) {
             <p class="alert warning" role="status">
@@ -230,8 +232,18 @@ type Found = { kind: 'ticket'; ticket: Ticket } | { kind: 'voucher'; voucher: Vo
                 }}
               </dt>
               <dd>{{ voucher.expiresAt ? day(voucher.expiresAt) : 'Sin caducidad' }}</dd>
-              <dt>Emitido en</dt>
-              <dd>cambio n.º {{ numberLabel(voucher.issuedBy.number) }}</dd>
+              @if (voucher.issuedBy; as issued) {
+                <dt>Emitido en</dt>
+                <dd>cambio n.º {{ numberLabel(issued.number) }}</dd>
+              } @else {
+                <dt>Origen</dt>
+                <dd>
+                  Compensación
+                  @if (voucher.compensation?.reason; as reason) {
+                    · {{ reason }}
+                  }
+                </dd>
+              }
             </dl>
           </section>
           @switch (voucherStatus()) {
@@ -300,7 +312,9 @@ export class RedeemDialog {
   protected readonly usable = computed(() => {
     const found = this.found();
     if (!found) return false;
-    return found.kind === 'ticket' ? !this.nothingLeft() : this.voucherStatus() !== 'spent';
+    return found.kind === 'ticket'
+      ? !found.ticket.voidedAt && !this.nothingLeft()
+      : this.voucherStatus() !== 'spent';
   });
   protected readonly loadLabel = computed(() => {
     const found = this.found();

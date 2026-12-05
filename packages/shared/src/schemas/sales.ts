@@ -78,7 +78,13 @@ export const TicketSchema = z.object({
     .optional(),
   /** Only on a sale paid (in part) with a voucher: how much it took and what the voucher kept. */
   voucherPaid: z
-    .object({ code: z.string(), amountCents: Cents.positive(), balanceCents: Cents.nonnegative() })
+    .object({
+      code: z.string(),
+      amountCents: Cents.positive(),
+      balanceCents: Cents.nonnegative(),
+      /** The voucher was a compensation: what it paid is not a sale (`compensationCents`). */
+      compensation: z.literal(true).optional(),
+    })
     .optional(),
   /**
    * How the till took what was due (`dueCents`). Missing on tickets made before payments were
@@ -92,6 +98,11 @@ export const TicketSchema = z.object({
    * change: the close printed it.
    */
   cashClose: z.number().int().positive().optional(),
+  /**
+   * When the ticket was voided: it stays listed with its number, but it no longer counts anywhere
+   * (cash close, dashboard, exports) and its units went back to the stock.
+   */
+  voidedAt: IsoDateTime.optional(),
   /** When the sale was made: the issue date of the receipt. */
   createdAt: IsoDateTime,
 });
@@ -110,6 +121,10 @@ export const UpdateTicketSchema = z
   })
   .refine((body) => body.customer !== undefined || body.gift || body.payment, 'Nada que cambiar');
 export type UpdateTicket = z.infer<typeof UpdateTicketSchema>;
+
+/** Voids a ticket. Its number is typed again as the confirmation: it must be the ticket's own. */
+export const VoidTicketSchema = z.object({ number: z.number().int().positive() });
+export type VoidTicket = z.infer<typeof VoidTicketSchema>;
 
 /**
  * The cart: which products and how many. Names and prices are read from the stock. It may be empty

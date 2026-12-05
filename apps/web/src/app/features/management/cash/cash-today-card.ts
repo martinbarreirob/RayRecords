@@ -7,7 +7,8 @@ import { movementsNetCents } from './cash-logic';
 
 /**
  * «Ventas de hoy»: what the till holds since the last close. Its head says which tickets and since
- * when; under it, the four figures in one box (cash, card, vouchers and the total), what the drawer
+ * when; under it, the four figures in one box (cash, card, vouchers and the total), what
+ * compensation vouchers paid when there was some (apart: not a sale), what the drawer
  * should hold, and the button that closes the till. It only shows what it is given and says when
  * the close is asked for, so its layout can be swapped without touching the page.
  */
@@ -67,6 +68,31 @@ import { movementsNetCents } from './cash-logic';
       }
     }
 
+    /* What compensation vouchers paid: under the figures, apart, as it is not a sale. */
+    .aside {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: var(--space-3);
+      margin: 0;
+      padding: 0 var(--space-4);
+      color: var(--muted);
+      font-size: var(--text-sm);
+
+      dt {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        min-width: 0;
+      }
+
+      dd {
+        margin: 0;
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+      }
+    }
+
     .close {
       width: 100%;
       min-height: 40px;
@@ -112,6 +138,13 @@ import { movementsNetCents } from './cash-logic';
                 <dd>{{ money(sold()) }}</dd>
               </div>
             </dl>
+
+            @if (t.compensationCents) {
+              <dl class="aside" title="Pagado con vales de compensación: no es venta">
+                <dt><app-icon name="gift" />Compensaciones (no son ventas)</dt>
+                <dd>{{ money(t.compensationCents) }}</dd>
+              </dl>
+            }
 
             <dl class="sum-list">
               <div>

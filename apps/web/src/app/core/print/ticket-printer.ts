@@ -1,6 +1,13 @@
 import { Injectable, inject } from '@angular/core';
-import { buildReceipt, DEFAULT_TIME_ZONE, type CashClose, type Ticket } from '@rayrecords/shared';
+import {
+  buildReceipt,
+  DEFAULT_TIME_ZONE,
+  type CashClose,
+  type Ticket,
+  type Voucher,
+} from '@rayrecords/shared';
 import { cashCloseHtml } from './cash-close-html';
+import { voucherHtml } from './voucher-html';
 import { formatCents } from '../format';
 import { BusinessStore } from '../business/business.store';
 import { PrintSettingsStore } from './print-settings';
@@ -92,6 +99,12 @@ export class TicketPrinter {
   printCashClose(close: CashClose): void {
     const { width, text } = this.settings.settings();
     this.printHtml(cashCloseHtml(close, this.business.business(), width, RECEIPT_FORMAT, text));
+  }
+
+  /** A compensation voucher, made by hand with no ticket behind it: printed on its own. */
+  printVoucher(voucher: Voucher): void {
+    const { width, text } = this.settings.settings();
+    this.printHtml(voucherHtml(voucher, this.business.business(), width, RECEIPT_FORMAT, text));
   }
 
   private printHtml(html: string): void {

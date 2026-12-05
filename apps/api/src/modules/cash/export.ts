@@ -46,8 +46,8 @@ const plural = (count: number, one: string, many: string) => `${count} ${count =
 const firstRows = <T>(items: readonly T[], limit?: number): T[] => items.slice(0, limit);
 
 /**
- * One row per close, in the order given (oldest first): payments, movements, the count and what
- * went to the bank.
+ * One row per close, in the order given (oldest first): payments, what compensation vouchers paid
+ * (not a sale, so outside the total), movements, the count and what went to the bank.
  */
 export function closesTable(
   closes: readonly CashClose[],
@@ -64,6 +64,7 @@ export function closesTable(
       { label: 'Tarjeta', kind: 'money' },
       { label: 'Vales', kind: 'money' },
       { label: 'Total', kind: 'money' },
+      { label: 'Compensaciones', kind: 'money' },
       { label: 'Entradas', kind: 'money' },
       { label: 'Salidas', kind: 'money' },
       { label: 'Fondo', kind: 'money' },
@@ -82,6 +83,7 @@ export function closesTable(
       close.totals.cardCents,
       close.totals.voucherPaidCents,
       salesCents(close.totals),
+      close.totals.compensationCents ?? 0,
       close.movements.inCents,
       close.movements.outCents,
       close.openingCents,
@@ -104,6 +106,7 @@ export function closesTable(
             sum(closes, (c) => c.totals.cardCents),
             sum(closes, (c) => c.totals.voucherPaidCents),
             sum(closes, (c) => salesCents(c.totals)),
+            sum(closes, (c) => c.totals.compensationCents ?? 0),
             sum(closes, (c) => c.movements.inCents),
             sum(closes, (c) => c.movements.outCents),
             null,
@@ -174,8 +177,8 @@ export function vatTable(
 }
 
 /**
- * Every ticket, in the order given (oldest first), with its close, how it was paid and its VAT;
- * the total row is the period's `totals`.
+ * Every ticket, in the order given (oldest first), with its close, how it was paid (a voucher and
+ * a compensation voucher apart) and its VAT; the total row is the period's `totals`.
  */
 export function ticketsTable(
   tickets: readonly ExportTicket[],
@@ -191,18 +194,22 @@ export function ticketsTable(
       { label: 'Cierre', kind: 'int' },
       { label: 'Pago', kind: 'text' },
       { label: 'Vale', kind: 'money' },
+      { label: 'Compensación', kind: 'money' },
       { label: 'Base', kind: 'money' },
       { label: 'IVA', kind: 'money' },
       { label: 'Total', kind: 'money' },
     ],
     rows: firstRows(tickets, limit).map((ticket) => {
       const vat = ticketVatRows(ticket);
+      const voucherCents = ticket.voucherPaid?.amountCents ?? 0;
+      const compensation = !!ticket.voucherPaid?.compensation;
       return [
         ticketNumberLabel(ticket.number),
         ...csvDate(ticket.createdAt, timeZone),
         ticket.cashClose ?? null,
         PAYMENT_LABELS[ticketPayment(ticket)],
-        ticket.voucherPaid?.amountCents ?? 0,
+        compensation ? 0 : voucherCents,
+        compensation ? voucherCents : 0,
         sum(vat, (r) => r.baseCents),
         sum(vat, (r) => r.vatCents),
         ticket.totalCents,
@@ -218,6 +225,7 @@ export function ticketsTable(
             null,
             null,
             totals.voucherPaidCents,
+            totals.compensationCents ?? 0,
             sum(totals.vat, (r) => r.baseCents),
             sum(totals.vat, (r) => r.vatCents),
             totals.totalCents,

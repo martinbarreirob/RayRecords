@@ -97,6 +97,22 @@ describe('cashCloseHtml', () => {
     expect(text(exchanged)).toContain('Total ventas120,00 €');
   });
 
+  it('prints the compensations apart after the total, only when there were some', () => {
+    expect(body).not.toContain('Compensaciones');
+    const compensated = text(
+      cashCloseHtml(
+        { ...close, totals: { ...close.totals, compensationCents: 800 } },
+        shop,
+        80,
+        format,
+      ),
+    );
+    expect(compensated).toContain('Total ventas120,00 € Compensaciones (no son ventas)8,00 €');
+    // Its VAT is in the table: the Z says so.
+    expect(body).not.toContain('El IVA incluye');
+    expect(compensated).toContain('El IVA incluye lo pagado con vales de compensación');
+  });
+
   it('starts from the roll stylesheet the receipts use', () => {
     expect(html).toContain('size: 80mm auto');
     expect(html).toContain("font: bold 12px/1.35 'Courier New'");

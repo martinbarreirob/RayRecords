@@ -413,6 +413,19 @@
  * strip with a small arrow at the side that has more, and the cart is a bottom sheet.
  */
 @media (width <= 767px) {
+  /* The header row belongs to «Buscar producto»: the voucher button keeps only its icon. */
+  .btn.compensation {
+    flex: none;
+    width: var(--touch-target);
+    min-height: var(--touch-target);
+    padding: 0;
+    justify-content: center;
+  }
+
+  .compensation-label {
+    display: none;
+  }
+
   .cart-empty {
     .desk-only {
       display: none;

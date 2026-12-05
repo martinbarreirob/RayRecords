@@ -43,6 +43,7 @@ const TOTALS_PROJECTION = {
   totalCents: 1,
   payment: 1,
   'voucherPaid.amountCents': 1,
+  'voucherPaid.compensation': 1,
   'voucherIssued.amountCents': 1,
   exchangeOf: 1,
   cashClose: 1,
@@ -155,7 +156,11 @@ export const cashRoutes: FastifyPluginAsyncZod = async (app) => {
 
   const openTickets = () =>
     c.tickets
-      .find<TotalsTicketDoc>({ cashClose: { $exists: false } }, { projection: TOTALS_PROJECTION })
+      .find<TotalsTicketDoc>(
+        // A voided ticket never enters a close.
+        { cashClose: { $exists: false }, voidedAt: { $exists: false } },
+        { projection: TOTALS_PROJECTION },
+      )
       .toArray();
   const openMovements = () =>
     c.cashMovements
@@ -279,7 +284,10 @@ export const cashRoutes: FastifyPluginAsyncZod = async (app) => {
       c.cashCloses.find({ createdAt }).sort({ createdAt: 1 }).toArray(),
       withTickets
         ? c.tickets
-            .find<TotalsTicketDoc>({ createdAt }, { projection: TOTALS_PROJECTION })
+            .find<TotalsTicketDoc>(
+              { createdAt, voidedAt: { $exists: false } },
+              { projection: TOTALS_PROJECTION },
+            )
             .sort({ createdAt: 1 })
             .toArray()
         : [],
@@ -417,7 +425,12 @@ export const cashRoutes: FastifyPluginAsyncZod = async (app) => {
       await Promise.all([
         tickets.length &&
           c.tickets.updateMany(
-            { _id: { $in: tickets.map((ticket) => ticket._id) }, cashClose: { $exists: false } },
+            {
+              _id: { $in: tickets.map((ticket) => ticket._id) },
+              cashClose: { $exists: false },
+              // Voided between the reading and the marking: left out, and the totals are redone.
+              voidedAt: { $exists: false },
+            },
             { $set: { cashClose: doc.number } },
           ),
         movements.length &&

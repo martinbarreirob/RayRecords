@@ -20,6 +20,7 @@ import {
   exactTicketNumber,
   ticketNumberLabel,
   todayIn,
+  voidBlock,
   type Ticket,
   type TicketCustomer,
 } from '@rayrecords/shared';
@@ -32,6 +33,7 @@ import { PageHeader } from '../../../core/ui/page-header';
 import { downloadText } from '../../../core/text-export';
 import { Dropdown } from '../../../core/ui/dropdown';
 import { TicketCustomerDialog } from './ticket-customer-dialog';
+import { TicketVoidDialog } from './ticket-void-dialog';
 import {
   ALL_DATES,
   EXPORT_LIMIT,
@@ -55,7 +57,9 @@ import {
   vatBreakdown,
   vatSummary,
   canExchange,
+  countedTickets,
   exchangeDeadline,
+  voidedLabel,
   type DateRange,
   type RangePreset,
   type TicketRow,
@@ -91,6 +95,7 @@ import { RouterLink } from '@angular/router';
     ConfirmDialogModule,
     Dropdown,
     TicketCustomerDialog,
+    TicketVoidDialog,
     ScrollFade,
   ],
   providers: [ConfirmationService],
@@ -256,7 +261,11 @@ import { RouterLink } from '@angular/router';
               </thead>
               <tbody>
                 @for (row of visible(); track row.id) {
-                  <tr [class.selected]="row.id === selected()?.id" (click)="select(row)">
+                  <tr
+                    [class.selected]="row.id === selected()?.id"
+                    [class.voided]="!!row.voidedAt"
+                    (click)="select(row)"
+                  >
                     <td>
                       <button
                         type="button"
@@ -270,6 +279,11 @@ import { RouterLink } from '@angular/router';
                     </td>
                     <td class="c-when">
                       {{ row.when }}
+                      @if (row.voidedAt) {
+                        <span class="badge danger" [title]="'Anulado el ' + voidedLabel(row)">
+                          Anulado
+                        </span>
+                      }
                       @if (row.customer) {
                         <span class="badge" [title]="'Factura a nombre de ' + row.customer.name">
                           Factura
@@ -323,7 +337,9 @@ import { RouterLink } from '@angular/router';
             @if (ticket) {
               <span class="sheet-name">Ticket n.º {{ numberLabel(ticket.number) }}</span>
               <span class="muted">{{ ticket.when }}</span>
-              @if (deadline(); as limit) {
+              @if (ticket.voidedAt) {
+                <span class="badge danger">Anulado</span>
+              } @else if (deadline(); as limit) {
                 <span class="deadline" [class.late]="limit.late">{{ limit.text }}</span>
               }
               @if (ticket.giftCode) {
@@ -346,7 +362,9 @@ import { RouterLink } from '@angular/router';
               <span class="head-title">
                 <h2>Ticket n.º {{ numberLabel(ticket.number) }}</h2>
                 <span class="muted" title="Fecha de expedición">{{ ticket.when }}</span>
-                @if (deadline(); as limit) {
+                @if (ticket.voidedAt) {
+                  <span class="badge danger">Anulado</span>
+                } @else if (deadline(); as limit) {
                   <span class="deadline" [class.late]="limit.late">{{ limit.text }}</span>
                 }
               </span>
@@ -366,59 +384,95 @@ import { RouterLink } from '@angular/router';
     </div>
 
     <ng-template #actions let-ticket>
-      <!-- Printing the ticket is what is asked for most: one wide button, the other copies under it. -->
-      <div class="ticket-actions">
-        <button type="button" class="btn primary" [disabled]="busy()" (click)="printTicket(ticket)">
-          <app-icon name="printer" />
-          Imprimir ticket
-        </button>
-        <div class="more-actions">
+      @if (ticket.voidedAt) {
+        <div class="voided-note" role="status">
+          <app-icon name="alert-circle" />
+          <span class="voided-text">
+            Anulado el {{ voidedLabel(ticket) }}: no cuenta en el cierre de caja ni en los totales.
+          </span>
           <button
             type="button"
-            class="btn"
-            [title]="
-              ticket.giftCode
-                ? 'Copia sin precios con el código ' + ticket.giftCode
-                : 'Crea el código y saca la copia sin precios'
-            "
+            class="btn sm"
+            title="Deshace la anulación: el ticket vuelve a contar en la caja"
             [disabled]="busy()"
-            (click)="giftReceipt(ticket)"
+            (click)="confirmReopen(ticket)"
           >
-            <app-icon name="gift" />
-            Regalo
+            <app-icon name="repeat" />
+            {{ reopenSaving() ? 'Reabriendo…' : 'Reabrir' }}
           </button>
-          <!-- With the invoice data saved it looks filled and carries a pencil: it opens them to see or edit. -->
-          <button
-            type="button"
-            class="btn invoice"
-            [class.filled]="!!ticket.customer"
-            [title]="
-              ticket.customer
-                ? 'Factura a nombre de ' + ticket.customer.name + ': ver o editar los datos'
-                : 'Pide los datos del cliente y saca la copia'
-            "
-            [disabled]="busy()"
-            (click)="customerOpen.set(true)"
-          >
-            <app-icon name="file-invoice" />
-            Factura
-            @if (ticket.customer) {
-              <app-icon class="edit-mark" name="pencil" />
-            }
-          </button>
-          @if (exchangeable(ticket)) {
-            <a
-              class="btn"
-              title="Cambio o devolución: abre Ventas con este ticket"
-              routerLink="/gestion/ventas"
-              [queryParams]="{ cambio: numberLabel(ticket.number) }"
-            >
-              <app-icon name="arrows-exchange" />
-              Cambio
-            </a>
-          }
         </div>
-      </div>
+      } @else {
+        <!-- Printing the ticket is what is asked for most: one wide button, the other copies under it. -->
+        <div class="ticket-actions">
+          <button
+            type="button"
+            class="btn primary"
+            [disabled]="busy()"
+            (click)="printTicket(ticket)"
+          >
+            <app-icon name="printer" />
+            Imprimir ticket
+          </button>
+          <div class="more-actions">
+            <button
+              type="button"
+              class="btn"
+              [title]="
+                ticket.giftCode
+                  ? 'Copia sin precios con el código ' + ticket.giftCode
+                  : 'Crea el código y saca la copia sin precios'
+              "
+              [disabled]="busy()"
+              (click)="giftReceipt(ticket)"
+            >
+              <app-icon name="gift" />
+              Regalo
+            </button>
+            <!-- With the invoice data saved it looks filled and carries a pencil: it opens them to see or edit. -->
+            <button
+              type="button"
+              class="btn invoice"
+              [class.filled]="!!ticket.customer"
+              [title]="
+                ticket.customer
+                  ? 'Factura a nombre de ' + ticket.customer.name + ': ver o editar los datos'
+                  : 'Pide los datos del cliente y saca la copia'
+              "
+              [disabled]="busy()"
+              (click)="customerOpen.set(true)"
+            >
+              <app-icon name="file-invoice" />
+              Factura
+              @if (ticket.customer) {
+                <app-icon class="edit-mark" name="pencil" />
+              }
+            </button>
+            @if (exchangeable(ticket)) {
+              <a
+                class="btn"
+                title="Cambio o devolución: abre Ventas con este ticket"
+                routerLink="/gestion/ventas"
+                [queryParams]="{ cambio: numberLabel(ticket.number) }"
+              >
+                <app-icon name="arrows-exchange" />
+                Cambio
+              </a>
+            }
+            <!-- Voiding: red, so it is never taken for one of the copies; it asks for the number. -->
+            @let blocked = voidBlock(ticket);
+            <button
+              type="button"
+              class="btn void"
+              [title]="blocked ?? 'Anula el ticket: deja de contar en el cierre de caja'"
+              [disabled]="!!blocked || busy()"
+              (click)="openVoid()"
+            >
+              <app-icon name="trash" />
+              Anular
+            </button>
+          </div>
+        </div>
+      }
     </ng-template>
 
     <ng-template #lines let-ticket>
@@ -459,7 +513,12 @@ import { RouterLink } from '@angular/router';
         @if (ticket.voucherPaid; as paid) {
           <section class="inset-card" aria-label="Vale usado">
             <header class="inset-card-head">
-              <strong>Vale {{ paid.code }}</strong>
+              <strong>
+                Vale {{ paid.code }}
+                @if (paid.compensation) {
+                  (compensación)
+                }
+              </strong>
               <span class="inset-card-meta muted">
                 le quedan <span class="num">{{ money(paid.balanceCents) }}</span>
               </span>
@@ -526,7 +585,7 @@ import { RouterLink } from '@angular/router';
                 <app-icon name="lock" />
                 Cierre n.º {{ ticket.cashClose }}
               </span>
-            } @else {
+            } @else if (!ticket.voidedAt) {
               <button
                 type="button"
                 class="btn ghost sm"
@@ -553,6 +612,16 @@ import { RouterLink } from '@angular/router';
       (removed)="saveCustomer(null)"
       (closed)="customerOpen.set(false)"
     />
+    @if (selected(); as ticket) {
+      <app-ticket-void-dialog
+        [open]="voidOpen()"
+        [number]="ticket.number"
+        [saving]="voidSaving()"
+        [error]="voidError()"
+        (confirmed)="voidTicket($event)"
+        (closed)="voidOpen.set(false)"
+      />
+    }
     <p-confirmdialog />
   `,
 })
@@ -574,6 +643,8 @@ export class TicketsPage {
   protected readonly vatSummary = vatSummary;
   protected readonly vatBreakdown = vatBreakdown;
   protected readonly exchangeable = canExchange;
+  protected readonly voidBlock = voidBlock;
+  protected readonly voidedLabel = (ticket: Pick<Ticket, 'voidedAt'>) => voidedLabel(ticket);
   protected readonly numberLabel = ticketNumberLabel;
   protected readonly limit = TICKETS_LIMIT;
   protected readonly invoiceChoices = INVOICE_CHOICES;
@@ -584,6 +655,11 @@ export class TicketsPage {
   protected readonly giftSaving = signal(false);
   protected readonly paymentSaving = signal(false);
   protected readonly customerError = signal('');
+  protected readonly voidOpen = signal(false);
+  protected readonly voidSaving = signal(false);
+  protected readonly voidError = signal('');
+  protected readonly reopenSaving = signal(false);
+  private readonly confirmation = inject(ConfirmationService);
   protected readonly ghostRows = [92, 84, 96, 78, 88, 82];
 
   private readonly tickets = signal<Ticket[]>([]);
@@ -652,7 +728,12 @@ export class TicketsPage {
 
   /** A save is on its way: printing now would print the ticket as it was. */
   protected readonly busy = computed(
-    () => this.giftSaving() || this.customerSaving() || this.paymentSaving(),
+    () =>
+      this.giftSaving() ||
+      this.customerSaving() ||
+      this.paymentSaving() ||
+      this.voidSaving() ||
+      this.reopenSaving(),
   );
 
   /** Phone only: the chosen ticket rises from the bottom edge as a sheet. */
@@ -803,7 +884,8 @@ export class TicketsPage {
         next: (tickets) => {
           this.exporting.set(false);
           // Oldest first: the order of the numbers, the way a ledger reads.
-          const chosen = filterTickets(tickets, this.query()).reverse();
+          // A voided ticket counts for nothing, as in the cash close.
+          const chosen = countedTickets(filterTickets(tickets, this.query())).reverse();
           const csv = kind === 'tickets' ? ticketsToCsv(chosen) : ticketLinesToCsv(chosen);
           // The mark at the start makes spreadsheets read the accents right.
           downloadText(ticketsFileName(kind, range, this.today), `\uFEFF${csv}`, 'text/csv');
@@ -886,6 +968,63 @@ export class TicketsPage {
       },
       error: (error: unknown) => {
         this.paymentSaving.set(false);
+        this.error.set(apiErrorMessage(error));
+      },
+    });
+  }
+
+  protected openVoid(): void {
+    this.voidError.set('');
+    this.voidOpen.set(true);
+  }
+
+  /**
+   * Voids the chosen ticket once its number was typed again: it stays in the list, marked, and
+   * no longer counts in the cash close.
+   */
+  protected voidTicket(number: number): void {
+    const ticket = this.selected();
+    if (!ticket || ticket.number !== number || this.voidSaving()) return;
+    this.voidSaving.set(true);
+    this.voidError.set('');
+    this.api.voidTicket(ticket.id, { number }).subscribe({
+      next: (saved) => {
+        this.voidSaving.set(false);
+        this.voidOpen.set(false);
+        this.pickedId.set(saved.id);
+        this.replace(saved);
+      },
+      error: (error: unknown) => {
+        this.voidSaving.set(false);
+        this.voidError.set(apiErrorMessage(error));
+      },
+    });
+  }
+
+  /** Asks before undoing a void: the units leave the stock again and the ticket counts again. */
+  protected confirmReopen(ticket: Ticket): void {
+    this.confirmation.confirm({
+      header: 'Reabrir ticket',
+      message: `¿Reabrir el ticket n.º ${ticketNumberLabel(ticket.number)}? Volverá a contar en el próximo cierre de caja y sus unidades saldrán otra vez del stock.`,
+      acceptLabel: 'Reabrir',
+      rejectLabel: 'Cancelar',
+      rejectButtonProps: { severity: 'secondary', outlined: true },
+      accept: () => this.reopen(ticket),
+    });
+  }
+
+  protected reopen(ticket: Ticket): void {
+    if (this.reopenSaving() || !ticket.voidedAt) return;
+    this.reopenSaving.set(true);
+    this.error.set('');
+    this.api.reopenTicket(ticket.id).subscribe({
+      next: (saved) => {
+        this.reopenSaving.set(false);
+        this.pickedId.set(saved.id);
+        this.replace(saved);
+      },
+      error: (error: unknown) => {
+        this.reopenSaving.set(false);
         this.error.set(apiErrorMessage(error));
       },
     });

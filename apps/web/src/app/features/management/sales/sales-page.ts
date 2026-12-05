@@ -22,12 +22,14 @@ import {
   type ProductSales,
   type StockCategory,
   type Ticket,
+  type CreateCompensationVoucher,
   type TicketCustomer,
 } from '@rayrecords/shared';
 import { TicketCustomerDialog } from '../tickets/ticket-customer-dialog';
 import { BusinessStore } from '../../../core/business/business.store';
 import { GiftDialog } from './gift-dialog';
 import { PaymentDialog, type PaymentChoice } from './payment-dialog';
+import { CompensationVoucherDialog } from './compensation-voucher-dialog';
 import { RedeemDialog } from './redeem-dialog';
 import {
   exchangeBalance,
@@ -107,6 +109,7 @@ function clamp(value: number, min: number, max: number): number {
     RedeemDialog,
     GiftDialog,
     PaymentDialog,
+    CompensationVoucherDialog,
   ],
   host: {
     class: 'page',
@@ -122,7 +125,17 @@ function clamp(value: number, min: number, max: number): number {
       [hideEyebrowOnMobile]="true"
       [stretchActions]="true"
     >
-      <app-add-button label="Nueva venta" [fillOnMobile]="true" (pressed)="newSale()" />
+      <button
+        type="button"
+        class="btn compensation"
+        aria-label="Vale de compensación"
+        title="Un vale para el cliente sin cobrar nada"
+        (click)="openCompensation()"
+      >
+        <app-icon name="gift" />
+        <span class="compensation-label">Vale de compensación</span>
+      </button>
+      <app-add-button label="Buscar producto" [fillOnMobile]="true" (pressed)="newSale()" />
     </app-page-header>
 
     @if (error(); as message) {
@@ -142,19 +155,25 @@ function clamp(value: number, min: number, max: number): number {
           @if (printed(); as last) {
             <div class="printed-toast">
               <app-icon name="check" class="toast-icon" />
-              <span class="toast-text">
-                Ticket n.º {{ numberLabel(last.number) }} impreso · {{ money(last.totalCents) }}
-                @if (last.voucherCode) {
-                  · vale {{ last.voucherCode }}
-                }
-              </span>
-              <a
-                class="see-ticket"
-                routerLink="/gestion/tickets"
-                [queryParams]="{ ticket: last.id }"
-              >
-                Ver ticket
-              </a>
+              @if (last.kind === 'ticket') {
+                <span class="toast-text">
+                  Ticket n.º {{ numberLabel(last.number) }} impreso · {{ money(last.totalCents) }}
+                  @if (last.voucherCode) {
+                    · vale {{ last.voucherCode }}
+                  }
+                </span>
+                <a
+                  class="see-ticket"
+                  routerLink="/gestion/tickets"
+                  [queryParams]="{ ticket: last.id }"
+                >
+                  Ver ticket
+                </a>
+              } @else {
+                <span class="toast-text">
+                  Vale {{ last.code }} de {{ money(last.amountCents) }} creado
+                </span>
+              }
               <button
                 type="button"
                 class="toast-close"
@@ -711,6 +730,14 @@ function clamp(value: number, min: number, max: number): number {
       (removed)="setCustomer(null)"
       (closed)="customerOpen.set(false)"
     />
+
+    <app-compensation-voucher-dialog
+      [open]="compensationOpen()"
+      [saving]="compensationSaving()"
+      [error]="compensationError()"
+      (confirmed)="createCompensation($event)"
+      (closed)="compensationOpen.set(false)"
+    />
   `,
 })
 export class SalesPage {
@@ -768,14 +795,18 @@ export class SalesPage {
   /**
    * The last ticket printed, shown as a floating notice for `PRINTED_NOTICE_MS`, until it is
    * closed or something else is sold. `totalCents` is what the till took; `voucherCode` the
-   * voucher an exchange left, if any.
+   * voucher an exchange left, if any. A compensation voucher printed on its own gets the same
+   * notice, with its code and amount.
    */
-  protected readonly printed = signal<{
-    id: string;
-    number: number;
-    totalCents: number;
-    voucherCode?: string;
-  } | null>(null);
+  protected readonly printed = signal<
+    | { kind: 'ticket'; id: string; number: number; totalCents: number; voucherCode?: string }
+    | { kind: 'voucher'; code: string; amountCents: number }
+    | null
+  >(null);
+  /** The dialog that makes a compensation voucher, and how its creation is going. */
+  protected readonly compensationOpen = signal(false);
+  protected readonly compensationSaving = signal(false);
+  protected readonly compensationError = signal('');
   /** The pointer or the focus is on that notice: it does not go away meanwhile. */
   protected readonly toastHeld = signal(false);
 
@@ -866,6 +897,8 @@ export class SalesPage {
 
   constructor() {
     this.load();
+    // What is printed here (receipts, compensation vouchers) carries the shop's data.
+    this.business.load();
     // A ticket sent from Tickets opens the exchange with it looked up; the address forgets it, so a
     // reload or a later visit starts with an empty till.
     effect(() => {
@@ -988,6 +1021,30 @@ export class SalesPage {
     this.dropTicket();
     this.voucher.set(null);
     this.stockSearch.show();
+  }
+
+  protected openCompensation(): void {
+    this.compensationError.set('');
+    this.compensationOpen.set(true);
+  }
+
+  /** Creates a compensation voucher and prints it on its own; an error stays in its dialog. */
+  protected createCompensation(input: CreateCompensationVoucher): void {
+    if (this.compensationSaving()) return;
+    this.compensationSaving.set(true);
+    this.compensationError.set('');
+    this.api.createCompensationVoucher(input).subscribe({
+      next: (voucher) => {
+        this.compensationSaving.set(false);
+        this.compensationOpen.set(false);
+        this.printer.printVoucher(voucher);
+        this.printed.set({ kind: 'voucher', code: voucher.code, amountCents: voucher.amountCents });
+      },
+      error: (error: unknown) => {
+        this.compensationSaving.set(false);
+        this.compensationError.set(apiErrorMessage(error));
+      },
+    });
   }
 
   /** Closes the notice from its X; the focus goes to the chosen category, not to the page. */
@@ -1275,6 +1332,7 @@ export class SalesPage {
           this.closeSheet();
           this.printer.print(ticket);
           this.printed.set({
+            kind: 'ticket',
             id: ticket.id,
             number: ticket.number,
             totalCents: ticketDueCents(ticket),

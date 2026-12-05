@@ -144,10 +144,21 @@ describe('RedeemDialog', () => {
     await search(fixture, 'vl-4m8t2q');
     expect(api.voucher).toHaveBeenCalledWith('VL-4M8T2Q');
     expect(doc().querySelector('.preview')?.textContent).toContain('Vale VL-4M8T2Q');
+    expect(doc().querySelector('.preview')?.textContent).toContain('cambio n.º 000040');
     find(fixture, 'Usar vale')!.click();
     expect(vouchers).toEqual([
       expect.objectContaining({ code: 'VL-4M8T2Q', balanceCents: 1200, acceptExpired: false }),
     ]);
+  });
+
+  it('says a compensation voucher came from no exchange', async () => {
+    const { fixture } = setup({
+      voucher: { ...voucher(1200, 30), issuedBy: null, compensation: { reason: '' } },
+    });
+    await search(fixture, 'VL-4M8T2Q');
+    const preview = doc().querySelector('.preview')?.textContent ?? '';
+    expect(preview).toContain('Compensación');
+    expect(preview).not.toContain('cambio n.º');
   });
 
   it('takes an expired voucher only as the cashier says so', async () => {

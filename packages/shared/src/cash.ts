@@ -27,6 +27,9 @@ export const DENOMINATIONS_CENTS = [
 /** Notes from 5 €; the rest are coins. */
 export const SMALLEST_NOTE_CENTS = 500;
 
+/** The most a compensation voucher can be issued for: a typo guard, not a business rule. */
+export const MAX_COMPENSATION_CENTS = 1_000_00;
+
 /** The most of one note or coin a close accepts: a typo guard, not a business rule. */
 export const MAX_DENOMINATION_COUNT = 100_000;
 
@@ -109,6 +112,11 @@ export interface CashTotals {
   cardCents: number;
   /** Paid with vouchers: not money, but part of what was sold. */
   voucherPaidCents: number;
+  /**
+   * Paid with compensation vouchers: goods given away, neither money nor a sale, so outside
+   * `voucherPaidCents` and the total sold. Missing (read as 0) on closes made before it existed.
+   */
+  compensationCents?: number;
   /** Exchanges: how many and what was given back. */
   exchanges: number;
   returnedCents: number;
@@ -129,7 +137,7 @@ export interface TicketForTotals {
   returns?: readonly TotalsLine[];
   totalCents: number;
   payment?: PaymentMethod;
-  voucherPaid?: { amountCents: number };
+  voucherPaid?: { amountCents: number; compensation?: true };
   voucherIssued?: { amountCents: number };
   exchangeOf?: unknown;
   createdAt: string;
@@ -151,6 +159,7 @@ export function cashTotals(tickets: readonly TicketForTotals[]): CashTotals {
     cashCents: 0,
     cardCents: 0,
     voucherPaidCents: 0,
+    compensationCents: 0,
     exchanges: 0,
     returnedCents: 0,
     vouchersIssued: 0,
@@ -159,7 +168,9 @@ export function cashTotals(tickets: readonly TicketForTotals[]): CashTotals {
   };
   for (const ticket of sorted) {
     totals.totalCents += ticket.totalCents;
-    totals.voucherPaidCents += ticket.voucherPaid?.amountCents ?? 0;
+    const voucherCents = ticket.voucherPaid?.amountCents ?? 0;
+    if (ticket.voucherPaid?.compensation) totals.compensationCents! += voucherCents;
+    else totals.voucherPaidCents += voucherCents;
     const due = ticketDueCents(ticket);
     if (ticketPayment(ticket) === 'card') totals.cardCents += due;
     else totals.cashCents += due;

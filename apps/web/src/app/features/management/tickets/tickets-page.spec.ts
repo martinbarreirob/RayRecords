@@ -118,6 +118,55 @@ describe('TicketsPage', () => {
     expect(row?.querySelector('button')).toBeNull();
   });
 
+  /** The red «Anular» button next to the copies. */
+  const voidOption = (fixture: ComponentFixture<TicketsPage>) =>
+    action(fixture, 'Anular') as HTMLButtonElement;
+
+  it('voids a ticket from «Anular» and keeps it listed, marked and out of the total', () => {
+    const voided = { ...tickets[0]!, voidedAt: '2026-11-18T12:00:00.000Z' };
+    const { fixture, api } = setup();
+    const voidTicket = vi.fn(() => of(voided));
+    (api as unknown as Record<string, unknown>)['voidTicket'] = voidTicket;
+    const option = voidOption(fixture);
+    expect(option.disabled).toBe(false);
+    option.click();
+    fixture.detectChanges();
+    expect(document.body.textContent).toContain('Escribe el número del ticket');
+
+    (fixture.componentInstance as unknown as { voidTicket(n: number): void }).voidTicket(3);
+    fixture.detectChanges();
+    expect(voidTicket).toHaveBeenCalledWith(tickets[0]!.id, { number: 3 });
+    expect(el(fixture).querySelector('tr.voided')?.textContent).toContain('Anulado');
+    expect(el(fixture).querySelector('.voided-note')?.textContent).toContain('no cuenta');
+    expect(el(fixture).querySelector('.ticket-actions')).toBeNull();
+    // 510 + 500 left: the voided 700 no longer counts.
+    expect(el(fixture).querySelector('.summary')?.textContent).toContain('10,10');
+  });
+
+  it('reopens a voided ticket, which counts again', () => {
+    const voided = { ...tickets[0]!, voidedAt: '2026-11-18T12:00:00.000Z' };
+    const { fixture, api } = setup(() => of([voided, ...tickets.slice(1)]));
+    const reopenTicket = vi.fn(() => of(tickets[0]!));
+    (api as unknown as Record<string, unknown>)['reopenTicket'] = reopenTicket;
+    const button = el(fixture).querySelector<HTMLButtonElement>('.voided-note button')!;
+    expect(button.textContent).toContain('Reabrir');
+    expect(el(fixture).querySelector('.summary')?.textContent).toContain('10,10');
+
+    (fixture.componentInstance as unknown as { reopen(t: unknown): void }).reopen(voided);
+    fixture.detectChanges();
+    expect(reopenTicket).toHaveBeenCalledWith(voided.id);
+    expect(el(fixture).querySelector('tr.voided')).toBeNull();
+    expect(el(fixture).querySelector('.ticket-actions')).not.toBeNull();
+    expect(el(fixture).querySelector('.summary')?.textContent).toContain('17,10');
+  });
+
+  it('does not let a ticket already in a cash close be voided, and says why', () => {
+    const closed = { ...tickets[0]!, cashClose: 4 };
+    const { fixture } = setup(() => of([closed, ...tickets.slice(1)]));
+    expect(voidOption(fixture).disabled).toBe(true);
+    expect(voidOption(fixture).title).toContain('cierre de caja n.º 4');
+  });
+
   it('makes the gift receipt once and prints it again with the same code afterwards', () => {
     const gift = { ...tickets[0]!, giftCode: 'RG-7K3Q9X' };
     const { fixture, api, printer } = setup();

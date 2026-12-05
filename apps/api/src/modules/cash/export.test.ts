@@ -61,6 +61,7 @@ describe('cash exports', () => {
       500,
       3000,
       0,
+      0,
       450,
       15000,
       15550,
@@ -71,8 +72,22 @@ describe('cash exports', () => {
       '',
     ]);
     expect(table.footer[0]!.slice(0, 4)).toEqual(['Total', '2 cierres', null, 4]);
-    expect(table.footer[0]![13]).toBe(-50);
+    expect(table.footer[0]![14]).toBe(-50);
     expect(closesTable([], TZ).footer).toEqual([]);
+  });
+
+  it('gives the compensations of each close apart, outside the total', () => {
+    const base = close(42);
+    const table = closesTable(
+      [base, close(43, { totals: { ...base.totals, compensationCents: 800 } })],
+      TZ,
+    );
+    const column = table.columns.findIndex((c) => c.label === 'Compensaciones');
+    const total = table.columns.findIndex((c) => c.label === 'Total');
+    // A close made before compensations existed reads as 0.
+    expect(table.rows.map((row) => row[column])).toEqual([0, 800]);
+    expect(table.rows[1]![total]).toBe(3000);
+    expect(table.footer[0]![column]).toBe(800);
   });
 
   it('formats only the first rows of a preview, with the count and totals of all', () => {
@@ -116,10 +131,32 @@ describe('cash exports', () => {
     ];
     const table = ticketsTable(tickets, cashTotals(tickets), TZ);
     expect(table.rows).toEqual([
-      ['000001', '03/11/2026', '11:00', null, 'Efectivo', 500, 1000, 210, 1210],
-      ['000002', '03/11/2026', '13:00', 38, 'Tarjeta', 0, 1000, 210, 1210],
+      ['000001', '03/11/2026', '11:00', null, 'Efectivo', 500, 0, 1000, 210, 1210],
+      ['000002', '03/11/2026', '13:00', 38, 'Tarjeta', 0, 0, 1000, 210, 1210],
     ]);
-    expect(table.footer).toEqual([['Total', '2 tickets', null, null, null, 500, 2000, 420, 2420]]);
+    expect(table.footer).toEqual([
+      ['Total', '2 tickets', null, null, null, 500, 0, 2000, 420, 2420],
+    ]);
+  });
+
+  it('gives what a compensation voucher paid in its own column, not as a voucher', () => {
+    const tickets = [
+      ticket(1, '2026-11-03T10:00:00.000Z', {
+        voucherPaid: { code: 'VL1', amountCents: 300, balanceCents: 0, compensation: true },
+      }),
+      ticket(2, '2026-11-03T12:00:00.000Z', {
+        voucherPaid: { code: 'VL2', amountCents: 200, balanceCents: 0 },
+      }),
+    ];
+    const totals = cashTotals(tickets);
+    const table = ticketsTable(tickets, totals, TZ);
+    expect(table.rows.map((row) => row.slice(5, 7))).toEqual([
+      [0, 300],
+      [200, 0],
+    ]);
+    expect(table.footer[0]!.slice(5, 7)).toEqual([200, 300]);
+    // Compensations are not sales.
+    expect(exportStats({ closes: [], totals }).totalCents).toBe(2420 - 300);
   });
 
   it('gives the figures of the period', () => {

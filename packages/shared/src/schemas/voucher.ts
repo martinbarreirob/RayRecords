@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { MAX_COMPENSATION_CENTS } from '../cash';
 import { Cents, IsoDateTime, ObjectIdString } from './common';
 
 /**
@@ -16,8 +17,13 @@ export const VoucherSchema = z.object({
   balanceCents: Cents.nonnegative(),
   /** The last instant it is accepted; `null` when the shop sets no limit. */
   expiresAt: IsoDateTime.nullable(),
-  /** The exchange ticket that issued it. */
-  issuedBy: z.object({ ticketId: ObjectIdString, number: z.number().int().positive() }),
+  /** The exchange ticket that issued it; `null` for a compensation voucher, made by hand. */
+  issuedBy: z.object({ ticketId: ObjectIdString, number: z.number().int().positive() }).nullable(),
+  /**
+   * Only on a compensation voucher: given to a customer with nothing paid for it (an apology, a
+   * courtesy). What it pays for is not a sale: the cash close counts it apart, as compensations.
+   */
+  compensation: z.object({ reason: z.string() }).optional(),
   /** Each sale it paid for, oldest first. */
   redemptions: z.array(
     z.object({
@@ -30,3 +36,10 @@ export const VoucherSchema = z.object({
   createdAt: IsoDateTime,
 });
 export type Voucher = z.infer<typeof VoucherSchema>;
+
+/** A compensation voucher: its amount and, optionally, why it was given. */
+export const CreateCompensationVoucherSchema = z.object({
+  amountCents: Cents.positive().max(MAX_COMPENSATION_CENTS),
+  reason: z.string().trim().max(200).optional(),
+});
+export type CreateCompensationVoucher = z.infer<typeof CreateCompensationVoucherSchema>;

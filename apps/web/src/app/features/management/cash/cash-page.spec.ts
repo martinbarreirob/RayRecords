@@ -149,6 +149,27 @@ describe('CashPage', () => {
     expect(today).toMatch(/Total ventas\s*90,00\s€/);
     expect(today).toMatch(/Fondo\s*50,00\s€/);
     expect(today).toMatch(/Debería haber en caja\s*80,00\s€/);
+    expect(today).not.toContain('Compensaciones');
+  });
+
+  it('shows the compensations apart, outside the total sold', () => {
+    const { fixture } = setup({
+      currentCash: vi.fn(() => of({ ...current, totals: { ...totals, compensationCents: 800 } })),
+    });
+    const today = el(fixture).querySelector('app-cash-today-card')!;
+    const aside = today.querySelector('.aside');
+    expect(text(aside)).toMatch(/Compensaciones \(no son ventas\)\s*8,00\s€/);
+    expect(aside?.getAttribute('title')).toBe('Pagado con vales de compensación: no es venta');
+    expect(text(today)).toMatch(/Total ventas\s*90,00\s€/);
+  });
+
+  it('adds the compensations of a close to what its detail lists', async () => {
+    const { fixture } = setup({
+      cashCloses: vi.fn(() => of([close(2, { totals: { ...totals, compensationCents: 800 } })])),
+    });
+    const table = el(fixture).querySelector('app-cash-closes-table')!;
+    await press(fixture, table.querySelector('tbody tr.close-row')!, '#2');
+    expect(text(table.querySelector('.detail .acts'))).toMatch(/Compensaciones\s8,00\s€/);
   });
 
   it('says so when nothing was sold since the last close', () => {
@@ -236,7 +257,7 @@ describe('CashPage', () => {
     expect(printer.printCashClose).toHaveBeenCalledWith(expect.objectContaining({ number: 3 }));
     expect(api.currentCash).toHaveBeenCalledTimes(2);
     expect(api.cashCloses).toHaveBeenCalledTimes(1);
-    const numbers = [...el(fixture).querySelectorAll('tbody tr.row td:first-child')];
+    const numbers = [...el(fixture).querySelectorAll('tbody tr.close-row td:first-child')];
     expect(numbers.map((cell) => text(cell))).toEqual(['#3', '#2', '#1']);
     expect(JSON.parse(localStorage.getItem('rayrecords.cashCount')!)).toMatchObject({ counts: {} });
     expect(text(el(fixture).querySelector('.alert.success'))).toContain('Cierre n.º 3 hecho');
@@ -288,7 +309,7 @@ describe('CashPage', () => {
   it('lists the closes made, opens one and prints its Z again', async () => {
     const { fixture, printer } = setup();
     const table = el(fixture).querySelector('app-cash-closes-table')!;
-    const rows = [...table.querySelectorAll('tbody tr.row')];
+    const rows = [...table.querySelectorAll('tbody tr.close-row')];
     expect(rows.map((row) => text(row.querySelector('td')))).toEqual(['#2', '#1']);
     expect(text(rows[0])).toMatch(/Falta\s*30,00\s€/);
     await press(fixture, rows[1]!, '#1');
@@ -305,7 +326,7 @@ describe('CashPage', () => {
     const { fixture } = setup({ cashCloses });
     await press(fixture, el(fixture), 'Ver más');
     expect(cashCloses).toHaveBeenLastCalledWith({ limit: 20, before: 11 });
-    expect(el(fixture).querySelectorAll('tbody tr.row').length).toBe(21);
+    expect(el(fixture).querySelectorAll('tbody tr.close-row').length).toBe(21);
     expect(button(el(fixture), 'Ver más')).toBeUndefined();
   });
 

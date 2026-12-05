@@ -79,8 +79,14 @@ export function filterTickets<T extends Ticket>(tickets: readonly T[], query: st
   );
 }
 
+/** What the tickets add up to; a voided one counts for nothing. */
 export function ticketsTotal(tickets: readonly Ticket[]): number {
-  return tickets.reduce((sum, ticket) => sum + ticket.totalCents, 0);
+  return tickets.reduce((sum, ticket) => sum + (ticket.voidedAt ? 0 : ticket.totalCents), 0);
+}
+
+/** The tickets that count: the exports leave the voided ones out, as the cash close does. */
+export function countedTickets<T extends Ticket>(tickets: readonly T[]): T[] {
+  return tickets.filter((ticket) => !ticket.voidedAt);
 }
 
 /** Days to show, both included, as `YYYY-MM-DD`; an empty end has no limit on that side. */
@@ -310,6 +316,11 @@ export function exchangeDeadline(
 }
 
 /** Something of the ticket can still be given back: the exchange in Ventas has work to do. */
-export function canExchange(ticket: Pick<Ticket, 'lines'>): boolean {
-  return ticket.lines.some((line) => unitsLeft(line) > 0);
+export function canExchange(ticket: Pick<Ticket, 'lines' | 'voidedAt'>): boolean {
+  return !ticket.voidedAt && ticket.lines.some((line) => unitsLeft(line) > 0);
+}
+
+/** "18 nov 2026, 10:32": when a voided ticket was voided. */
+export function voidedLabel(ticket: Pick<Ticket, 'voidedAt'>, timeZone?: string): string {
+  return ticket.voidedAt ? formatTicketDate(ticket.voidedAt, timeZone) : '';
 }

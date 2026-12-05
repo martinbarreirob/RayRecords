@@ -43,7 +43,8 @@ import {
       white-space: nowrap;
     }
 
-    tr.row {
+    /* Not «row»: that global utility is a flex box and would break the table row apart. */
+    tr.close-row {
       cursor: pointer;
     }
 
@@ -68,7 +69,7 @@ import {
       }
     }
 
-    tr.row.is-open {
+    tr.close-row.is-open {
       td {
         border-bottom-color: transparent;
         background: var(--row-hover);
@@ -80,7 +81,7 @@ import {
     }
 
     /* The close just made, until it is opened. */
-    tr.row.fresh td {
+    tr.close-row.fresh td {
       background: var(--success-soft);
     }
 
@@ -174,7 +175,7 @@ import {
                 @let close = row.close;
                 @let isOpen = openNumber() === close.number;
                 <tr
-                  class="row"
+                  class="close-row"
                   [class.is-open]="isOpen"
                   [class.fresh]="fresh() === close.number && !isOpen"
                   (click)="toggle(close.number)"
@@ -307,11 +308,17 @@ function closeRow(close: CashClose) {
   };
 }
 
-/** What the four figures leave out: the vouchers and the cash moved by hand, when there were any. */
+/**
+ * What the four figures leave out: the vouchers, the compensations (not sales) and the cash moved
+ * by hand, when there were any.
+ */
 function closeExtras(close: CashClose): string {
   const parts: string[] = [];
   if (close.totals.voucherPaidCents) {
     parts.push(`Vales y regalo ${formatCents(close.totals.voucherPaidCents)}`);
+  }
+  if (close.totals.compensationCents) {
+    parts.push(`Compensaciones ${formatCents(close.totals.compensationCents)}`);
   }
   if (close.movements.count) {
     parts.push(`Entradas y salidas ${formatSignedCents(movementsNetCents(close.movements))}`);

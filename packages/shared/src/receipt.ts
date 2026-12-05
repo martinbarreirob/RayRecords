@@ -182,6 +182,24 @@ export function unitsLeft(line: Pick<TicketLine, 'quantity' | 'returnedQuantity'
   return Math.max(0, line.quantity - (line.returnedQuantity ?? 0));
 }
 
+/**
+ * Why a ticket cannot be voided, or `null` when it can: one already voided, one a cash close took
+ * in (the close printed it), an exchange ticket, or one with units given back in an exchange.
+ */
+export function voidBlock(
+  ticket: Pick<Ticket, 'voidedAt' | 'cashClose' | 'exchangeOf' | 'lines'>,
+): string | null {
+  if (ticket.voidedAt) return 'El ticket ya está anulado';
+  if (ticket.cashClose !== undefined) {
+    return `El ticket está en el cierre de caja n.º ${ticket.cashClose}: ya no se puede anular`;
+  }
+  if (ticket.exchangeOf) return 'Un ticket de cambio no se puede anular';
+  if (ticket.lines.some((line) => (line.returnedQuantity ?? 0) > 0)) {
+    return 'Ya se devolvió parte de este ticket en un cambio: no se puede anular';
+  }
+  return null;
+}
+
 /** Whether a voucher can pay: it has balance left and, unless the cashier accepts it, is in date. */
 export function voucherState(
   voucher: { balanceCents: number; expiresAt: string | Date | null },

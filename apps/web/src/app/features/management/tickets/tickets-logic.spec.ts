@@ -15,6 +15,7 @@ import {
   toTicketRows,
   unitsLabel,
   canExchange,
+  countedTickets,
   exchangeDeadline,
   vatBreakdown,
   vatSummary,
@@ -136,6 +137,14 @@ describe('totals and labels', () => {
     expect(ticketsTotal([])).toBe(0);
   });
 
+  it('counts nothing of a voided ticket, and the exports leave it out', () => {
+    const voidedAt = '2026-11-18T12:00:00.000Z';
+    const [first, ...rest] = tickets;
+    const mixed = [{ ...first!, voidedAt }, ...rest];
+    expect(ticketsTotal(mixed)).toBe(ticketsTotal(tickets) - first!.totalCents);
+    expect(countedTickets(mixed)).toEqual(rest);
+  });
+
   it('says unit or units', () => {
     expect(unitsLabel(1)).toBe('1 unidad');
     expect(unitsLabel(4)).toBe('4 unidades');
@@ -255,5 +264,6 @@ describe('export', () => {
     expect(canExchange({ lines: [line] })).toBe(true);
     expect(canExchange({ lines: [{ ...line, returnedQuantity: 1 }] })).toBe(true);
     expect(canExchange({ lines: [{ ...line, returnedQuantity: 2 }] })).toBe(false);
+    expect(canExchange({ lines: [line], voidedAt: '2026-11-18T12:00:00.000Z' })).toBe(false);
   });
 });
