@@ -3,7 +3,7 @@ import {
   cashTotals,
   csvDate,
   salesCents,
-  ticketNumberLabel,
+  documentNumberLabel,
   ticketPayment,
   ticketVatRows,
   type CashClose,
@@ -204,7 +204,7 @@ export function ticketsTable(
       const voucherCents = ticket.voucherPaid?.amountCents ?? 0;
       const compensation = !!ticket.voucherPaid?.compensation;
       return [
-        ticketNumberLabel(ticket.number),
+        documentNumberLabel(ticket),
         ...csvDate(ticket.createdAt, timeZone),
         ticket.cashClose ?? null,
         PAYMENT_LABELS[ticketPayment(ticket)],
