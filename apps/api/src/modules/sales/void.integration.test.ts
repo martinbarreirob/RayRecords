@@ -29,7 +29,7 @@ describe.skipIf(!h)('voided tickets (integration)', () => {
     (await call('POST', '/tickets', { lines: [{ productId, quantity }], ...body })).body as Ticket;
 
   const voidTicket = (ticket: Ticket, number = ticket.number) =>
-    call('POST', `/tickets/${ticket.id}/void`, { number });
+    call('POST', `/tickets/${ticket.id}/void`, { number, reason: 'test' });
 
   it('asks for the ticket number again and refuses another one', async () => {
     const disc = await create('Anular disco', 10, 1000);
@@ -102,7 +102,7 @@ describe.skipIf(!h)('voided tickets (integration)', () => {
     expect((await voidTicket(original)).status).toBe(409);
   });
 
-  it('refuses a ticket a cash close already took in, and the close leaves voided ones out', async () => {
+  it('leaves voided tickets out of a close, and voids one the close took in, keeping its number', async () => {
     const cup = await create('Anular taza', 10, 500);
     const voided = await sell(cup.id, 1);
     await voidTicket(voided);
@@ -119,7 +119,9 @@ describe.skipIf(!h)('voided tickets (integration)', () => {
 
     const [stored] = (await call('GET', `/tickets?number=${voided.number}`)).body as Ticket[];
     expect(stored?.cashClose).toBeUndefined();
-    expect((await voidTicket(closed)).status).toBe(409);
+    const res = await voidTicket(closed);
+    expect(res.status).toBe(200);
+    expect((res.body as Ticket).cashClose).toBe(close.number);
   });
 
   const reopen = (ticket: Ticket) => call('POST', `/tickets/${ticket.id}/reopen`);

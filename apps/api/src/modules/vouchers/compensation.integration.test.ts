@@ -63,4 +63,15 @@ describe.skipIf(!h)('compensation vouchers (integration)', () => {
     expect(after.totals.cardCents).toBe(before.totals.cardCents + 1500);
     expect(after.expectedCents).toBe(before.expectedCents);
   });
+
+  it('lists the vouchers newest first, by kind', async () => {
+    const all = (await call('GET', '/vouchers')).body as Voucher[];
+    expect(all.length).toBeGreaterThanOrEqual(2);
+    const times = all.map((v) => v.createdAt);
+    expect([...times].sort().reverse()).toEqual(times);
+
+    const compensation = (await call('GET', '/vouchers?kind=compensation')).body as Voucher[];
+    expect(compensation.length).toBe(all.length);
+    expect(compensation.every((v) => v.compensation)).toBe(true);
+  });
 });

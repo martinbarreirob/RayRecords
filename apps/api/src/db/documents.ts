@@ -3,6 +3,7 @@ import type {
   Account,
   CalendarEvent,
   CashClose,
+  CashCloseRevision,
   CashMovement,
   CashTotals,
   CategorizationRule,
@@ -26,6 +27,7 @@ import type {
   Ticket,
   TicketLine,
   TicketReturn,
+  TicketSeries,
   Transaction,
 } from '@rayrecords/shared';
 
@@ -136,22 +138,44 @@ export type PurchaseDoc = Omit<
   createdAt: Date;
 };
 
-/** A sale. `number` is consecutive and unique; the lines copy the name and price of the moment. */
+/**
+ * A sale, or a rectifying invoice (`series: 'R'`). `number` is consecutive and unique within its
+ * series; the lines copy the name and price of the moment.
+ */
 export type TicketDoc = Omit<
   Ticket,
-  'id' | 'lines' | 'returns' | 'exchangeOf' | 'voucherIssued' | 'voidedAt' | 'createdAt'
+  | 'id'
+  | 'lines'
+  | 'returns'
+  | 'exchangeOf'
+  | 'voucherIssued'
+  | 'voidedAt'
+  | 'rectifies'
+  | 'rectifiedBy'
+  | 'createdAt'
 > & {
   _id: ObjectId;
   lines: (Omit<TicketLine, 'productId'> & { productId: ObjectId })[];
   /** Only on exchange tickets: what was given back. */
   returns?: (Omit<TicketReturn, 'productId'> & { productId: ObjectId })[];
-  exchangeOf?: { ticketId: ObjectId; number: number };
+  exchangeOf?: TicketRefDoc;
   /** Only on an exchange that left something in the customer's favour. */
   voucherIssued?: { code: string; amountCents: number; expiresAt: Date | null };
   /** Only on a voided ticket: when it was voided. */
   voidedAt?: Date;
+  /** Only on a rectifying invoice (series R): the ticket it corrects, with its issue date. */
+  rectifies?: TicketRefDoc & { createdAt: Date };
+  /** Only on a rectified ticket: its rectifying invoices, oldest first. */
+  rectifiedBy?: TicketRefDoc[];
   createdAt: Date;
 };
+
+/** Another ticket, by id and number, with its series when it is not a plain ticket. */
+export interface TicketRefDoc {
+  ticketId: ObjectId;
+  number: number;
+  series?: TicketSeries;
+}
 
 /** A voucher: a balance under a printed code, issued by an exchange and spent in later sales. */
 export interface VoucherDoc {
@@ -163,7 +187,7 @@ export interface VoucherDoc {
   /** `null` on a compensation voucher, made by hand with no ticket behind it. */
   issuedBy: { ticketId: ObjectId; number: number } | null;
   compensation?: { reason: string };
-  redemptions: { ticketId: ObjectId; number: number; amountCents: number; createdAt: Date }[];
+  redemptions: (TicketRefDoc & { amountCents: number; createdAt: Date })[];
   createdAt: Date;
 }
 
@@ -171,11 +195,53 @@ export interface VoucherDoc {
  * A cash close. Its totals are worked out from the tickets when it is made and kept as they were:
  * the tickets it took in carry its number (`cashClose`) and cannot change how they were paid.
  */
-export type CashCloseDoc = Omit<CashClose, 'id' | 'since' | 'totals' | 'createdAt'> & {
+type CashTotalsDoc = Omit<CashTotals, 'firstAt' | 'lastAt'> & {
+  firstAt: Date | null;
+  lastAt: Date | null;
+};
+
+/**
+ * A version of a close before it was reopened or its count corrected (`CashCloseRevision`), with
+ * real dates.
+ */
+export type CashCloseRevisionDoc = Omit<
+  CashCloseRevision,
+  'totals' | 'createdAt' | 'correctedAt' | 'reopenedAt' | 'recountedAt'
+> & {
+  totals: CashTotalsDoc;
+  counts: CashClose['counts'];
+  createdAt: Date;
+  correctedAt?: Date;
+  reopenedAt?: Date;
+  recountedAt?: Date;
+};
+
+export type CashCloseDoc = Omit<
+  CashClose,
+  | 'id'
+  | 'since'
+  | 'totals'
+  | 'createdAt'
+  | 'correctedAt'
+  | 'reopenedAt'
+  | 'revisions'
+  | 'voidedLater'
+> & {
   _id: ObjectId;
   since: Date | null;
-  totals: Omit<CashTotals, 'firstAt' | 'lastAt'> & { firstAt: Date | null; lastAt: Date | null };
+  totals: CashTotalsDoc;
   createdAt: Date;
+  /**
+   * When its totals were last added up from its tickets, if not when it was made: closed again
+   * after a reopening. Its tickets voided after this were counted in them (`voidedLater`); those
+   * voided before were not.
+   */
+  ticketsAt?: Date;
+  /** The last time it was closed again or its count corrected. */
+  correctedAt?: Date;
+  /** While it is reopened. */
+  reopenedAt?: Date;
+  revisions?: CashCloseRevisionDoc[];
 };
 
 /**

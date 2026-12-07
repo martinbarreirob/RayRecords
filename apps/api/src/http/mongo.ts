@@ -3,6 +3,7 @@ import {
   MongoServerError,
   type Collection,
   type Document,
+  type Filter,
   type OptionalUnlessRequiredId,
 } from 'mongodb';
 
@@ -23,6 +24,8 @@ export function isDuplicateKey(error: unknown, index?: string): boolean {
  * last one (with `number` and the `fields` asked for; `null` for the first) and returns the new
  * one. A unique index on `number` makes two requests racing for a number fail on one side, which
  * builds again from the new last one, up to `attempts` times. What `build` throws is not retried.
+ * `filter` picks the series when a collection numbers several on their own (the tickets and the
+ * rectifying invoices): the last one is looked for only among those.
  */
 export async function insertNumbered<
   T extends Document & { number: number },
@@ -30,12 +33,12 @@ export async function insertNumbered<
 >(
   collection: Collection<T>,
   build: (last: Pick<T, K | 'number'> | null) => NoInfer<T>,
-  options: { fields?: readonly K[]; attempts?: number } = {},
+  options: { fields?: readonly K[]; attempts?: number; filter?: Filter<T> } = {},
 ): Promise<T> {
-  const { fields = [], attempts = RETRY_ATTEMPTS } = options;
+  const { fields = [], attempts = RETRY_ATTEMPTS, filter = {} } = options;
   const projection = Object.fromEntries(['number', ...fields].map((field) => [field, 1]));
   for (let attempt = 1; ; attempt++) {
-    const last = await collection.findOne({}, { sort: { number: -1 }, projection });
+    const last = await collection.findOne(filter, { sort: { number: -1 }, projection });
     const doc = build(last as Pick<T, K | 'number'> | null);
     try {
       await collection.insertOne(doc as OptionalUnlessRequiredId<T>);

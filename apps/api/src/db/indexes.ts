@@ -1,3 +1,4 @@
+import { MongoServerError } from 'mongodb';
 import type { Collections } from './client';
 
 /**
@@ -96,20 +97,7 @@ export async function ensureIndexes(c: Collections): Promise<void> {
       { key: { nameKey: 1 }, unique: true, name: 'nameKey_unique' },
     ]),
 
-    // Unique: two sales racing for the same number cannot both get it. Also the newest-first list.
-    c.tickets.createIndexes([
-      { key: { number: 1 }, unique: true, name: 'number_unique' },
-      { key: { createdAt: -1 }, name: 'created' }, // the date filter of the tickets screen
-      // Only gift tickets have a code; it finds the ticket when someone comes to exchange it.
-      {
-        key: { giftCode: 1 },
-        unique: true,
-        partialFilterExpression: { giftCode: { $type: 'string' } },
-        name: 'giftCode_unique',
-      },
-      // The tickets still open for the next cash close, and those a close took in.
-      { key: { cashClose: 1 }, name: 'cashClose' },
-    ]),
+    ticketIndexes(c),
 
     // Unique: two closes racing for the same number cannot both get it. Also the newest-first list.
     c.cashCloses.createIndexes([
@@ -120,8 +108,11 @@ export async function ensureIndexes(c: Collections): Promise<void> {
     // The movements still open for the next close, and those a close took in.
     c.cashMovements.createIndexes([{ key: { cashClose: 1, createdAt: 1 }, name: 'cashClose' }]),
 
-    // The printed code finds the voucher in the till.
-    c.vouchers.createIndexes([{ key: { code: 1 }, unique: true, name: 'code_unique' }]),
+    // The printed code finds the voucher in the till; the list of Tickets shows the newest first.
+    c.vouchers.createIndexes([
+      { key: { code: 1 }, unique: true, name: 'code_unique' },
+      { key: { createdAt: -1 }, name: 'created' },
+    ]),
 
     c.users.createIndexes([{ key: { username: 1 }, unique: true, name: 'username_unique' }]),
 
@@ -137,3 +128,35 @@ export async function ensureIndexes(c: Collections): Promise<void> {
     ]),
   ]);
 }
+
+/**
+ * The tickets' indexes. Numbers are unique within a series (plain tickets have none; rectifying
+ * invoices are `R`): two sales racing for a number cannot both get it. Databases made before the
+ * series existed have a unique index on `number` alone, which would stop R-000001 from being
+ * saved next to ticket 1: it is dropped once the compound one exists, so there is never a moment
+ * without a unique number.
+ */
+async function ticketIndexes(c: Collections): Promise<void> {
+  await c.tickets.createIndexes([
+    { key: { series: 1, number: 1 }, unique: true, name: 'series_number_unique' },
+    { key: { createdAt: -1 }, name: 'created' }, // the date filter and the order of the list
+    // Only gift tickets have a code; it finds the ticket when someone comes to exchange it.
+    {
+      key: { giftCode: 1 },
+      unique: true,
+      partialFilterExpression: { giftCode: { $type: 'string' } },
+      name: 'giftCode_unique',
+    },
+    // The tickets still open for the next cash close, and those a close took in.
+    { key: { cashClose: 1 }, name: 'cashClose' },
+  ]);
+  if (await c.tickets.indexExists(LEGACY_TICKET_NUMBER_INDEX)) {
+    // Another start dropping it at the same moment is fine: it is gone either way.
+    await c.tickets.dropIndex(LEGACY_TICKET_NUMBER_INDEX).catch((error: unknown) => {
+      if (!(error instanceof MongoServerError && error.codeName === 'IndexNotFound')) throw error;
+    });
+  }
+}
+
+/** The unique index on the ticket number alone, from before rectifying invoices had a series. */
+export const LEGACY_TICKET_NUMBER_INDEX = 'number_unique';

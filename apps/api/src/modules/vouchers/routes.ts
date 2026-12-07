@@ -2,6 +2,7 @@ import {
   CreateCompensationVoucherSchema,
   DEFAULT_VOUCHER_DAYS,
   VoucherSchema,
+  VouchersQuerySchema,
   expiryAfter,
   normalizeCode,
   type Voucher,
@@ -11,7 +12,7 @@ import { ObjectId } from 'mongodb';
 import { z } from 'zod';
 import type { VoucherDoc } from '../../db/documents';
 import { ApiError } from '../../http/errors';
-import { RETRY_ATTEMPTS, isDuplicateKey } from '../../http/mongo';
+import { RETRY_ATTEMPTS, dayRange, isDuplicateKey } from '../../http/mongo';
 import { newCode } from '../sales/codes';
 
 export function toVoucher(doc: VoucherDoc): Voucher {
@@ -28,6 +29,7 @@ export function toVoucher(doc: VoucherDoc): Voucher {
     redemptions: doc.redemptions.map((r) => ({
       ticketId: r.ticketId.toHexString(),
       number: r.number,
+      ...(r.series && { series: r.series }),
       amountCents: r.amountCents,
       createdAt: r.createdAt.toISOString(),
     })),
@@ -42,6 +44,28 @@ export function toVoucher(doc: VoucherDoc): Voucher {
  */
 export const vouchersRoutes: FastifyPluginAsyncZod = async (app) => {
   const c = app.data;
+
+  /**
+   * The vouchers, newest first: every one or only the compensation ones (given by hand), made
+   * between the days `from` and `to` when given.
+   */
+  app.get(
+    '/vouchers',
+    { schema: { querystring: VouchersQuerySchema, response: { 200: z.array(VoucherSchema) } } },
+    async (request) => {
+      const { kind, from, to, limit } = request.query;
+      const createdAt = dayRange(from, to);
+      const docs = await c.vouchers
+        .find({
+          ...(createdAt && { createdAt }),
+          ...(kind && { compensation: { $exists: true } }),
+        })
+        .sort({ createdAt: -1 })
+        .limit(limit)
+        .toArray();
+      return docs.map(toVoucher);
+    },
+  );
 
   app.get(
     '/vouchers/:code',
