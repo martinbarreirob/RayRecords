@@ -58,6 +58,8 @@ import type {
   SetTransactionCategory,
   StockCategory,
   Ticket,
+  TicketSeries,
+  TicketState,
   Transaction,
   TransactionPage,
   TransactionQuery,
@@ -74,6 +76,9 @@ import type {
   UpdateTicket,
   VoidTicket,
   Voucher,
+  VouchersQuery,
+  RecountCashClose,
+  ReopenCashClose,
   UpdateUser,
   User,
 } from '@rayrecords/shared';
@@ -92,10 +97,16 @@ export interface TicketsQuery {
   to?: string;
   /** `true` keeps the tickets made out to a customer, `false` the rest. */
   invoice?: boolean;
-  /** An exact ticket number. */
+  /** An exact number: of a plain ticket, or of the `series` given. */
   number?: number;
+  /** Only the documents of a series (`R`: the rectifying invoices). */
+  series?: TicketSeries;
   /** The code of a gift ticket (`RG-…`). */
   giftCode?: string;
+  /** The tickets a cash close took in. */
+  close?: number;
+  /** Open (waiting for a close), closed or voided. */
+  state?: TicketState;
 }
 
 export interface PurchasesQuery {
@@ -233,12 +244,13 @@ export abstract class ApiClient {
   abstract tickets(query?: TicketsQuery): Observable<Ticket[]>;
   /**
    * Makes a ticket out to a customer (an invoice was asked for) or removes them with `null`, makes
-   * it a gift, or corrects how it was paid (409 once a cash close took it in).
+   * it a gift, or corrects how it was paid: the method, or a voucher forgotten at the till (409
+   * once a cash close took it in).
    */
   abstract updateTicket(id: string, input: UpdateTicket): Observable<Ticket>;
   /**
    * Voids a ticket, with its number typed again as the confirmation (409 once a cash close took it
-   * in, on an exchange ticket or on one with units given back).
+   * in, on an exchange ticket, on one with units given back or on one with rectifying invoices).
    */
   abstract voidTicket(id: string, input: VoidTicket): Observable<Ticket>;
   /**
@@ -248,6 +260,8 @@ export abstract class ApiClient {
   abstract reopenTicket(id: string): Observable<Ticket>;
   /** A voucher by its printed code (however it was typed), to show its balance before using it. */
   abstract voucher(code: string): Observable<Voucher>;
+  /** The vouchers, newest first: every one, the compensation ones or those exchanges left. */
+  abstract vouchers(query?: VouchersQuery): Observable<Voucher[]>;
   /**
    * A compensation voucher: given to a customer at no charge, so what it pays for is not a sale in
    * the cash close. It lasts the shop's voucher days, like any other.
@@ -269,8 +283,15 @@ export abstract class ApiClient {
   abstract cashExportPreview(query: CashExportQuery): Observable<CashExportPreview>;
   /** The export itself, as the CSV file the server writes. */
   abstract cashExport(query: CashExportQuery): Observable<Blob>;
-  /** Closes the till: the tickets still open are taken in and can no longer change their payment. */
+  /**
+   * Closes the till: the tickets still open (but those in `exclude`) are taken in and can no
+   * longer change their payment. With the last close reopened, that close is saved again.
+   */
   abstract createCashClose(input: CreateCashClose): Observable<CashClose>;
+  /** Reopens the last close: its tickets and movements are open again until the till is closed. */
+  abstract reopenCashClose(id: string, input: ReopenCashClose): Observable<CashClose>;
+  /** Corrects the count of the last close without reopening it; it keeps its tickets and date. */
+  abstract recountCashClose(id: string, input: RecountCashClose): Observable<CashClose>;
 
   /** Who the shop buys from, sorted by name. */
   abstract manufacturers(): Observable<Manufacturer[]>;

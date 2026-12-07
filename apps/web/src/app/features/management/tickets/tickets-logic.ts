@@ -5,12 +5,22 @@ import {
   buildReceipt,
   csvAmount,
   csvDate,
+  documentNumberLabel,
+  exactRectificationNumber,
   expiryAfter,
+  rectifyBlock,
+  ticketDueCents,
   ticketNumberLabel,
+  ticketState,
   toCsv,
   todayIn,
   unitsLeft,
+  voidReasonText,
+  voucherState,
+  type PaymentMethod,
   type Ticket,
+  type TicketState,
+  type Voucher,
 } from '@rayrecords/shared';
 import { formatCents } from '../../../core/format';
 import { normalizeText } from '../../../core/text';
@@ -62,16 +72,21 @@ export const LOOKUP_DELAY_MS = 300;
 
 /**
  * Search by ticket number as it is shown ("51", "#51" or "000051" find number 51; "51" also finds
- * 151 and 510), by the code of a gift ticket ("RG-7K3Q9X", with or without the dash) or by a
- * product on it, ignoring accents and case.
+ * 151 and 510), by a rectifying invoice's ("R-3", "R3" or "R-000003" find R-000003 and nothing
+ * else), by the code of a gift ticket ("RG-7K3Q9X", with or without the dash) or by a product on
+ * it, ignoring accents and case.
  */
 export function filterTickets<T extends Ticket>(tickets: readonly T[], query: string): T[] {
   const needle = normalizeText(query).replace(/^#\s*/, '');
   if (needle === '') return [...tickets];
+  const rectification = exactRectificationNumber(query);
+  if (rectification !== null) {
+    return tickets.filter((ticket) => !!ticket.series && ticket.number === rectification);
+  }
   const code = needle.replace(/-/g, '');
   return tickets.filter(
     (ticket) =>
-      ticketNumberLabel(ticket.number).includes(needle) ||
+      normalizeText(documentNumberLabel(ticket)).includes(needle) ||
       (code.length >= 3 &&
         !!ticket.giftCode &&
         normalizeText(ticket.giftCode).replace(/-/g, '').includes(code)) ||
@@ -190,7 +205,7 @@ export function ticketsToCsv(tickets: readonly Ticket[], timeZone?: string): str
   const rows = receipts.map((receipt) => {
     const [date, time] = csvDate(receipt.createdAt, timeZone);
     return [
-      ticketNumberLabel(receipt.number),
+      receipt.numberLabel,
       date,
       time,
       String(receipt.units),
@@ -227,7 +242,7 @@ export function ticketLinesToCsv(tickets: readonly Ticket[], timeZone?: string):
     const receipt = buildReceipt(ticket, EMPTY_SHOP);
     const [date] = csvDate(receipt.createdAt, timeZone);
     return receipt.lines.map((line) => [
-      ticketNumberLabel(receipt.number),
+      receipt.numberLabel,
       date,
       line.name,
       line.sku,
@@ -315,12 +330,257 @@ export function exchangeDeadline(
   return { text: late ? `Plazo de cambio vencido el ${day}` : `Cambios hasta el ${day}`, late };
 }
 
+/**
+ * Whether «Rectificar» can open Ventas with the ticket: any ticket but a voided one or a
+ * rectifying invoice, even one a cash close took in (the rectification goes to the next one).
+ */
+export function canRectify(ticket: Pick<Ticket, 'voidedAt' | 'series'>): boolean {
+  return rectifyBlock(ticket) === null;
+}
+
 /** Something of the ticket can still be given back: the exchange in Ventas has work to do. */
 export function canExchange(ticket: Pick<Ticket, 'lines' | 'voidedAt'>): boolean {
   return !ticket.voidedAt && ticket.lines.some((line) => unitsLeft(line) > 0);
 }
 
-/** "18 nov 2026, 10:32": when a voided ticket was voided. */
-export function voidedLabel(ticket: Pick<Ticket, 'voidedAt'>, timeZone?: string): string {
-  return ticket.voidedAt ? formatTicketDate(ticket.voidedAt, timeZone) : '';
+const DAY_FORMATS = new Map<string, Intl.DateTimeFormat>();
+
+/** "8 dic 2026" in the app's time zone (or the one given). */
+export function formatTicketDay(iso: string, timeZone: string = DEFAULT_TIME_ZONE): string {
+  let format = DAY_FORMATS.get(timeZone);
+  if (!format) {
+    format = new Intl.DateTimeFormat('es-ES', {
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+      timeZone,
+    });
+    DAY_FORMATS.set(timeZone, format);
+  }
+  return format.format(new Date(iso)).replace(/\./g, '');
+}
+
+/**
+ * «Anulado el 8 dic 2026 · Prueba», or «… · Otro motivo: se cobró dos veces»: when a ticket was
+ * voided and why. Only the date on one voided before a reason was asked; empty when not voided.
+ */
+export function voidSummary(
+  ticket: Pick<Ticket, 'voidedAt' | 'voidReason' | 'voidNote'>,
+  timeZone?: string,
+): string {
+  if (!ticket.voidedAt) return '';
+  const reason = voidReasonText(ticket);
+  const when = `Anulado el ${formatTicketDay(ticket.voidedAt, timeZone)}`;
+  return reason ? `${when} · ${reason}` : when;
+}
+
+/**
+ * Whether a voided ticket can be reopened: not a rectifying invoice (another one is made instead)
+ * and not one voided inside a cash close (that close is a day already counted).
+ */
+export function canReopenVoided(
+  ticket: Pick<Ticket, 'voidedAt' | 'series' | 'cashClose'>,
+): boolean {
+  return !!ticket.voidedAt && !ticket.series && ticket.cashClose === undefined;
+}
+
+/** Which tickets to show by where they stand for the till; the server filters by it. */
+export type StateFilter = 'all' | TicketState;
+
+export const STATE_CHOICES: readonly { id: StateFilter; label: string }[] = [
+  { id: 'all', label: 'Todos' },
+  { id: 'open', label: 'Abiertos' },
+  { id: 'closed', label: 'En un cierre' },
+  { id: 'voided', label: 'Anulados' },
+];
+
+/** What the list shows: tickets and compensation vouchers together, or only one of them. */
+export type KindFilter = 'all' | 'tickets' | 'vouchers';
+
+export const KIND_CHOICES: readonly { id: KindFilter; label: string }[] = [
+  { id: 'all', label: 'Todo' },
+  { id: 'tickets', label: 'Tickets' },
+  { id: 'vouchers', label: 'Vales' },
+];
+
+/** Which compensation vouchers to show by what is left of them. */
+export type VoucherFilter = 'all' | 'ok' | 'spent' | 'expired';
+
+export const VOUCHER_CHOICES: readonly { id: VoucherFilter; label: string }[] = [
+  { id: 'all', label: 'Todos' },
+  { id: 'ok', label: 'Con saldo' },
+  { id: 'spent', label: 'Gastados' },
+  { id: 'expired', label: 'Caducados' },
+];
+
+export const VOUCHER_STATE_LABELS: Record<Exclude<VoucherFilter, 'all'>, string> = {
+  ok: 'Con saldo',
+  spent: 'Gastado',
+  expired: 'Caducado',
+};
+
+/** A compensation voucher with what the list shows already worked out. */
+export interface VoucherRow extends Voucher {
+  /** "18 nov 2026, 10:32" */
+  when: string;
+  state: Exclude<VoucherFilter, 'all'>;
+}
+
+export function toVoucherRows(
+  vouchers: readonly Voucher[],
+  now: number,
+  timeZone?: string,
+): VoucherRow[] {
+  return vouchers.map((voucher) => ({
+    ...voucher,
+    when: formatTicketDate(voucher.createdAt, timeZone),
+    state: voucherState(voucher, now),
+  }));
+}
+
+/** Search by the voucher's code (with or without the dash) or the reason it was given. */
+export function filterVouchers<T extends Voucher>(vouchers: readonly T[], query: string): T[] {
+  const needle = normalizeText(query).replace(/^#\s*/, '');
+  if (needle === '') return [...vouchers];
+  const code = needle.replace(/-/g, '');
+  return vouchers.filter(
+    (voucher) =>
+      normalizeText(voucher.code).replace(/-/g, '').includes(code) ||
+      normalizeText(voucher.compensation?.reason ?? '').includes(needle),
+  );
+}
+
+/** A row of the list: a ticket or a compensation voucher. */
+export type ListEntry =
+  | { kind: 'ticket'; id: string; createdAt: string; ticket: TicketRow }
+  | { kind: 'voucher'; id: string; createdAt: string; voucher: VoucherRow };
+
+/** Tickets and vouchers in one list, newest first (tickets keep the order they came in). */
+export function listEntries(
+  tickets: readonly TicketRow[],
+  vouchers: readonly VoucherRow[],
+): ListEntry[] {
+  const entries = tickets.map((ticket): ListEntry => ({
+    kind: 'ticket',
+    id: ticket.id,
+    createdAt: ticket.createdAt,
+    ticket,
+  }));
+  if (!vouchers.length) return entries;
+  return entries
+    .concat(
+      vouchers.map((voucher): ListEntry => ({
+        kind: 'voucher',
+        id: voucher.id,
+        createdAt: voucher.createdAt,
+        voucher,
+      })),
+    )
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+}
+
+/** The badge of a ticket's state in the list: its words, its colour and a line that explains it. */
+export interface TicketStateBadge {
+  label: string;
+  tone: 'danger' | 'success' | null;
+  title: string;
+}
+
+/**
+ * Where a ticket stands for the till, as a badge: voided (with when and why, and the close it
+ * stays in when it was voided after one), in a cash close or open.
+ */
+export function ticketStateBadge(
+  ticket: Pick<Ticket, 'voidedAt' | 'voidReason' | 'voidNote' | 'cashClose'>,
+  timeZone?: string,
+): TicketStateBadge {
+  switch (ticketState(ticket)) {
+    case 'voided':
+      return {
+        label: 'Anulado',
+        tone: 'danger',
+        title:
+          voidSummary(ticket, timeZone) +
+          (ticket.cashClose !== undefined ? ` · en el cierre de caja n.º ${ticket.cashClose}` : ''),
+      };
+    case 'closed':
+      return {
+        label: `Cierre n.º ${ticket.cashClose}`,
+        tone: null,
+        title: `Cerrado en el cierre de caja n.º ${ticket.cashClose}`,
+      };
+    case 'open':
+      return { label: 'Abierto', tone: 'success', title: 'Entra en el siguiente cierre de caja' };
+  }
+}
+
+/**
+ * The second badge of the state column: «Rectificativa» on a rectifying invoice (with the ticket it
+ * corrects) and «Rectificado» on a ticket that has some (naming them); `null` otherwise.
+ */
+export function rectificationBadge(
+  ticket: Pick<Ticket, 'series' | 'rectifies' | 'rectifiedBy'>,
+): { label: string; title: string } | null {
+  if (ticket.series && ticket.rectifies) {
+    return {
+      label: 'Rectificativa',
+      title: `Factura rectificativa del ticket n.º ${ticketNumberLabel(ticket.rectifies.number)}`,
+    };
+  }
+  if (ticket.rectifiedBy?.length) {
+    return {
+      label: 'Rectificado',
+      title: `Rectificado por ${ticket.rectifiedBy.map(documentNumberLabel).join(', ')}`,
+    };
+  }
+  return null;
+}
+
+/** "Ticket n.º 000051" or "Rectificativa R-000003": how the detail and the sheet name a ticket. */
+export function ticketTitle(ticket: Pick<Ticket, 'number' | 'series'>): string {
+  return ticket.series
+    ? `Rectificativa ${documentNumberLabel(ticket)}`
+    : `Ticket n.º ${documentNumberLabel(ticket)}`;
+}
+
+/** What a voucher forgotten at the till does to a ticket already paid («Aplicar vale»). */
+export interface VoucherCorrection {
+  /** What the voucher pays: what was due, up to its balance. */
+  paysCents: number;
+  /** What goes back to the customer, the way they paid: as much as the voucher pays. */
+  backCents: number;
+  /** «Devuelve 20,00 € en efectivo al cliente» or «Devuelve 20,00 € a la tarjeta». */
+  message: string;
+}
+
+export function voucherCorrection(
+  dueCents: number,
+  balanceCents: number,
+  method: PaymentMethod,
+): VoucherCorrection {
+  const paysCents = Math.max(0, Math.min(balanceCents, dueCents));
+  const amount = formatCents(paysCents);
+  return {
+    paysCents,
+    backCents: paysCents,
+    message:
+      method === 'card'
+        ? `Devuelve ${amount} a la tarjeta`
+        : `Devuelve ${amount} en efectivo al cliente`,
+  };
+}
+
+/**
+ * Whether «Aplicar vale» can correct how a ticket was paid: open (no close, not voided), with
+ * something paid in the till and no voucher yet.
+ */
+export function canApplyVoucher(
+  ticket: Pick<Ticket, 'voidedAt' | 'cashClose' | 'voucherPaid' | 'totalCents' | 'payment'>,
+): boolean {
+  return (
+    !ticket.voidedAt &&
+    ticket.cashClose === undefined &&
+    !ticket.voucherPaid &&
+    ticketDueCents(ticket) > 0
+  );
 }

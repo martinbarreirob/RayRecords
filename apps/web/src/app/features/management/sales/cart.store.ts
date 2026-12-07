@@ -11,6 +11,8 @@ export interface ParkedSale {
   voucher: AppliedVoucher | null;
   customer: TicketCustomer | null;
   gift: boolean;
+  rectifying: boolean;
+  prices: Record<string, number>;
 }
 
 /**
@@ -30,6 +32,13 @@ export class CartStore {
   readonly customer = signal<TicketCustomer | null>(null);
   /** «Regalo»: a copy without prices is printed too. */
   readonly gift = signal(false);
+  /**
+   * «Rectificar» in Tickets: the loaded ticket is not exchanged but corrected, and the sale makes a
+   * rectifying invoice of it (series R).
+   */
+  readonly rectifying = signal(false);
+  /** Only while rectifying: the unit prices the cashier corrected, by product. */
+  readonly prices = signal<Record<string, number>>({});
   /** «Aparcar venta»: one sale waiting while the next customer pays. */
   readonly parked = signal<ParkedSale | null>(null);
 

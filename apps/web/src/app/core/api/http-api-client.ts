@@ -76,6 +76,9 @@ import type {
   UpdateTicket,
   VoidTicket,
   Voucher,
+  VouchersQuery,
+  RecountCashClose,
+  ReopenCashClose,
   UpdateUser,
   User,
 } from '@rayrecords/shared';
@@ -400,6 +403,10 @@ export class HttpApiClient extends ApiClient {
     return this.http.get<Voucher>(`/api/vouchers/${encodeURIComponent(code.trim())}`);
   }
 
+  override vouchers(query: VouchersQuery = {}): Observable<Voucher[]> {
+    return this.http.get<Voucher[]>('/api/vouchers', { params: toParams(query) });
+  }
+
   override createCompensationVoucher(input: CreateCompensationVoucher): Observable<Voucher> {
     return this.http.post<Voucher>('/api/vouchers', input);
   }
@@ -439,6 +446,14 @@ export class HttpApiClient extends ApiClient {
 
   override createCashClose(input: CreateCashClose): Observable<CashClose> {
     return this.http.post<CashClose>('/api/cash-closes', input);
+  }
+
+  override reopenCashClose(id: string, input: ReopenCashClose): Observable<CashClose> {
+    return this.http.post<CashClose>(`/api/cash-closes/${id}/reopen`, input);
+  }
+
+  override recountCashClose(id: string, input: RecountCashClose): Observable<CashClose> {
+    return this.http.post<CashClose>(`/api/cash-closes/${id}/recount`, input);
   }
 
   override manufacturers(): Observable<Manufacturer[]> {

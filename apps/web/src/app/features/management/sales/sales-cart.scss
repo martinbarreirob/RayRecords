@@ -136,30 +136,14 @@
   }
 }
 
-/* A button that reads as a link: the secondary actions at the bottom of the cart. */
+/* The secondary actions at the bottom of the cart, as links (the global .link). */
 .link {
   min-height: 32px;
-  padding: 0;
-  border: 0;
-  background: none;
   color: var(--text);
-  font: inherit;
   font-size: var(--text-sm);
-  text-decoration: underline;
-  text-underline-offset: 3px;
-  cursor: pointer;
-
-  &:hover:not(:disabled) {
-    text-decoration-thickness: 2px;
-  }
 
   &.danger:hover:not(:disabled) {
     color: var(--danger);
-  }
-
-  &:disabled {
-    opacity: 0.5;
-    cursor: not-allowed;
   }
 }
 
@@ -205,6 +189,21 @@
 
 .line-unit {
   font-size: var(--text-xs);
+}
+
+/* While rectifying, the unit price of a line can be corrected: a small field before «€ / ud.». */
+.line-price {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+
+  .input {
+    width: 5.5em;
+    min-height: 26px;
+    padding: 0 var(--space-2);
+    font-size: var(--text-xs);
+    text-align: right;
+  }
 }
 
 .line-remove {

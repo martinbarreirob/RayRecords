@@ -28,7 +28,7 @@ export interface PaymentChoice {
 }
 
 /**
- * «Cobrar»: what is due, in large, over two large buttons, Efectivo and Tarjeta. With «Calcular el
+ * «Cobrar» (or «Devolver», for a rectifying invoice that gives money back): what is due, in large, over two large buttons, Efectivo and Tarjeta. With «Calcular el
  * cambio» on, cash asks for what the customer hands over (typed, or one of the usual notes) and
  * shows the change before it is taken; the ticket prints it.
  */
@@ -37,6 +37,13 @@ export interface PaymentChoice {
   imports: [DialogModule, FormsModule, ToggleSwitchModule, Icon, NumericInput],
   styles: `
     @use '../../../core/ui/breakpoints' as bp;
+
+    .refund-hint {
+      margin: 0 0 var(--space-3);
+      color: var(--muted);
+      font-size: var(--text-sm);
+      text-align: center;
+    }
 
     .due {
       display: grid;
@@ -197,7 +204,7 @@ export interface PaymentChoice {
   `,
   template: `
     <p-dialog
-      header="Cobrar"
+      [header]="refund() ? 'Devolver' : 'Cobrar'"
       [visible]="open()"
       (visibleChange)="$event || closed.emit()"
       [modal]="true"
@@ -208,71 +215,75 @@ export interface PaymentChoice {
       [breakpoints]="{ '767px': '100vw' }"
     >
       <p class="due">
-        <span>A cobrar</span>
+        <span>{{ refund() ? 'A devolver' : 'A cobrar' }}</span>
         <strong class="num">{{ money(dueCents()) }}</strong>
       </p>
 
-      <label class="change-switch">
-        <span>Calcular el cambio en efectivo</span>
-        <p-toggleswitch
-          [ngModel]="changeOn()"
-          (ngModelChange)="setChangeOn($event)"
-          ariaLabel="Calcular el cambio en efectivo"
-        />
-      </label>
+      @if (refund()) {
+        <p class="refund-hint">¿Cómo se le devuelve al cliente?</p>
+      } @else {
+        <label class="change-switch">
+          <span>Calcular el cambio en efectivo</span>
+          <p-toggleswitch
+            [ngModel]="changeOn()"
+            (ngModelChange)="setChangeOn($event)"
+            ariaLabel="Calcular el cambio en efectivo"
+          />
+        </label>
 
-      @if (changeOn()) {
-        <div class="cash-box hue-blue">
-          <div class="given">
-            <label class="field">
-              <span>Entregado</span>
-              <input
-                #givenInput
-                class="input num"
-                appNumeric="decimal"
-                inputmode="decimal"
-                autocomplete="off"
-                placeholder="0,00"
-                [ngModel]="givenText()"
-                (ngModelChange)="givenText.set($event)"
-                (keydown.enter)="payCash()"
-              />
-            </label>
-            <p class="change" [class.short]="shortCents() > 0" aria-live="polite">
-              @if (shortCents() > 0) {
-                <span>Falta</span>
-                <strong class="num">{{ money(shortCents()) }}</strong>
-              } @else {
-                <span>Cambio</span>
-                <strong class="num">{{ money(change()) }}</strong>
+        @if (changeOn()) {
+          <div class="cash-box hue-blue">
+            <div class="given">
+              <label class="field">
+                <span>Entregado</span>
+                <input
+                  #givenInput
+                  class="input num"
+                  appNumeric="decimal"
+                  inputmode="decimal"
+                  autocomplete="off"
+                  placeholder="0,00"
+                  [ngModel]="givenText()"
+                  (ngModelChange)="givenText.set($event)"
+                  (keydown.enter)="payCash()"
+                />
+              </label>
+              <p class="change" [class.short]="shortCents() > 0" aria-live="polite">
+                @if (shortCents() > 0) {
+                  <span>Falta</span>
+                  <strong class="num">{{ money(shortCents()) }}</strong>
+                } @else {
+                  <span>Cambio</span>
+                  <strong class="num">{{ money(change()) }}</strong>
+                }
+              </p>
+            </div>
+            <div class="chips" role="group" aria-label="Importes habituales">
+              @for (cents of suggestions(); track cents) {
+                <button
+                  type="button"
+                  class="btn sm"
+                  [attr.aria-pressed]="givenCents() === cents"
+                  (click)="pick(cents)"
+                >
+                  {{ $first ? 'Exacto · ' : '' }}{{ money(cents) }}
+                </button>
               }
-            </p>
+            </div>
           </div>
-          <div class="chips" role="group" aria-label="Importes habituales">
-            @for (cents of suggestions(); track cents) {
-              <button
-                type="button"
-                class="btn sm"
-                [attr.aria-pressed]="givenCents() === cents"
-                (click)="pick(cents)"
-              >
-                {{ $first ? 'Exacto · ' : '' }}{{ money(cents) }}
-              </button>
-            }
-          </div>
-        </div>
+        }
       }
 
       <div class="methods hue-blue">
         <button
           type="button"
           class="method"
-          [disabled]="busy() || (changeOn() && !cashReady())"
+          [disabled]="busy() || (!refund() && changeOn() && !cashReady())"
           (click)="payCash()"
         >
           <app-icon name="cash" />
           Efectivo
-          @if (changeOn() && cashReady()) {
+          @if (!refund() && changeOn() && cashReady()) {
             <small class="num">Cambio {{ money(change()) }}</small>
           }
         </button>
@@ -293,6 +304,11 @@ export class PaymentDialog {
   readonly open = input(false);
   /** What the till takes: the total minus any voucher. */
   readonly dueCents = input(0);
+  /**
+   * A rectifying invoice that gives money back: `dueCents` is what goes back, and the dialog only
+   * asks how (no change to work out).
+   */
+  readonly refund = input(false);
   /** The ticket is being made: the buttons wait. */
   readonly busy = input(false);
   readonly paid = output<PaymentChoice>();
@@ -322,7 +338,7 @@ export class PaymentDialog {
       if (!this.open()) return;
       untracked(() => {
         this.givenText.set('');
-        if (this.changeOn()) this.focusGiven();
+        if (this.changeOn() && !this.refund()) this.focusGiven();
       });
     });
   }
@@ -339,7 +355,7 @@ export class PaymentDialog {
 
   protected payCash(): void {
     if (this.busy()) return;
-    if (!this.changeOn()) {
+    if (this.refund() || !this.changeOn()) {
       this.paid.emit({ method: 'cash' });
       return;
     }

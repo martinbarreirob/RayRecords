@@ -19,6 +19,15 @@ import {
   exchangeDeadline,
   vatBreakdown,
   vatSummary,
+  listEntries,
+  ticketStateBadge,
+  voidSummary,
+  canReopenVoided,
+  rectificationBadge,
+  canRectify,
+  ticketTitle,
+  type TicketRow,
+  type VoucherRow,
 } from './tickets-logic';
 
 function ticket(number: number, lines: [string, number, number][], createdAt: string): Ticket {
@@ -265,5 +274,147 @@ describe('export', () => {
     expect(canExchange({ lines: [{ ...line, returnedQuantity: 1 }] })).toBe(true);
     expect(canExchange({ lines: [{ ...line, returnedQuantity: 2 }] })).toBe(false);
     expect(canExchange({ lines: [line], voidedAt: '2026-11-18T12:00:00.000Z' })).toBe(false);
+  });
+
+  describe('ticketStateBadge', () => {
+    const voidedAt = '2026-11-18T12:00:00.000Z';
+
+    it('marks a voided ticket with when and why, even one in a close', () => {
+      expect(ticketStateBadge({ voidedAt, voidReason: 'test' })).toEqual({
+        label: 'Anulado',
+        tone: 'danger',
+        title: 'Anulado el 18 nov 2026 · Prueba',
+      });
+      expect(ticketStateBadge({ voidedAt, cashClose: 3 })).toEqual({
+        label: 'Anulado',
+        tone: 'danger',
+        title: 'Anulado el 18 nov 2026 · en el cierre de caja n.º 3',
+      });
+    });
+  });
+
+  describe('voided tickets', () => {
+    const voidedAt = '2026-12-08T12:00:00.000Z';
+
+    it('says when a ticket was voided and why, with its note', () => {
+      expect(voidSummary({ voidedAt, voidReason: 'test' })).toBe('Anulado el 8 dic 2026 · Prueba');
+      expect(voidSummary({ voidedAt, voidReason: 'not_bought' })).toBe(
+        'Anulado el 8 dic 2026 · El cliente no compró',
+      );
+      expect(voidSummary({ voidedAt, voidReason: 'other', voidNote: 'Cobrado dos veces' })).toBe(
+        'Anulado el 8 dic 2026 · Otro motivo: Cobrado dos veces',
+      );
+      // Voided before a reason was asked.
+      expect(voidSummary({ voidedAt })).toBe('Anulado el 8 dic 2026');
+      expect(voidSummary({})).toBe('');
+    });
+
+    it('reopens only a plain ticket voided outside a cash close', () => {
+      expect(canReopenVoided({ voidedAt })).toBe(true);
+      expect(canReopenVoided({ voidedAt, cashClose: 4 })).toBe(false);
+      expect(canReopenVoided({ voidedAt, series: 'R' })).toBe(false);
+      expect(canReopenVoided({})).toBe(false);
+    });
+
+    it('names the close a ticket went into, and an open one goes into the next', () => {
+      expect(ticketStateBadge({ cashClose: 4 })).toEqual({
+        label: 'Cierre n.º 4',
+        tone: null,
+        title: 'Cerrado en el cierre de caja n.º 4',
+      });
+      expect(ticketStateBadge({})).toEqual({
+        label: 'Abierto',
+        tone: 'success',
+        title: 'Entra en el siguiente cierre de caja',
+      });
+    });
+  });
+
+  it('lists tickets and vouchers together, newest first', () => {
+    const row = (id: string, createdAt: string) => ({ id, createdAt });
+    const tickets = [row('t2', '2026-11-18T10:00:00Z'), row('t1', '2026-11-16T10:00:00Z')];
+    const vouchers = [row('v1', '2026-11-17T10:00:00Z')];
+    expect(listEntries(tickets as TicketRow[], []).map((entry) => [entry.kind, entry.id])).toEqual([
+      ['ticket', 't2'],
+      ['ticket', 't1'],
+    ]);
+    expect(
+      listEntries(tickets as TicketRow[], vouchers as VoucherRow[]).map((entry) => [
+        entry.kind,
+        entry.id,
+      ]),
+    ).toEqual([
+      ['ticket', 't2'],
+      ['voucher', 'v1'],
+      ['ticket', 't1'],
+    ]);
+  });
+
+  describe('rectifications', () => {
+    const r = (number: number, extra: Partial<Ticket> = {}): Ticket => ({
+      ...ticket(number, [['Disco', 1, 1000]], '2026-12-06T10:00:00Z'),
+      id: String(number).padStart(24, 'f'),
+      series: 'R',
+      rectifies: { ticketId: 'a'.repeat(24), number: 123, createdAt: '2026-12-05T10:00:00Z' },
+      ...extra,
+    });
+
+    it('tags a rectifying invoice and a ticket that has some, apart from the till state', () => {
+      expect(rectificationBadge(r(3))).toEqual({
+        label: 'Rectificativa',
+        title: 'Factura rectificativa del ticket n.º 000123',
+      });
+      expect(
+        rectificationBadge({
+          rectifiedBy: [
+            { ticketId: 'b', number: 3, series: 'R' },
+            { ticketId: 'c', number: 4, series: 'R' },
+          ],
+        }),
+      ).toEqual({ label: 'Rectificado', title: 'Rectificado por R-000003, R-000004' });
+      expect(rectificationBadge({})).toBeNull();
+      expect(ticketStateBadge(r(3)).label).toBe('Abierto');
+    });
+
+    it('names a rectifying invoice by its series', () => {
+      expect(ticketTitle(r(3))).toBe('Rectificativa R-000003');
+      expect(ticketTitle({ number: 51 })).toBe('Ticket n.º 000051');
+    });
+
+    it('rectifies any ticket but a voided one or a rectifying invoice', () => {
+      expect(canRectify({})).toBe(true);
+      expect(canRectify({ voidedAt: '2026-11-18T12:00:00.000Z' })).toBe(false);
+      expect(canRectify({ series: 'R' })).toBe(false);
+    });
+
+    it('finds a rectifying invoice by «R-3» or «R-000003», and not the ticket n.º 3', () => {
+      const plain = ticket(3, [['Disco', 1, 1000]], '2026-12-06T10:00:00Z');
+      const tickets = [plain, r(3), r(13)];
+      for (const query of ['R-3', 'r3', 'R-000003']) {
+        expect(filterTickets(tickets, query).map((t) => t.id)).toEqual([r(3).id]);
+      }
+      expect(filterTickets(tickets, '000003').map((t) => t.series ?? '')).toEqual(['', 'R']);
+    });
+
+    it('exports a rectifying invoice with its series and its sign', () => {
+      const refund = r(2, {
+        lines: [],
+        returns: [
+          {
+            productId: 'p',
+            name: 'Disco',
+            quantity: 1,
+            unitPriceCents: 1210,
+            restock: true,
+            vatRate: 21,
+          },
+        ],
+        totalCents: -1210,
+        payment: 'cash',
+      });
+      const [, row] = ticketsToCsv([refund], 'Europe/Madrid').split('\r\n');
+      expect(row?.split(';').slice(0, 1)).toEqual(['R-000002']);
+      expect(row).toContain(csvAmount(-1210));
+    });
   });
 });

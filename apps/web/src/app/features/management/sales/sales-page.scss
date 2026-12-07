@@ -19,47 +19,13 @@
 }
 
 /*
- * The printed ticket: a notice that floats at the bottom of the products and goes away by itself.
- * It stays over the products column, so it never covers the buttons of the cart. The region that
- * holds it is always in the page (empty and without a box when there is no notice).
+ * The notice of the printed ticket (the shared app-toast) floats at the bottom of the products
+ * column instead of the screen, so it never covers the buttons of the cart.
  */
 .toast-region {
   position: absolute;
   bottom: var(--space-3);
-  left: 50%;
-  z-index: calc(var(--z-nav) + 1);
-  width: max-content;
   max-width: calc(100% - 2 * var(--space-3));
-  translate: -50% 0;
-}
-
-.printed-toast {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4);
-  border-radius: var(--radius-pill);
-  background: var(--text);
-  color: var(--bg);
-  box-shadow: var(--shadow-lg);
-  font-size: var(--text-sm);
-  animation: toast-in 0.2s ease-out;
-}
-
-@keyframes toast-in {
-  from {
-    opacity: 0;
-    translate: 0 8px;
-  }
-}
-
-.toast-icon {
-  flex: none;
-  font-size: var(--text-lg);
-}
-
-.toast-text {
-  min-width: 0;
 }
 
 .see-ticket {
@@ -68,37 +34,6 @@
   font-weight: 600;
   text-decoration: underline;
   text-underline-offset: 3px;
-}
-
-.toast-close {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  justify-content: center;
-  width: 32px;
-  height: 32px;
-  padding: 0;
-  border: 0;
-  border-radius: var(--radius-pill);
-  background: transparent;
-  color: inherit;
-  font-size: 16px;
-  cursor: pointer;
-
-  &:hover {
-    background: color-mix(in srgb, var(--bg) 18%, transparent);
-  }
-
-  &:focus-visible {
-    outline: 2px solid var(--bg);
-    outline-offset: 1px;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .printed-toast {
-    animation: none;
-  }
 }
 
 /*
@@ -454,28 +389,11 @@
     flex-direction: column;
   }
 
-  /* Above the closed bar of the cart, across the width, with a target a finger can hit. */
+  /* Above the closed bar of the cart (the toast already spans the width on a phone). */
   .toast-region {
     position: fixed;
-    right: var(--page-gutter);
     bottom: calc(var(--sheet-bar) + var(--sheet-gap) + var(--space-3));
-    left: var(--page-gutter);
-    width: auto;
     max-width: none;
-    translate: none;
-  }
-
-  .printed-toast {
-    border-radius: var(--radius-lg);
-  }
-
-  .toast-text {
-    flex: 1 1 0;
-  }
-
-  .toast-close {
-    width: var(--touch-target);
-    height: var(--touch-target);
   }
 
   .tiles {
@@ -757,6 +675,12 @@
 
   .stepper .input {
     width: 52px;
+    min-height: var(--control-height);
+    font-size: max(16px, var(--text-base));
+  }
+
+  .line-price .input {
+    width: 6em;
     min-height: var(--control-height);
     font-size: max(16px, var(--text-base));
   }

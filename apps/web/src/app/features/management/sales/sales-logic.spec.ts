@@ -7,10 +7,12 @@ import {
   cartRows,
   cartTotal,
   categoryTabs,
+  pricedRows,
   quantityInCart,
   removeLine,
   setQuantity,
   stepCategory,
+  stockWithReturns,
   unitsByProduct,
 } from './sales-logic';
 
@@ -204,5 +206,49 @@ describe('cart', () => {
       products,
     );
     expect(rows.map((row) => [row.name, row.quantity])).toEqual([['Café', 3]]);
+  });
+});
+
+describe('stockWithReturns', () => {
+  const disc = { id: 'p1', quantity: 0, priceCents: 900 } as Product;
+  const book = { id: 'p2', quantity: 5, priceCents: 1500 } as Product;
+
+  it('frees the units given back to the shelf, not the defective ones', () => {
+    expect(
+      stockWithReturns(
+        [disc, book],
+        [
+          { productId: 'p1', quantity: 2, restock: true },
+          { productId: 'p2', quantity: 1, restock: false },
+        ],
+      ),
+    ).toEqual([{ id: 'p1', quantity: 2, priceCents: 900 }, book]);
+  });
+
+  it('leaves the stock as it is without returns to the shelf', () => {
+    const stock = [disc, book];
+    expect(stockWithReturns(stock, [])).toBe(stock);
+  });
+});
+
+describe('pricedRows', () => {
+  const row = {
+    productId: 'p1',
+    quantity: 2,
+    name: 'Disco',
+    unitPriceCents: 900,
+    totalCents: 1800,
+    max: 3,
+  };
+
+  it('charges a row at the price of its own', () => {
+    expect(pricedRows([row], { p1: 750 })).toEqual([
+      { ...row, unitPriceCents: 750, totalCents: 1500 },
+    ]);
+  });
+
+  it('leaves the rows alone without prices', () => {
+    const rows = [row];
+    expect(pricedRows(rows, {})).toBe(rows);
   });
 });

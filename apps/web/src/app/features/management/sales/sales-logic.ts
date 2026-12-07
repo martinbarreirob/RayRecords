@@ -166,3 +166,37 @@ export function cartTotal(rows: readonly CartRow[]): { units: number; totalCents
     { units: 0, totalCents: 0 },
   );
 }
+
+/**
+ * The stock as an exchange or a rectification sees it: the units given back that go back on the
+ * shelf can be sold again in the same ticket (the server nets them), so «Otro igual» works even
+ * with none left. Without such returns, the stock as it is.
+ */
+export function stockWithReturns(
+  products: Product[],
+  returns: readonly { productId: string; quantity: number; restock: boolean }[],
+): Product[] {
+  const back = new Map<string, number>();
+  for (const ret of returns) {
+    if (ret.restock) back.set(ret.productId, (back.get(ret.productId) ?? 0) + ret.quantity);
+  }
+  if (!back.size) return products;
+  return products.map((product) => {
+    const units = back.get(product.id);
+    return units ? { ...product, quantity: product.quantity + units } : product;
+  });
+}
+
+/**
+ * The cart's rows with the prices a rectification corrects: a row with a price of its own is
+ * charged at it. Without any, the rows as they are.
+ */
+export function pricedRows(rows: CartRow[], prices: Readonly<Record<string, number>>): CartRow[] {
+  if (!Object.keys(prices).length) return rows;
+  return rows.map((row) => {
+    const unitPriceCents = prices[row.productId];
+    return unitPriceCents === undefined
+      ? row
+      : { ...row, unitPriceCents, totalCents: row.quantity * unitPriceCents };
+  });
+}

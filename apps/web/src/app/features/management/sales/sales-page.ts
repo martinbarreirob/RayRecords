@@ -15,6 +15,8 @@ import {
 import { Router, RouterLink } from '@angular/router';
 import {
   DEFAULT_TIME_ZONE,
+  documentNumberLabel,
+  rectifyBlock,
   ticketDueCents,
   ticketNumberLabel,
   unitsLeft,
@@ -44,7 +46,8 @@ import {
 import { forkJoin } from 'rxjs';
 import { ApiClient } from '../../../core/api/api-client';
 import { apiErrorMessage } from '../../../core/api/errors';
-import { formatCents } from '../../../core/format';
+import { centsToField, eurosToCents, formatCents, formatSignedCents } from '../../../core/format';
+import { NumericInput } from '../../../core/ui/numeric-input';
 import { PageHeader } from '../../../core/ui/page-header';
 import { pageScrollTop } from '../../../core/ui/page-scroll';
 import { ScrollFade } from '../../../core/ui/scroll-fade';
@@ -60,6 +63,8 @@ import {
   bentoTiles,
   cartRows,
   cartTotal,
+  pricedRows,
+  stockWithReturns,
   categoryTabs,
   quantityInCart,
   stepCategory,
@@ -68,6 +73,7 @@ import {
   type TileSize,
 } from './sales-logic';
 import { Icon } from '../../../core/ui/icon';
+import { Toast } from '../../../core/ui/toast';
 import { injectIsPhone, prefersReducedMotion } from '../../../core/ui/viewport';
 import { TicketPrinter } from '../../../core/print/ticket-printer';
 
@@ -75,8 +81,6 @@ import { TicketPrinter } from '../../../core/print/ticket-printer';
 const DRAG_SLOP = 6;
 /** Pixels of drag that are enough to open or close the sheet. */
 const DRAG_COMMIT = 60;
-/** How long the notice of a printed ticket stays on screen. */
-export const PRINTED_NOTICE_MS = 10_000;
 
 const DAY = new Intl.DateTimeFormat('es-ES', {
   day: 'numeric',
@@ -99,7 +103,9 @@ function clamp(value: number, min: number, max: number): number {
 @Component({
   selector: 'app-sales-page',
   imports: [
+    Toast,
     Icon,
+    NumericInput,
     RouterLink,
     AddButton,
     PageHeader,
@@ -128,14 +134,19 @@ function clamp(value: number, min: number, max: number): number {
       <button
         type="button"
         class="btn compensation"
-        aria-label="Vale de compensación"
+        aria-label="Generar vale"
         title="Un vale para el cliente sin cobrar nada"
         (click)="openCompensation()"
       >
         <app-icon name="gift" />
-        <span class="compensation-label">Vale de compensación</span>
+        <span class="compensation-label">Generar vale</span>
       </button>
-      <app-add-button label="Buscar producto" [fillOnMobile]="true" (pressed)="newSale()" />
+      <app-add-button
+        label="Buscar producto"
+        icon="search"
+        [fillOnMobile]="true"
+        (pressed)="newSale()"
+      />
     </app-page-header>
 
     @if (error(); as message) {
@@ -143,48 +154,32 @@ function clamp(value: number, min: number, max: number): number {
     }
     <div class="layout">
       <section class="catalog" aria-label="Productos">
-        <!-- The region is always there, so a screen reader announces the notice when it appears. -->
-        <div
-          class="toast-region"
-          role="status"
-          (mouseenter)="toastHeld.set(true)"
-          (mouseleave)="toastHeld.set(false)"
-          (focusin)="toastHeld.set(true)"
-          (focusout)="toastHeld.set(false)"
-        >
+        <app-toast class="toast-region" [notice]="printed()" (closed)="closePrinted($event)">
           @if (printed(); as last) {
-            <div class="printed-toast">
-              <app-icon name="check" class="toast-icon" />
-              @if (last.kind === 'ticket') {
-                <span class="toast-text">
-                  Ticket n.º {{ numberLabel(last.number) }} impreso · {{ money(last.totalCents) }}
-                  @if (last.voucherCode) {
-                    · vale {{ last.voucherCode }}
-                  }
-                </span>
-                <a
-                  class="see-ticket"
-                  routerLink="/gestion/tickets"
-                  [queryParams]="{ ticket: last.id }"
-                >
-                  Ver ticket
-                </a>
-              } @else {
-                <span class="toast-text">
-                  Vale {{ last.code }} de {{ money(last.amountCents) }} creado
-                </span>
-              }
-              <button
-                type="button"
-                class="toast-close"
-                aria-label="Cerrar aviso"
-                (click)="closePrinted()"
+            @if (last.kind === 'ticket') {
+              <span>
+                @if (last.rectifies) {
+                  Rectificativa {{ last.label }} de n.º {{ numberLabel(last.rectifies) }} ·
+                  {{ signed(last.totalCents) }}
+                } @else {
+                  Ticket n.º {{ last.label }} impreso · {{ money(last.totalCents) }}
+                }
+                @if (last.voucherCode) {
+                  · vale {{ last.voucherCode }}
+                }
+              </span>
+              <a
+                class="see-ticket"
+                routerLink="/gestion/tickets"
+                [queryParams]="{ ticket: last.id }"
               >
-                <app-icon name="x" />
-              </button>
-            </div>
+                Ver ticket
+              </a>
+            } @else {
+              <span>Vale {{ last.code }} de {{ money(last.amountCents) }} creado</span>
+            }
           }
-        </div>
+        </app-toast>
         <nav class="categories" aria-label="Categorías">
           <div #strip class="cat-strip" role="group" aria-label="Elegir categoría">
             @for (tab of tabs(); track tab.id) {
@@ -329,12 +324,12 @@ function clamp(value: number, min: number, max: number): number {
             <span class="sheet-grip" aria-hidden="true"></span>
             <span class="sheet-summary">
               <app-icon name="shopping-cart" />
-              <span class="sheet-title">Carrito</span>
+              <span class="sheet-title">{{ rectifying() ? 'Rectificativa' : 'Carrito' }}</span>
               <span class="sheet-count muted">{{ summary() }}</span>
             </span>
-            <strong class="sheet-total num">{{ money(dueCents()) }}</strong>
+            <strong class="sheet-total num">{{ dueText() }}</strong>
           </button>
-          <h2 id="cart-title">Carrito</h2>
+          <h2 id="cart-title">{{ rectifying() ? 'Rectificativa' : 'Carrito' }}</h2>
           @if (total().units) {
             <span class="muted cart-count">
               {{ total().units }} {{ total().units === 1 ? 'unidad' : 'unidades' }}
@@ -342,7 +337,7 @@ function clamp(value: number, min: number, max: number): number {
           }
           <button
             type="button"
-            class="btn sm redeem"
+            class="btn sm primary redeem"
             title="Un ticket, un ticket regalo o un vale que trae el cliente"
             [disabled]="saving()"
             (click)="openRedeem('')"
@@ -355,13 +350,25 @@ function clamp(value: number, min: number, max: number): number {
         <div id="cart-body" class="cart-body" [attr.inert]="phone() && !sheetOpen() ? '' : null">
           <div class="cart-scroll" appScrollFade>
             @if (loaded(); as ticket) {
-              <section class="inset-card" aria-label="Ticket que trae el cliente">
+              <section
+                class="inset-card"
+                [class.rectify]="rectifying()"
+                [attr.aria-label]="
+                  rectifying() ? 'Ticket que se rectifica' : 'Ticket que trae el cliente'
+                "
+              >
                 <header class="inset-card-head">
-                  <strong>Ticket n.º {{ numberLabel(ticket.number) }}</strong>
+                  <strong>
+                    {{ rectifying() ? 'Rectificar ticket' : 'Ticket' }} n.º
+                    {{ numberLabel(ticket.number) }}
+                  </strong>
                   <button
                     type="button"
                     class="btn ghost icon inset-card-close"
-                    aria-label="Quitar el ticket"
+                    [attr.aria-label]="
+                      rectifying() ? 'Cancelar la rectificación' : 'Quitar el ticket'
+                    "
+                    [title]="rectifying() ? 'Cancelar la rectificación' : 'Quitar el ticket'"
                     [disabled]="saving()"
                     (click)="dropTicket()"
                   >
@@ -375,13 +382,24 @@ function clamp(value: number, min: number, max: number): number {
                     }
                   </span>
                 </header>
-                @if (late()) {
+                @if (rectifying()) {
+                  <p class="muted inset-card-note">
+                    Se emite una factura rectificativa (serie R) por la diferencia; el ticket no
+                    cambia. Quita lo que sobra y añade lo que faltaba o va a otro precio.
+                  </p>
+                } @else if (late()) {
                   <p class="alert warning inset-card-note" role="status">
                     Fuera de plazo: el cambio es de {{ periodDays() }} días. Puedes seguir si es un
                     caso especial.
                   </p>
                 }
-                <p class="pick-hint muted">Marca lo que devuelve el cliente.</p>
+                <p class="pick-hint muted">
+                  {{
+                    rectifying()
+                      ? 'Marca lo que se quita del ticket.'
+                      : 'Marca lo que devuelve el cliente.'
+                  }}
+                </p>
                 <ul class="returns">
                   @for (line of ticket.lines; track line.productId) {
                     @let left = unitsLeft(line);
@@ -390,7 +408,7 @@ function clamp(value: number, min: number, max: number): number {
                       <input
                         type="checkbox"
                         class="return-check"
-                        [attr.aria-label]="'Devolver ' + line.name"
+                        [attr.aria-label]="(rectifying() ? 'Quitar ' : 'Devolver ') + line.name"
                         [disabled]="left === 0 || saving()"
                         [checked]="!!choice"
                         (change)="toggleReturn(line.productId, $any($event.target).checked)"
@@ -520,12 +538,29 @@ function clamp(value: number, min: number, max: number): number {
                   <li class="line">
                     <div class="line-text">
                       <span class="line-name" [title]="row.name">{{ row.name }}</span>
-                      <span class="line-unit muted num">
-                        {{ money(row.unitPriceCents) }} / ud.
-                        @if (row.quantity >= row.max) {
-                          · máx. {{ row.max }}
-                        }
-                      </span>
+                      @if (rectifying()) {
+                        <span class="line-unit line-price muted">
+                          <input
+                            #price
+                            class="input num"
+                            appNumeric="decimal"
+                            inputmode="decimal"
+                            autocomplete="off"
+                            [attr.aria-label]="'Precio por unidad de ' + row.name"
+                            [value]="field(row.unitPriceCents)"
+                            (change)="typePrice(row, price)"
+                            (keydown.enter)="price.blur()"
+                          />
+                          € / ud.
+                        </span>
+                      } @else {
+                        <span class="line-unit muted num">
+                          {{ money(row.unitPriceCents) }} / ud.
+                          @if (row.quantity >= row.max) {
+                            · máx. {{ row.max }}
+                          }
+                        </span>
+                      }
                     </div>
                     <span
                       class="stepper"
@@ -585,15 +620,15 @@ function clamp(value: number, min: number, max: number): number {
             }
 
             <div class="tail">
-              @if (exchange() || voucherUse()) {
+              @if (exchange() || voucherUse() || rectifying()) {
                 <dl class="breakdown">
                   <div>
-                    <dt class="muted">Nuevo</dt>
+                    <dt class="muted">{{ rectifying() ? 'Se añade' : 'Nuevo' }}</dt>
                     <dd class="num">{{ money(total().totalCents) }}</dd>
                   </div>
                   @if (exchange()) {
                     <div>
-                      <dt class="muted">Devuelto</dt>
+                      <dt class="muted">{{ rectifying() ? 'Se quita' : 'Devuelto' }}</dt>
                       <dd class="num">−{{ money(returned()) }}</dd>
                     </div>
                   }
@@ -605,7 +640,7 @@ function clamp(value: number, min: number, max: number): number {
                   }
                 </dl>
               }
-              @if (balance().owedCents) {
+              @if (balance().owedCents && !rectifying()) {
                 <p class="alert info owed" role="status">
                   Quedan <strong class="num">{{ money(balance().owedCents) }}</strong> a favor del
                   cliente: se imprimen en un vale.
@@ -646,13 +681,13 @@ function clamp(value: number, min: number, max: number): number {
 
           <footer class="cart-foot">
             <div class="cart-total">
-              <span>{{ exchange() || voucherUse() ? 'A pagar' : 'Total' }} · IVA incluido</span>
-              <strong class="num">{{ money(dueCents()) }}</strong>
+              <span>{{ totalLabel() }} · IVA incluido</span>
+              <strong class="num">{{ dueText() }}</strong>
             </div>
             <button
               type="button"
               class="btn primary ticket"
-              [disabled]="(!rows().length && !exchange()) || saving()"
+              [disabled]="!canCheckout() || saving()"
               (click)="checkout()"
             >
               <app-icon name="printer" />
@@ -707,7 +742,8 @@ function clamp(value: number, min: number, max: number): number {
 
     <app-payment-dialog
       [open]="paymentOpen()"
-      [dueCents]="dueCents()"
+      [dueCents]="abs(dueCents())"
+      [refund]="dueCents() < 0"
       [busy]="saving()"
       (paid)="generateTicket($event)"
       (closed)="paymentOpen.set(false)"
@@ -762,12 +798,21 @@ export class SalesPage {
   protected readonly redeemLookup = signal('');
   /** Query parameter: the number of a ticket to exchange (the «Cambio» of Tickets links here). */
   readonly cambio = input<string>();
+  /** Query parameter: the number of a ticket to rectify (the «Rectificar» of Tickets links here). */
+  readonly rectificar = input<string>();
+  /** The loaded ticket is being rectified: the sale makes a rectifying invoice of it. */
+  protected readonly rectifying = this.cart.rectifying;
+  /** While rectifying: the unit prices the cashier corrected, by product. */
+  private readonly prices = this.cart.prices;
   private readonly router = inject(Router);
   /** A voucher that pays (part of) the sale: as much as it costs, up to its balance. */
   protected readonly voucher = this.cart.voucher;
   protected readonly stockSearch = inject(StockSearchService);
 
   protected readonly money = formatCents;
+  protected readonly signed = formatSignedCents;
+  protected readonly field = centsToField;
+  protected readonly abs = Math.abs;
   protected readonly numberLabel = ticketNumberLabel;
   protected readonly unitsLeft = unitsLeft;
   protected readonly uncategorized = UNCATEGORIZED_LOOK;
@@ -786,20 +831,35 @@ export class SalesPage {
   protected readonly top = signal(0);
 
   // Data
-  protected readonly products = signal<Product[]>([]);
+  /** The stock as the server gave it. */
+  private readonly stock = signal<Product[]>([]);
+  /** What the till sells from: with the units given back to the shelf free to sell again. */
+  protected readonly products = computed(() =>
+    stockWithReturns(this.stock(), this.exchange()?.returns ?? []),
+  );
   private readonly categories = signal<StockCategory[]>([]);
   private readonly sales = signal<ProductSales[]>([]);
   protected readonly loading = signal(true);
   protected readonly saving = signal(false);
   protected readonly error = signal('');
   /**
-   * The last ticket printed, shown as a floating notice for `PRINTED_NOTICE_MS`, until it is
+   * The last ticket printed, shown as a floating notice (`TOAST_MS`), until it is
    * closed or something else is sold. `totalCents` is what the till took; `voucherCode` the
    * voucher an exchange left, if any. A compensation voucher printed on its own gets the same
    * notice, with its code and amount.
    */
   protected readonly printed = signal<
-    | { kind: 'ticket'; id: string; number: number; totalCents: number; voucherCode?: string }
+    | {
+        kind: 'ticket';
+        id: string;
+        number: number;
+        totalCents: number;
+        /** «000051» or «R-000003». */
+        label: string;
+        voucherCode?: string;
+        /** A rectifying invoice: the number of the ticket it corrects. */
+        rectifies?: number;
+      }
     | { kind: 'voucher'; code: string; amountCents: number }
     | null
   >(null);
@@ -807,8 +867,6 @@ export class SalesPage {
   protected readonly compensationOpen = signal(false);
   protected readonly compensationSaving = signal(false);
   protected readonly compensationError = signal('');
-  /** The pointer or the focus is on that notice: it does not go away meanwhile. */
-  protected readonly toastHeld = signal(false);
 
   protected readonly category = signal<CategoryFilter>('all');
 
@@ -825,7 +883,12 @@ export class SalesPage {
   );
   /** One or two products: they get the room of three columns instead of a lone small card. */
   protected readonly few = computed(() => this.tiles().length <= FEW_TILES);
-  protected readonly rows = computed(() => cartRows(this.cart.lines(), this.products()));
+  protected readonly rows = computed(() =>
+    pricedRows(
+      cartRows(this.cart.lines(), this.products()),
+      this.rectifying() ? this.prices() : {},
+    ),
+  );
   protected readonly total = computed(() => cartTotal(this.rows()));
   /** The returns of the loaded ticket: none until a line is ticked. */
   protected readonly exchange = computed<ExchangeDraft | null>(() => {
@@ -860,18 +923,43 @@ export class SalesPage {
   protected readonly balance = computed(() =>
     exchangeBalance(this.total().totalCents, this.returned()),
   );
+  /** What a rectification adds minus what it takes off: charged above zero, refunded below. */
+  protected readonly difference = computed(() => this.total().totalCents - this.returned());
   protected readonly voucherUse = computed(() =>
-    Math.min(this.voucher()?.balanceCents ?? 0, this.balance().payCents),
+    Math.min(
+      this.voucher()?.balanceCents ?? 0,
+      this.rectifying() ? Math.max(0, this.difference()) : this.balance().payCents,
+    ),
   );
-  /** What the till takes: the new products, minus the returns, minus the voucher. */
-  protected readonly dueCents = computed(() => this.balance().payCents - this.voucherUse());
-  protected readonly printLabel = computed(() =>
-    this.balance().owedCents > 0
-      ? 'Imprimir cambio y vale'
-      : this.exchange()
-        ? 'Imprimir cambio'
-        : 'Imprimir ticket',
+  /**
+   * What the till takes: the new products, minus the returns, minus the voucher. While rectifying
+   * it may go below zero: what is given back to the customer.
+   */
+  protected readonly dueCents = computed(() =>
+    this.rectifying()
+      ? this.difference() - this.voucherUse()
+      : this.balance().payCents - this.voucherUse(),
   );
+  protected readonly dueText = computed(() =>
+    this.rectifying() ? formatSignedCents(this.dueCents()) : formatCents(this.dueCents()),
+  );
+  protected readonly totalLabel = computed(() => {
+    if (this.rectifying()) return 'Diferencia';
+    return this.exchange() || this.voucherUse() ? 'A pagar' : 'Total';
+  });
+  /** Something to print: new products, or lines given back (an exchange or a rectification). */
+  protected readonly canCheckout = computed(() => this.rows().length > 0 || !!this.exchange());
+  protected readonly printLabel = computed(() => {
+    if (this.rectifying()) {
+      const due = this.dueCents();
+      if (due > 0) return `Cobrar ${formatCents(due)}`;
+      if (due < 0) return `Devolver ${formatCents(-due)}`;
+      return 'Imprimir rectificativa';
+    }
+    if (this.balance().owedCents > 0) return 'Imprimir cambio y vale';
+    if (this.exchange()) return 'Imprimir cambio';
+    return 'Imprimir ticket';
+  });
 
   /** The categories do not fit on the bar: only then are the arrows shown. */
   protected readonly stripOverflows = signal(false);
@@ -913,12 +1001,18 @@ export class SalesPage {
         });
       });
     });
-    // The notice of a printed ticket goes away on its own; a new one starts the count again, and
-    // the count waits while the pointer or the focus is on the notice.
-    effect((onCleanup) => {
-      if (!this.printed() || this.toastHeld()) return;
-      const timer = setTimeout(() => this.printed.set(null), PRINTED_NOTICE_MS);
-      onCleanup(() => clearTimeout(timer));
+    // A ticket sent from Tickets to rectify opens with it loaded; the address forgets it too.
+    effect(() => {
+      const number = this.rectificar();
+      if (!number) return;
+      untracked(() => {
+        this.lookUpToRectify(Number(number));
+        void this.router.navigate([], {
+          queryParams: { rectificar: null },
+          queryParamsHandling: 'merge',
+          replaceUrl: true,
+        });
+      });
     });
     // Leaving the phone layout drops the sheet.
     effect(() => {
@@ -972,7 +1066,7 @@ export class SalesPage {
       sales: this.api.topProducts(),
     }).subscribe({
       next: ({ products, categories, sales }) => {
-        this.products.set(products);
+        this.stock.set(products);
         this.categories.set(categories);
         this.sales.set(sales);
         if (!this.tabs().some((tab) => tab.id === this.category())) this.category.set('all');
@@ -1047,11 +1141,11 @@ export class SalesPage {
     });
   }
 
-  /** Closes the notice from its X; the focus goes to the chosen category, not to the page. */
-  protected closePrinted(): void {
+  /** The notice is gone; from its X, the focus goes to the chosen category, not to the page. */
+  protected closePrinted(by: 'button' | 'time'): void {
     this.printed.set(null);
-    this.toastHeld.set(false);
-    this.strip()?.nativeElement.querySelector<HTMLElement>('[aria-pressed="true"]')?.focus();
+    if (by === 'button')
+      this.strip()?.nativeElement.querySelector<HTMLElement>('[aria-pressed="true"]')?.focus();
   }
 
   /** A card with room for the word "Añadir": a wide one, or any when there are few (never on a phone). */
@@ -1183,7 +1277,58 @@ export class SalesPage {
 
   // Ticket
 
+  private lookUpToRectify(number: number): void {
+    if (!Number.isInteger(number) || number <= 0) return;
+    this.api.tickets({ number, limit: 1 }).subscribe({
+      next: ([ticket]) => {
+        if (!ticket) {
+          this.error.set(`No hay ningún ticket con el número ${number}`);
+          return;
+        }
+        const blocked = rectifyBlock(ticket);
+        if (blocked) this.error.set(blocked);
+        else this.startRectify(ticket);
+      },
+      error: (error: unknown) => this.error.set(apiErrorMessage(error)),
+    });
+  }
+
+  /**
+   * Loads a ticket to rectify: its lines to tick what comes off, and its invoice data and whether it
+   * was a gift, which the rectifying invoice keeps. The cart starts empty.
+   */
+  protected startRectify(ticket: Ticket): void {
+    this.clearCart();
+    this.printed.set(null);
+    this.error.set('');
+    this.loaded.set(ticket);
+    this.rectifying.set(true);
+    this.customer.set(ticket.customer ?? null);
+    this.wantsGift.set(!!ticket.giftCode);
+  }
+
+  /** The price typed for a line of a rectification; the product's own price, or nothing, drops it. */
+  protected typePrice(row: CartRow, input: HTMLInputElement): void {
+    const cents = eurosToCents(input.value);
+    const own = this.stock().find(({ id }) => id === row.productId)?.priceCents;
+    if (cents !== null && cents >= 0) {
+      this.prices.update((prices) => {
+        const { [row.productId]: _old, ...rest } = prices;
+        return cents === own ? rest : { ...rest, [row.productId]: cents };
+      });
+    }
+    // The typed text may have been corrected (letters, a negative) to the same price.
+    input.value = centsToField(
+      this.rows().find(({ productId }) => productId === row.productId)?.unitPriceCents ?? 0,
+    );
+  }
+
   protected loadTicket(ticket: Ticket): void {
+    if (this.rectifying()) {
+      this.redeemOpen.set(false);
+      this.error.set('Termina o cancela la rectificación antes de hacer un cambio');
+      return;
+    }
     this.loaded.set(ticket);
     this.choices.set({});
     this.redeemOpen.set(false);
@@ -1198,9 +1343,12 @@ export class SalesPage {
     this.error.set('');
   }
 
+  /** Drops the loaded ticket and, if it was being rectified, the rectification with it. */
   protected dropTicket(): void {
     this.loaded.set(null);
     this.choices.set({});
+    this.rectifying.set(false);
+    this.prices.set({});
   }
 
   /** A ticked line gives back one unit, back to the shelf; the cashier changes either. */
@@ -1264,6 +1412,8 @@ export class SalesPage {
     this.voucher.set(parked.voucher);
     this.customer.set(parked.customer);
     this.wantsGift.set(parked.gift);
+    this.rectifying.set(parked.rectifying);
+    this.prices.set(parked.prices);
     this.printed.set(null);
   }
 
@@ -1275,6 +1425,8 @@ export class SalesPage {
       voucher: this.voucher(),
       customer: this.customer(),
       gift: this.wantsGift(),
+      rectifying: this.rectifying(),
+      prices: this.prices(),
     };
   }
 
@@ -1283,38 +1435,47 @@ export class SalesPage {
    * returns cover it all) the ticket is made at once.
    */
   protected checkout(): void {
-    if ((!this.rows().length && !this.exchange()) || this.saving()) return;
-    if (this.dueCents() > 0) this.paymentOpen.set(true);
+    if (!this.canCheckout() || this.saving()) return;
+    if (this.dueCents() !== 0) this.paymentOpen.set(true);
     else this.generateTicket();
   }
 
   protected generateTicket(choice?: PaymentChoice): void {
     const rows = this.rows();
-    // An exchange may take nothing new: all of what is returned goes to a voucher.
-    if ((!rows.length && !this.exchange()) || this.saving()) return;
+    // An exchange may take nothing new (all of what is returned goes to a voucher), and a
+    // rectification may only take lines off.
+    if (!this.canCheckout() || this.saving()) return;
     this.error.set('');
     this.printed.set(null);
     const exchange = this.exchange();
     const customer = this.customer();
+    const rectifying = this.rectifying();
+    const prices = rectifying ? this.prices() : {};
+    // What comes back of the loaded ticket: the returns of an exchange, or what a rectification takes off.
+    const given = exchange && {
+      ticketId: exchange.ticketId,
+      returns: exchange.returns.map(({ productId, quantity, restock }) => ({
+        productId,
+        quantity,
+        restock,
+      })),
+    };
     // Only while it has something to pay: the cart may have shrunk since it was applied.
     const voucher = this.voucherUse() > 0 ? this.voucher() : null;
     this.saving.set(true);
     this.api
       .createTicket({
-        lines: rows.map(({ productId, quantity }) => ({ productId, quantity })),
+        lines: rows.map(({ productId, quantity }) => ({
+          productId,
+          quantity,
+          ...(prices[productId] !== undefined && { unitPriceCents: prices[productId] }),
+        })),
         ...(customer && { customer }),
         // A gift receipt lists what is taken: none without new products.
         ...(this.wantsGift() && rows.length > 0 && { gift: true }),
-        ...(exchange && {
-          exchange: {
-            ticketId: exchange.ticketId,
-            returns: exchange.returns.map(({ productId, quantity, restock }) => ({
-              productId,
-              quantity,
-              restock,
-            })),
-          },
-        }),
+        ...(given && !rectifying && { exchange: given }),
+        // A rectification may take nothing off: it only adds, or only corrects prices.
+        ...(rectifying && { rectify: given ?? { ticketId: this.loaded()!.id, returns: [] } }),
         ...(voucher && {
           voucher: {
             code: voucher.code,
@@ -1335,8 +1496,11 @@ export class SalesPage {
             kind: 'ticket',
             id: ticket.id,
             number: ticket.number,
-            totalCents: ticketDueCents(ticket),
+            label: documentNumberLabel(ticket),
+            // A rectification says the difference, with its sign; a sale, what the till took.
+            totalCents: ticket.rectifies ? ticket.totalCents : ticketDueCents(ticket),
             ...(ticket.voucherIssued && { voucherCode: ticket.voucherIssued.code }),
+            ...(ticket.rectifies && { rectifies: ticket.rectifies.number }),
           });
           // The units left in the stock changed.
           this.load();

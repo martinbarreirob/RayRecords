@@ -100,6 +100,12 @@ export function copiesOf(receipt: Pick<Receipt, 'gift' | 'voucherIssued'>): Rece
 /** What a receipt is called: a sales ticket is, in law, a simplified invoice. */
 export const RECEIPT_TITLE = 'Factura simplificada';
 
+/**
+ * What a rectifying invoice (series R) is called: it corrects a ticket already issued, which is
+ * never changed.
+ */
+export const RECTIFICATION_TITLE = 'Factura rectificativa';
+
 /** The title of the gift copy: it is not a tax document, only a proof of what was bought. */
 export const GIFT_TITLE = 'Ticket regalo';
 
@@ -141,7 +147,10 @@ export function receiptHtml(
   const footerHtml = shop.footer
     ? `<footer class="md">${receiptMarkdown(shop.footer)}</footer>`
     : '';
-  const unitsHtml = `<p class="units">${receipt.units} ${receipt.units === 1 ? 'artículo' : 'artículos'}</p>`;
+  const unitsHtml =
+    receipt.rectifies && receipt.units === 0
+      ? ''
+      : `<p class="units">${receipt.units} ${receipt.units === 1 ? 'artículo' : 'artículos'}</p>`;
   const note = (text: string) =>
     text ? `<div class="note md">${receiptMarkdown(text)}</div>` : '';
 
@@ -179,6 +188,29 @@ export function receiptHtml(
 ${sumsRow('Artículos nuevos', money(receipt.newCents))}
 ${sumsRow('Devuelto', `−${money(receipt.returnedCents)}`)}`
     : '';
+  // A rectifying invoice: what comes off the ticket (negative) and what is added, then both sums.
+  const items = receipt.rectifies
+    ? [
+        receipt.returns.length &&
+          `
+<p class="sub">Se quita</p>
+<ul>${returned}
+</ul>`,
+        receipt.lines.length &&
+          `
+<p class="sub">Se añade</p>
+<ul>${lines}
+</ul>`,
+        `
+${sumsRow('Se añade', money(receipt.newCents))}`,
+        `
+${sumsRow('Se quita', `−${money(receipt.returnedCents)}`)}`,
+      ]
+        .filter(Boolean)
+        .join('')
+    : `
+<ul>${lines}
+</ul>${exchangeBlock}`;
 
   const vat = receipt.vat
     .map(
@@ -198,9 +230,14 @@ ${sumsRow('Devuelto', `−${money(receipt.returnedCents)}`)}`
 </div>`
     : '';
 
+  const customerTitle = receipt.rectifies ? RECTIFICATION_TITLE : RECEIPT_TITLE;
+  const rectifiesHtml = receipt.rectifies
+    ? `\n  <p>Rectifica al ticket n.º ${ticketNumberLabel(receipt.rectifies.number)} del ${escapeHtml(day(receipt.rectifies.createdAt))}</p>`
+    : '';
+
   /** Each copy: its title and how it is drawn. */
   const COPIES: Record<ReceiptCopy, { title: string; draw: () => string }> = {
-    customer: { title: RECEIPT_TITLE, draw: customerCopy },
+    customer: { title: customerTitle, draw: customerCopy },
     gift: { title: GIFT_TITLE, draw: giftCopy },
     voucher: { title: VOUCHER_TITLE, draw: voucherCopy },
   };
@@ -209,7 +246,7 @@ ${sumsRow('Devuelto', `−${money(receipt.returnedCents)}`)}`
 <html lang="es">
 <head>
 <meta charset="utf-8">
-<title>${COPIES[copies[0] ?? 'customer'].title} n.º ${ticketNumberLabel(receipt.number)}</title>
+<title>${COPIES[copies[0] ?? 'customer'].title} n.º ${receipt.numberLabel}</title>
 <style>${rollStyles(width, text)}
   .logo { display: block; max-width: ${LOGO_WIDTH_SHARE * 100}%; height: auto; margin: 0 auto 2mm; }
   .logo.print { image-rendering: pixelated; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
@@ -246,19 +283,20 @@ ${copies.map((copy) => `<section class="copy">${COPIES[copy].draw()}</section>`)
 </body>
 </html>`;
 
-  /** The copy the customer keeps: every price, the VAT and, with an invoice, who it is made out to. */
+  /**
+   * The copy the customer keeps: every price, the VAT and, with an invoice, who it is made out to.
+   * A rectifying invoice names the ticket it corrects and lists what comes off it and what is added.
+   */
   function customerCopy(): string {
     return `
 ${headerHtml}
 <div class="meta">
-  <p class="kind">${RECEIPT_TITLE}</p>
-  <p>N.º ${ticketNumberLabel(receipt.number)}</p>
-  <p>Fecha de expedición: ${escapeHtml(format.date(receipt.createdAt))}</p>${
+  <p class="kind">${customerTitle}</p>
+  <p>N.º ${receipt.numberLabel}</p>
+  <p>Fecha de expedición: ${escapeHtml(format.date(receipt.createdAt))}</p>${rectifiesHtml}${
     receipt.exchangeOf ? '\n  <p class="kind">Cambio</p>' : ''
   }${receipt.gift ? `\n  <p>Ticket regalo: ${escapeHtml(receipt.gift.code)}</p>` : ''}
-</div>${customerBlock}
-<ul>${lines}
-</ul>${exchangeBlock}
+</div>${customerBlock}${items}
 <div class="total"><span>TOTAL</span><span>${money(receipt.totalCents)}</span></div>
 <p class="included">IVA incluido</p>${payment()}
 <table>
@@ -273,7 +311,8 @@ ${footerHtml}`;
   /**
    * How the total was settled: what a voucher paid and what it kept, or the voucher an exchange
    * issued for what was left in the customer's favour, then what the till took; and how the till
-   * took it, with what the customer handed over and the change when the cashier worked it out.
+   * took it, with what the customer handed over and the change when the cashier worked it out. A
+   * rectifying invoice says what is left to pay, or to give back, and how it went back.
    */
   function payment(): string {
     const { voucherPaid, voucherIssued, payment: paid } = receipt;
@@ -295,14 +334,21 @@ ${footerHtml}`;
         ),
       );
     }
-    if (rows.length) rows.push(sumsRow('A pagar', money(receipt.dueCents), 'due'));
-    if (paid) {
+    const refund = receipt.dueCents < 0;
+    if (rows.length || (receipt.rectifies && receipt.dueCents !== 0)) {
       rows.push(
-        sumsRow(
-          paid.method === 'card' ? 'Pagado con tarjeta' : 'Pagado en efectivo',
-          money(receipt.dueCents),
-        ),
+        sumsRow(refund ? 'A devolver' : 'A pagar', money(Math.abs(receipt.dueCents)), 'due'),
       );
+    }
+    if (paid) {
+      const label = refund
+        ? paid.method === 'card'
+          ? 'Devuelto a la tarjeta'
+          : 'Devuelto en efectivo'
+        : paid.method === 'card'
+          ? 'Pagado con tarjeta'
+          : 'Pagado en efectivo';
+      rows.push(sumsRow(label, money(Math.abs(receipt.dueCents))));
       if (paid.givenCents !== null) {
         rows.push(sumsRow('Entregado', money(paid.givenCents)));
         rows.push(sumsRow('Cambio', money(paid.changeCents ?? 0)));
@@ -324,7 +370,7 @@ ${footerHtml}`;
 ${headerHtml}
 <div class="meta">
   <p class="kind">${VOUCHER_TITLE}</p>
-  <p>Emitido con el ticket n.º ${ticketNumberLabel(receipt.number)}</p>
+  <p>Emitido con el ticket n.º ${receipt.numberLabel}</p>
   <p>Fecha: ${escapeHtml(day(receipt.createdAt))}</p>
   <p>${voucher.expiresAt ? `Válido hasta el ${escapeHtml(day(voucher.expiresAt))}` : 'Sin caducidad'}</p>
 </div>
@@ -348,7 +394,7 @@ ${footerHtml}`;
 ${headerHtml}
 <div class="meta">
   <p class="kind">${GIFT_TITLE}</p>
-  <p>N.º ${ticketNumberLabel(receipt.number)}</p>
+  <p>N.º ${receipt.numberLabel}</p>
   <p>Fecha de compra: ${escapeHtml(day(receipt.createdAt))}</p>${
     gift?.until ? `\n  <p>Cambios hasta el ${escapeHtml(day(gift.until))}</p>` : ''
   }

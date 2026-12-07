@@ -74,6 +74,10 @@
   .date {
     width: var(--date-width);
   }
+
+  .close-field .input {
+    width: 96px;
+  }
 }
 
 /*
@@ -171,6 +175,10 @@
   white-space: nowrap;
 }
 
+.c-state {
+  white-space: nowrap;
+}
+
 .capped {
   margin: 0;
   padding: var(--space-3);
@@ -238,10 +246,10 @@
   }
 }
 
+/* Five copies and changes: as many in a row as fit, wrapping on a narrow receipt. */
 .more-actions {
   display: grid;
-  grid-auto-columns: minmax(0, 1fr);
-  grid-auto-flow: column;
+  grid-template-columns: repeat(auto-fit, minmax(96px, 1fr));
   gap: var(--space-2);
 
   .btn {
@@ -412,6 +420,57 @@
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
+  font: inherit;
+  font-size: var(--text-xs);
+  cursor: pointer;
+}
+
+/* The corrections of how it was paid, side by side. */
+.pay-fixes {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+/* A rectifying invoice and the ticket it corrects: a line over the cards that leads to the other. */
+.ref-note {
+  margin: 0;
+  font-size: var(--text-sm);
+}
+
+.voucher-note {
+  margin: 0;
+}
+
+.voucher-facts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-3);
+  margin: 0;
+
+  div {
+    display: grid;
+    gap: 2px;
+  }
+
+  .wide {
+    grid-column: 1 / -1;
+  }
+
+  dt {
+    font-size: var(--text-xs);
+  }
+
+  dd {
+    margin: 0;
+    font-weight: 500;
+  }
+}
+
+.voucher-subtitle {
+  margin: 0;
+  font-size: var(--text-sm);
+  font-weight: 600;
 }
 
 /* The foot is kept short: units and VAT in one line by the total, then the actions. */
@@ -654,15 +713,5 @@
 
   .line-name {
     overflow-wrap: anywhere;
-  }
-}
-
-/* Phone: the format button takes all the free width of the header row, the add button keeps its text. */
-@media (width <= 767px) {
-  .edit-receipt {
-    flex: 1 1 0;
-    min-width: 0;
-    min-height: var(--control-height);
-    justify-content: center;
   }
 }

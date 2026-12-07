@@ -1,6 +1,12 @@
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
-import { provideRouter } from '@angular/router';
-import { DEFAULT_TIME_ZONE, todayIn, type Ticket } from '@rayrecords/shared';
+import { Router, provideRouter } from '@angular/router';
+import {
+  DEFAULT_TIME_ZONE,
+  todayIn,
+  type Ticket,
+  type Voucher,
+  type VouchersQuery,
+} from '@rayrecords/shared';
 import { NEVER, of, throwError } from 'rxjs';
 import { describe, expect, it, vi } from 'vitest';
 import { ApiClient, type TicketsQuery } from '../../../core/api/api-client';
@@ -33,9 +39,14 @@ const tickets = [
 ];
 
 describe('TicketsPage', () => {
-  function setup(load: () => unknown = () => of(tickets), opened?: string) {
+  function setup(
+    load: () => unknown = () => of(tickets),
+    opened?: string,
+    vouchers: Voucher[] = [],
+  ) {
     const api = {
       tickets: vi.fn((_query?: TicketsQuery) => load()),
+      vouchers: vi.fn((_query?: VouchersQuery) => of(vouchers)),
       business: () =>
         of({
           logo: '',
@@ -49,7 +60,7 @@ describe('TicketsPage', () => {
           voucherNote: '',
         }),
     };
-    const printer = { print: vi.fn() };
+    const printer = { print: vi.fn(), printVoucher: vi.fn() };
     TestBed.configureTestingModule({
       providers: [
         provideRouter([]),
@@ -112,10 +123,14 @@ describe('TicketsPage', () => {
 
   it('locks the payment of a ticket already in a cash close', () => {
     const closed = { ...tickets[0]!, payment: 'cash' as const, cashClose: 4 };
-    const { fixture } = setup(() => of([closed, ...tickets.slice(1)]));
+    const { fixture, api } = setup(() => of([closed, ...tickets.slice(1)]));
     const row = el(fixture).querySelector('.pay-row');
     expect(row?.textContent).toContain('Cierre n.º 4');
-    expect(row?.querySelector('button')).toBeNull();
+    expect(row?.textContent).not.toContain('Cambiar a');
+    // The lock leads to the tickets of that close.
+    row!.querySelector<HTMLButtonElement>('.badge.closed')!.click();
+    fixture.detectChanges();
+    expect(api.tickets).toHaveBeenLastCalledWith({ limit: 200, close: 4 });
   });
 
   /** The red «Anular» button next to the copies. */
@@ -123,7 +138,11 @@ describe('TicketsPage', () => {
     action(fixture, 'Anular') as HTMLButtonElement;
 
   it('voids a ticket from «Anular» and keeps it listed, marked and out of the total', () => {
-    const voided = { ...tickets[0]!, voidedAt: '2026-11-18T12:00:00.000Z' };
+    const voided = {
+      ...tickets[0]!,
+      voidedAt: '2026-12-08T12:00:00.000Z',
+      voidReason: 'test' as const,
+    };
     const { fixture, api } = setup();
     const voidTicket = vi.fn(() => of(voided));
     (api as unknown as Record<string, unknown>)['voidTicket'] = voidTicket;
@@ -133,11 +152,17 @@ describe('TicketsPage', () => {
     fixture.detectChanges();
     expect(document.body.textContent).toContain('Escribe el número del ticket');
 
-    (fixture.componentInstance as unknown as { voidTicket(n: number): void }).voidTicket(3);
+    const body = { number: 3, reason: 'test' as const };
+    (fixture.componentInstance as unknown as { voidTicket(b: unknown): void }).voidTicket(body);
     fixture.detectChanges();
-    expect(voidTicket).toHaveBeenCalledWith(tickets[0]!.id, { number: 3 });
+    expect(voidTicket).toHaveBeenCalledWith(tickets[0]!.id, body);
     expect(el(fixture).querySelector('tr.voided')?.textContent).toContain('Anulado');
-    expect(el(fixture).querySelector('.voided-note')?.textContent).toContain('no cuenta');
+    expect(el(fixture).querySelector('tr.voided .c-state .badge')?.getAttribute('title')).toBe(
+      'Anulado el 8 dic 2026 · Prueba',
+    );
+    const note = el(fixture).querySelector('.voided-note')?.textContent ?? '';
+    expect(note).toContain('Anulado el 8 dic 2026 · Prueba.');
+    expect(note).toContain('No cuenta');
     expect(el(fixture).querySelector('.ticket-actions')).toBeNull();
     // 510 + 500 left: the voided 700 no longer counts.
     expect(el(fixture).querySelector('.summary')?.textContent).toContain('10,10');
@@ -160,11 +185,35 @@ describe('TicketsPage', () => {
     expect(el(fixture).querySelector('.summary')?.textContent).toContain('17,10');
   });
 
-  it('does not let a ticket already in a cash close be voided, and says why', () => {
+  it('voids a ticket already in a cash close, which keeps it and cannot be reopened', () => {
     const closed = { ...tickets[0]!, cashClose: 4 };
-    const { fixture } = setup(() => of([closed, ...tickets.slice(1)]));
-    expect(voidOption(fixture).disabled).toBe(true);
-    expect(voidOption(fixture).title).toContain('cierre de caja n.º 4');
+    const voided = {
+      ...closed,
+      voidedAt: '2026-12-08T12:00:00.000Z',
+      voidReason: 'other' as const,
+      voidNote: 'Cobrado dos veces',
+    };
+    const { fixture, api } = setup(() => of([closed, ...tickets.slice(1)]));
+    const voidTicket = vi.fn(() => of(voided));
+    (api as unknown as Record<string, unknown>)['voidTicket'] = voidTicket;
+    expect(voidOption(fixture).disabled).toBe(false);
+    voidOption(fixture).click();
+    fixture.detectChanges();
+    expect(document.body.textContent).toContain('Está en el cierre n.º 4: el cierre no cambia');
+
+    (fixture.componentInstance as unknown as { voidTicket(b: unknown): void }).voidTicket({
+      number: closed.number,
+      reason: 'other',
+      note: 'Cobrado dos veces',
+    });
+    fixture.detectChanges();
+    const note = el(fixture).querySelector('.voided-note')?.textContent ?? '';
+    expect(note).toContain('Anulado el 8 dic 2026 · Otro motivo: Cobrado dos veces.');
+    expect(note).toContain('Sigue en el cierre n.º 4');
+    expect(el(fixture).querySelector('.voided-note button')).toBeNull();
+    expect(el(fixture).querySelector('tr.voided .c-state .badge')?.getAttribute('title')).toContain(
+      'en el cierre de caja n.º 4',
+    );
   });
 
   it('makes the gift receipt once and prints it again with the same code afterwards', () => {
@@ -229,10 +278,26 @@ describe('TicketsPage', () => {
     expect(action(fixture, 'Cambio')).toBeUndefined();
   });
 
-  it('links the ticket format screen from the toolbar', () => {
+  it('links the ticket format screen with a settings icon and a label the phone hides', () => {
     const { fixture } = setup();
-    const link = el(fixture).querySelector<HTMLAnchorElement>('a.edit-receipt')!;
-    expect(link.getAttribute('href')).toBe('/gestion/tickets/formato');
+    const link = el(fixture).querySelector<HTMLAnchorElement>(
+      'a[href="/gestion/tickets/formato"]',
+    )!;
+    expect(link.classList).toContain('icon-phone');
+    expect(link.querySelector('app-icon')).not.toBeNull();
+    expect(link.querySelector('.label')?.textContent?.trim()).toBe('Formato de ticket');
+  });
+
+  it('names the export button so it still reads when a phone shows only its icon', () => {
+    const { fixture } = setup();
+    const trigger = el(fixture).querySelector<HTMLButtonElement>(
+      'app-page-header app-dropdown button',
+    )!;
+    expect(trigger.getAttribute('aria-label')).toBe('Exportar los tickets');
+    expect(trigger.classList).toContain('icon-phone');
+    expect(trigger.classList).toContain('btn');
+    expect(trigger.querySelector('app-icon')).not.toBeNull();
+    expect(trigger.querySelector('.label')?.textContent?.trim()).toBe('Exportar');
   });
 
   it('announces the loading until the tickets arrive', () => {
@@ -472,5 +537,221 @@ describe('TicketsPage', () => {
   it('shows the error when the tickets cannot be loaded', () => {
     const { fixture } = setup(() => throwError(() => new Error('sin conexión')));
     expect(el(fixture).querySelector('.alert[role="alert"]')).not.toBeNull();
+  });
+
+  const compensation: Voucher = {
+    id: 'c'.repeat(24),
+    code: 'VL-ABC123',
+    amountCents: 1500,
+    balanceCents: 500,
+    expiresAt: null,
+    issuedBy: null,
+    compensation: { reason: 'Disco rayado' },
+    redemptions: [
+      {
+        ticketId: tickets[0]!.id,
+        number: 3,
+        amountCents: 1000,
+        createdAt: '2026-11-18T09:32:00.000Z',
+      },
+    ],
+    createdAt: '2026-11-19T10:00:00.000Z',
+  };
+
+  it('lists the compensation vouchers with the tickets, apart from their total', () => {
+    const { fixture, api, printer } = setup(undefined, undefined, [compensation]);
+    expect(api.vouchers).toHaveBeenCalledWith({ kind: 'compensation' });
+    // The newest first: the voucher was given after the tickets.
+    expect(numbers(fixture)).toEqual(['VL-ABC123', '000003', '000002', '000001']);
+    expect(el(fixture).querySelector('.shown')?.textContent).toContain('3 tickets');
+    expect(el(fixture).querySelector('.shown')?.textContent).toContain('1 vale');
+    expect(el(fixture).querySelector('.shown')?.textContent).not.toContain('15,00');
+
+    const detail = el(fixture).querySelector('.receipt')!;
+    expect(detail.querySelector('h2')?.textContent).toContain('VL-ABC123');
+    expect(detail.textContent).toContain('no cuenta en el cierre de caja');
+    expect(detail.textContent).toContain('Disco rayado');
+    expect(detail.textContent).toContain('Ticket n.º 000003');
+    [...detail.querySelectorAll<HTMLButtonElement>('button')]
+      .find((b) => b.textContent?.includes('Imprimir vale'))!
+      .click();
+    expect(printer.printVoucher).toHaveBeenCalled();
+  });
+
+  it('filters by what is shown, by state for the till and by close', () => {
+    const { fixture, api } = setup(undefined, undefined, [compensation]);
+    const pick = (label: string) => {
+      [...el(fixture).querySelectorAll<HTMLButtonElement>('.filters button')]
+        .find((b) => b.textContent?.trim() === label)!
+        .click();
+      fixture.detectChanges();
+    };
+
+    pick('Vales');
+    expect(numbers(fixture)).toEqual(['VL-ABC123']);
+    // What is shown only filters what is loaded: the server is not asked again.
+    expect(api.tickets).toHaveBeenCalledTimes(1);
+    expect(api.vouchers).toHaveBeenCalledTimes(1);
+    pick('Gastados');
+    expect(numbers(fixture)).toEqual([]);
+    pick('Con saldo');
+    expect(numbers(fixture)).toEqual(['VL-ABC123']);
+
+    pick('Tickets');
+    expect(numbers(fixture)).toEqual(['000003', '000002', '000001']);
+    pick('Abiertos');
+    expect(api.tickets).toHaveBeenLastCalledWith({ limit: 200, state: 'open' });
+
+    const close = el(fixture).querySelector<HTMLInputElement>('#tickets-close')!;
+    close.value = '7';
+    close.dispatchEvent(new Event('change'));
+    fixture.detectChanges();
+    expect(api.tickets).toHaveBeenLastCalledWith({ limit: 200, close: 7, state: 'open' });
+  });
+
+  it('says in its own column whether each ticket is open, in a close or voided', () => {
+    const { fixture } = setup(() =>
+      of([
+        { ...tickets[0]! },
+        { ...tickets[1]!, cashClose: 4 },
+        { ...tickets[2]!, voidedAt: '2026-11-18T10:00:00.000Z' },
+      ]),
+    );
+    const states = [...el(fixture).querySelectorAll('tbody td.c-state')].map((td) =>
+      td.textContent?.trim(),
+    );
+    expect(states).toEqual(['Abierto', 'Cierre n.º 4', 'Anulado']);
+  });
+
+  it('shows the tickets of the close named in the address', () => {
+    const { fixture, api } = setup();
+    fixture.componentRef.setInput('cierre', '4');
+    fixture.detectChanges();
+    expect(api.tickets).toHaveBeenLastCalledWith({ limit: 200, close: 4 });
+    expect(el(fixture).querySelector<HTMLInputElement>('#tickets-close')?.value).toBe('4');
+  });
+
+  it('sends a ticket to Ventas to rectify it, and not a voided one', () => {
+    const voided = { ...tickets[1]!, voidedAt: '2026-11-18T10:00:00.000Z' };
+    const { fixture } = setup(() => of([tickets[0]!, voided]));
+    const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+    action(fixture, 'Rectificar')!.click();
+    expect(navigate).toHaveBeenCalledWith(['/gestion/ventas'], {
+      queryParams: { rectificar: '000003' },
+    });
+
+    el(fixture).querySelectorAll<HTMLButtonElement>('.row-key')[1]!.click();
+    fixture.detectChanges();
+    // A voided ticket offers no copies or corrections, «Rectificar» included.
+    expect(action(fixture, 'Rectificar')).toBeUndefined();
+  });
+
+  describe('rectifying invoices', () => {
+    const original: Ticket = {
+      ...tickets[1]!,
+      payment: 'cash',
+      rectifiedBy: [{ ticketId: 'f'.repeat(24), number: 1, series: 'R' }],
+    };
+    const rectifying: Ticket = {
+      id: 'f'.repeat(24),
+      number: 1,
+      series: 'R',
+      lines: [],
+      returns: [
+        {
+          productId: original.lines[0]!.productId,
+          name: 'Agua',
+          quantity: 2,
+          unitPriceCents: 60,
+          restock: true,
+        },
+      ],
+      totalCents: -120,
+      payment: 'card',
+      rectifies: { ticketId: original.id, number: 2, createdAt: original.createdAt },
+      createdAt: '2026-11-19T09:00:00.000Z',
+    };
+
+    it('lists one as «R-…», tagged, and links it both ways with its original', () => {
+      const { fixture } = setup(() => of([rectifying, tickets[0]!, original]));
+      const list = el(fixture).querySelector('.list')!;
+      expect(numbers(fixture)[0]).toContain('R-000001');
+      expect(list.textContent).toContain('Rectificativa');
+      expect(list.textContent).toContain('Rectificado');
+
+      // It opens first: its title, the ticket it corrects, what it takes off and the refund.
+      expect(receiptTitle(fixture)).toContain('Rectificativa R-000001');
+      const receipt = el(fixture).querySelector('.receipt')!;
+      expect(receipt.textContent?.replace(/\s+/g, ' ')).toContain('Rectifica al n.º 000002');
+      expect(receipt.textContent).toContain('Se quita del ticket n.º 000002');
+      expect(el(fixture).querySelector('.pay-row')?.textContent).toContain('Devuelto a la tarjeta');
+      // A rectifying invoice is corrected through its original, and is no exchange.
+      expect(action(fixture, 'Rectificar')).toBeUndefined();
+      expect(action(fixture, 'Cambio')).toBeUndefined();
+
+      el(fixture).querySelectorAll<HTMLButtonElement>('.row-key')[2]!.click();
+      fixture.detectChanges();
+      expect(el(fixture).querySelector('.receipt')?.textContent?.replace(/\s+/g, ' ')).toContain(
+        'Rectificado por R-000001',
+      );
+      // The original cannot be voided while it has rectifications.
+      const voiding = action(fixture, 'Anular') as HTMLButtonElement;
+      expect(voiding.disabled).toBe(true);
+      expect(voiding.title).toContain('rectificativas');
+    });
+
+    it('finds one by «R-1» and not the ticket n.º 1', () => {
+      const { fixture } = setup(() => of([rectifying, ...tickets]));
+      type(fixture, 'R-1');
+      expect(numbers(fixture)).toHaveLength(1);
+      expect(numbers(fixture)[0]).toContain('R-000001');
+    });
+  });
+
+  it('applies a voucher forgotten at the till: it says what goes back and saves it', async () => {
+    const paid = { ...tickets[0]!, payment: 'cash' as const };
+    const voucher: Voucher = {
+      id: '9'.repeat(24),
+      code: 'VL-7Q3K2M',
+      amountCents: 300,
+      balanceCents: 300,
+      expiresAt: null,
+      issuedBy: null,
+      redemptions: [],
+      createdAt: '2026-11-01T10:00:00.000Z',
+    };
+    const saved: Ticket = {
+      ...paid,
+      voucherPaid: { code: voucher.code, amountCents: 300, balanceCents: 0 },
+    };
+    const { fixture, api } = setup(() => of([paid, ...tickets.slice(1)]));
+    const lookUp = vi.fn(() => of(voucher));
+    const updateTicket = vi.fn(() => of(saved));
+    Object.assign(api, { voucher: lookUp, updateTicket });
+
+    const apply = [...el(fixture).querySelectorAll<HTMLButtonElement>('.pay-row button')].find(
+      (node) => node.textContent?.includes('Aplicar vale'),
+    )!;
+    apply.click();
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const code = document.querySelector<HTMLInputElement>('#ticket-voucher-code')!;
+    code.value = 'vl-7q3k2m';
+    code.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+    code.form!.dispatchEvent(new Event('submit'));
+    fixture.detectChanges();
+    expect(lookUp).toHaveBeenCalledWith('VL-7Q3K2M');
+    const dialog = document.querySelector('.p-dialog')!;
+    expect(dialog.textContent).toMatch(/Devuelve 3,00\s€ en efectivo al cliente/);
+
+    [...dialog.querySelectorAll<HTMLButtonElement>('.btn.primary')]
+      .find((node) => node.textContent?.includes('Aplicar vale'))!
+      .click();
+    fixture.detectChanges();
+    expect(updateTicket).toHaveBeenCalledWith(paid.id, { voucher: { code: 'VL-7Q3K2M' } });
+    // With the voucher on it, the ticket shows it and cannot take another.
+    expect(el(fixture).querySelector('.pay-row')?.textContent).not.toContain('Aplicar vale');
   });
 });

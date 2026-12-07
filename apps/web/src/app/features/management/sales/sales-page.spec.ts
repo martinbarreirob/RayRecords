@@ -14,7 +14,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { ApiClient } from '../../../core/api/api-client';
 import { TicketPrinter } from '../../../core/print/ticket-printer';
 import { CartStore } from './cart.store';
-import { PRINTED_NOTICE_MS, SalesPage } from './sales-page';
+import { TOAST_MS } from '../../../core/ui/toast';
+import { SalesPage } from './sales-page';
 
 const LOOK = { icon: 'tag', color: '#ededed', iconColor: '#2b2b2b' } as const;
 
@@ -610,6 +611,182 @@ describe('SalesPage', () => {
     });
   });
 
+  describe('rectifying a ticket', () => {
+    const original: Ticket = {
+      id: 'e'.repeat(24),
+      number: 5,
+      lines: [{ productId: water.id, name: 'Agua', quantity: 2, unitPriceCents: 50 }],
+      totalCents: 100,
+      customer: { name: 'Ana Pérez', taxId: '12345678Z', address: 'Calle Mayor 1' },
+      payment: 'cash',
+      createdAt: '2026-11-18T10:00:00.000Z',
+    };
+    const rectifying: Ticket = {
+      ...ticket,
+      id: 'f'.repeat(24),
+      number: 1,
+      series: 'R',
+      totalCents: -50,
+      payment: 'card',
+      rectifies: { ticketId: original.id, number: 5, createdAt: original.createdAt },
+    };
+
+    function start(fixture: ComponentFixture<SalesPage>, number = '000005'): void {
+      fixture.componentRef.setInput('rectificar', number);
+      fixture.detectChanges();
+    }
+    const tick = (fixture: ComponentFixture<SalesPage>) => {
+      el(fixture).querySelector<HTMLInputElement>('.return-check')!.click();
+      fixture.detectChanges();
+    };
+    const method = (name: 'Efectivo' | 'Tarjeta') =>
+      [...document.querySelectorAll<HTMLButtonElement>('.method')].find((node) =>
+        node.textContent?.includes(name),
+      )!;
+
+    it('loads the ticket sent from Tickets as a rectification and drops it from the address', () => {
+      const tickets = vi.fn(() => of([original]));
+      const { fixture } = setup({ tickets });
+      start(fixture);
+      expect(tickets).toHaveBeenCalledWith({ number: 5, limit: 1 });
+      expect(TestBed.inject(Router).navigate).toHaveBeenCalledWith([], {
+        queryParams: { rectificar: null },
+        queryParamsHandling: 'merge',
+        replaceUrl: true,
+      });
+      const card = el(fixture).querySelector('.inset-card.rectify')!;
+      expect(card.querySelector('.inset-card-head strong')?.textContent).toContain(
+        'Rectificar ticket n.º 000005',
+      );
+      expect(card.textContent).toContain('factura rectificativa (serie R)');
+      expect(card.textContent).toContain('Marca lo que se quita del ticket.');
+      expect(el(fixture).querySelector('#cart-title')?.textContent).toContain('Rectificativa');
+      // The invoice data of the ticket stays with the rectification.
+      expect(el(fixture).querySelector('.invoice')?.textContent).toContain('Factura · Ana');
+      expect(el(fixture).querySelector('.cart-total')?.textContent).toContain('Diferencia');
+      // Nothing taken off or added yet: nothing to print.
+      expect(button(el(fixture), 'Imprimir rectificativa').disabled).toBe(true);
+    });
+
+    it('says why a ticket cannot be rectified and leaves the cart alone', () => {
+      const voided = { ...original, voidedAt: '2026-11-19T10:00:00.000Z' };
+      const { fixture } = setup({ tickets: () => of([voided]) });
+      start(fixture, '5');
+      expect(el(fixture).querySelector('.alert')?.textContent).toContain('no se puede rectificar');
+      expect(TestBed.inject(CartStore).rectifying()).toBe(false);
+      expect(el(fixture).querySelector('.inset-card')).toBeNull();
+    });
+
+    it('refunds what is taken off, by the way the cashier picks, and says so', () => {
+      const createTicket = vi.fn((_input: CreateTicket) => of(rectifying));
+      const { fixture, printer } = setup({ tickets: () => of([original]), createTicket });
+      start(fixture);
+      tick(fixture);
+      expect(el(fixture).querySelector('.breakdown')?.textContent).toContain('Se quita');
+      expect(el(fixture).querySelector('.cart-total strong')?.textContent).toContain('−0,50');
+
+      button(el(fixture), 'Devolver 0,50').click();
+      fixture.detectChanges();
+      expect(document.querySelector('.p-dialog')?.textContent).toContain('A devolver');
+      // A refund has no change to work out.
+      expect(document.querySelector('.change-switch')).toBeNull();
+      method('Tarjeta').click();
+      fixture.detectChanges();
+
+      expect(createTicket).toHaveBeenCalledWith({
+        lines: [],
+        customer: original.customer,
+        rectify: {
+          ticketId: original.id,
+          returns: [{ productId: water.id, quantity: 1, restock: true }],
+        },
+        payment: 'card',
+      });
+      expect(printer.print).toHaveBeenCalledWith(rectifying);
+      expect(el(fixture).querySelector('.toast')?.textContent?.replace(/\s+/g, ' ')).toContain(
+        'Rectificativa R-000001 de n.º 000005 · −0,50 €',
+      );
+      expect(TestBed.inject(CartStore).rectifying()).toBe(false);
+      expect(el(fixture).querySelector('#cart-title')?.textContent).toContain('Carrito');
+    });
+
+    it('corrects the price of a line: taken off and added again at the price typed', () => {
+      const { fixture, api } = setup({ tickets: () => of([original]) });
+      start(fixture);
+      tick(fixture);
+      button(el(fixture), 'Otro igual').click();
+      fixture.detectChanges();
+      const price = el(fixture).querySelector<HTMLInputElement>('.line-price input')!;
+      expect(price.value).toBe('0,60');
+      price.value = '0,40';
+      price.dispatchEvent(new Event('change'));
+      fixture.detectChanges();
+      expect(el(fixture).querySelector('.line-total')?.textContent).toContain('0,40');
+
+      button(el(fixture), 'Devolver 0,10').click();
+      fixture.detectChanges();
+      method('Efectivo').click();
+      fixture.detectChanges();
+      expect(api.createTicket).toHaveBeenCalledWith({
+        lines: [{ productId: water.id, quantity: 1, unitPriceCents: 40 }],
+        customer: original.customer,
+        rectify: {
+          ticketId: original.id,
+          returns: [{ productId: water.id, quantity: 1, restock: true }],
+        },
+        payment: 'cash',
+      });
+    });
+
+    it('charges what is added, with nothing taken off', () => {
+      const { fixture, api } = setup({ tickets: () => of([original]) });
+      start(fixture);
+      addToCart(fixture, 'Café');
+      expect(el(fixture).querySelector('.cart-total strong')?.textContent).toContain('+3,50');
+      // Only a rectification lets the price be typed.
+      expect(el(fixture).querySelector('.line-price input')).not.toBeNull();
+      button(el(fixture), 'Cobrar 3,50').click();
+      fixture.detectChanges();
+      expect(document.querySelector('.p-dialog')?.textContent).toContain('A cobrar');
+      method('Efectivo').click();
+      fixture.detectChanges();
+      expect(api.createTicket).toHaveBeenCalledWith({
+        lines: [{ productId: coffee.id, quantity: 1 }],
+        customer: original.customer,
+        rectify: { ticketId: original.id, returns: [] },
+        payment: 'cash',
+      });
+    });
+
+    it('drops the rectification with the close button of its card', () => {
+      const { fixture } = setup({ tickets: () => of([original]) });
+      start(fixture);
+      addToCart(fixture, 'Café');
+      button(el(fixture), 'Cancelar la rectificación').click();
+      fixture.detectChanges();
+      expect(el(fixture).querySelector('.inset-card')).toBeNull();
+      expect(TestBed.inject(CartStore).rectifying()).toBe(false);
+      // Back to a sale: the price is no longer typed.
+      expect(el(fixture).querySelector('.line-price')).toBeNull();
+      expect(button(el(fixture), 'Imprimir ticket')).toBeDefined();
+    });
+
+    it('does not take a ticket from «Canjear» in the middle of a rectification', () => {
+      const { fixture } = setup({ tickets: () => of([original]) });
+      start(fixture);
+      (fixture.componentInstance as unknown as { loadTicket(t: Ticket): void }).loadTicket({
+        ...original,
+        id: 'a'.repeat(24),
+        number: 9,
+      });
+      fixture.detectChanges();
+      expect(el(fixture).querySelector('.alert')?.textContent).toContain(
+        'cancela la rectificación',
+      );
+      expect(el(fixture).querySelector('.inset-card-head strong')?.textContent).toContain('000005');
+    });
+  });
+
   it('prints the ticket, empties the cart and stays on the sale', () => {
     const { fixture, api, printer } = setup();
     addToCart(fixture, 'Agua');
@@ -630,13 +807,13 @@ describe('SalesPage', () => {
     expect(TestBed.inject(Router).navigate).not.toHaveBeenCalled();
 
     // It says what was printed and links to it, until something else is sold.
-    const notice = el(fixture).querySelector('.printed-toast')!;
+    const notice = el(fixture).querySelector('.toast')!;
     expect(notice.textContent).toContain('Ticket n.º 000007 impreso');
     expect(notice.querySelector('a')?.getAttribute('href')).toBe(
       `/gestion/tickets?ticket=${ticket.id}`,
     );
     addToCart(fixture, 'Agua');
-    expect(el(fixture).querySelector('.printed-toast')).toBeNull();
+    expect(el(fixture).querySelector('.toast')).toBeNull();
   });
 
   it('asks how it is paid before printing, and sends the card', () => {
@@ -683,7 +860,7 @@ describe('SalesPage', () => {
     fixture.detectChanges();
     el(fixture).querySelector<HTMLButtonElement>('[aria-label="Cerrar aviso"]')!.click();
     fixture.detectChanges();
-    expect(el(fixture).querySelector('.printed-toast')).toBeNull();
+    expect(el(fixture).querySelector('.toast')).toBeNull();
     // The live region stays, ready for the next notice; the focus goes back to the categories.
     expect(el(fixture).querySelector('.toast-region[role="status"]')).not.toBeNull();
     expect(document.activeElement?.classList.contains('cat')).toBe(true);
@@ -696,12 +873,14 @@ describe('SalesPage', () => {
       addToCart(fixture, 'Agua');
       printTicket(fixture);
       fixture.detectChanges();
-      vi.advanceTimersByTime(PRINTED_NOTICE_MS - 1);
+      vi.advanceTimersByTime(TOAST_MS - 1);
       fixture.detectChanges();
-      expect(el(fixture).querySelector('.printed-toast')).not.toBeNull();
+      expect(el(fixture).querySelector('.toast')).not.toBeNull();
       vi.advanceTimersByTime(1);
       fixture.detectChanges();
-      expect(el(fixture).querySelector('.printed-toast')).toBeNull();
+      expect(el(fixture).querySelector('.toast')).toBeNull();
+      // Gone by itself, it leaves the focus where the cashier had it.
+      expect(document.activeElement?.classList.contains('cat')).toBe(false);
     } finally {
       vi.useRealTimers();
     }
@@ -717,15 +896,15 @@ describe('SalesPage', () => {
       const region = el(fixture).querySelector<HTMLElement>('.toast-region')!;
       region.dispatchEvent(new FocusEvent('focusin'));
       fixture.detectChanges();
-      vi.advanceTimersByTime(PRINTED_NOTICE_MS * 2);
+      vi.advanceTimersByTime(TOAST_MS * 2);
       fixture.detectChanges();
-      expect(el(fixture).querySelector('.printed-toast')).not.toBeNull();
+      expect(el(fixture).querySelector('.toast')).not.toBeNull();
       // Once it leaves, the count starts again.
       region.dispatchEvent(new FocusEvent('focusout'));
       fixture.detectChanges();
-      vi.advanceTimersByTime(PRINTED_NOTICE_MS);
+      vi.advanceTimersByTime(TOAST_MS);
       fixture.detectChanges();
-      expect(el(fixture).querySelector('.printed-toast')).toBeNull();
+      expect(el(fixture).querySelector('.toast')).toBeNull();
     } finally {
       vi.useRealTimers();
     }
@@ -739,7 +918,7 @@ describe('SalesPage', () => {
     printTicket(fixture);
     fixture.detectChanges();
     expect(printer.print).not.toHaveBeenCalled();
-    expect(el(fixture).querySelector('.printed-toast')).toBeNull();
+    expect(el(fixture).querySelector('.toast')).toBeNull();
   });
 
   describe('compensation voucher', () => {
@@ -757,7 +936,7 @@ describe('SalesPage', () => {
 
     /** Opens the dialog from the header, types the amount and confirms. */
     async function create(fixture: ComponentFixture<SalesPage>, amount: string): Promise<void> {
-      button(el(fixture), 'Vale de compensación').click();
+      button(el(fixture), 'Generar vale').click();
       fixture.detectChanges();
       await fixture.whenStable();
       fixture.detectChanges();
@@ -775,7 +954,16 @@ describe('SalesPage', () => {
       const header = el(fixture).querySelector('app-page-header')!;
       expect(header.textContent).toContain('Buscar producto');
       expect(header.textContent).not.toContain('Nueva venta');
-      expect(button(el(fixture), 'Vale de compensación')).toBeDefined();
+      expect(button(el(fixture), 'Generar vale')).toBeDefined();
+    });
+
+    it('marks «Buscar producto» with a magnifier, not the plus sign', () => {
+      const { fixture } = setup();
+      const paths = [
+        ...el(fixture).querySelectorAll('app-page-header app-add-button app-icon path'),
+      ].map((path) => path.getAttribute('d'));
+      expect(paths).toContain('M21 21l-6 -6');
+      expect(paths).not.toContain('M12 5l0 14');
     });
 
     it('creates the voucher, prints it and says so', async () => {
@@ -787,7 +975,7 @@ describe('SalesPage', () => {
       expect(printer.printVoucher).toHaveBeenCalledWith(voucher);
       expect(printer.print).not.toHaveBeenCalled();
       expect(document.querySelector('#compensation-voucher-form')).toBeNull();
-      const notice = el(fixture).querySelector('.printed-toast')!;
+      const notice = el(fixture).querySelector('.toast')!;
       expect(notice.textContent?.replace(/\s+/g, ' ')).toContain(
         'Vale VL-7K3Q9X de 12,50 € creado',
       );
@@ -803,7 +991,7 @@ describe('SalesPage', () => {
       expect(printer.printVoucher).not.toHaveBeenCalled();
       expect(document.querySelector('#compensation-voucher-form')).not.toBeNull();
       expect(document.querySelector('.p-dialog [role="alert"]')).not.toBeNull();
-      expect(el(fixture).querySelector('.printed-toast')).toBeNull();
+      expect(el(fixture).querySelector('.toast')).toBeNull();
     });
   });
 

@@ -184,6 +184,62 @@ describe('receiptHtml', () => {
     });
   });
 
+  describe('rectifying invoice', () => {
+    const withDay = { ...format, day: () => '6 dic 2026' };
+    const refund: Ticket = {
+      ...ticket,
+      number: 1,
+      series: 'R',
+      lines: [],
+      returns: [
+        {
+          productId: 'b'.repeat(24),
+          name: 'Disco',
+          quantity: 1,
+          unitPriceCents: 1210,
+          restock: true,
+        },
+      ],
+      rectifies: { ticketId: 'e'.repeat(24), number: 123, createdAt: '2026-12-06T10:00:00.000Z' },
+      totalCents: -1210,
+      payment: 'cash',
+    };
+
+    it('names itself, the ticket it corrects and the date of that ticket', () => {
+      const html = receiptHtml(buildReceipt(refund, shop), 80, withDay);
+      expect(html).toContain('<p class="kind">Factura rectificativa</p>');
+      expect(html).not.toContain('Factura simplificada');
+      expect(html).toContain('N.º R-000001');
+      expect(html).toContain('Rectifica al ticket n.º 000123 del 6 dic 2026');
+      expect(html).toContain('<title>Factura rectificativa n.º R-000001</title>');
+    });
+
+    it('takes the removed lines off and says what goes back, and how', () => {
+      const html = receiptHtml(buildReceipt(refund, shop), 80, withDay);
+      expect(html).toContain('<p class="sub">Se quita</p>');
+      expect(html).toContain('−12,10 €');
+      expect(html).not.toContain('<p class="sub">Se añade</p>');
+      expect(html).toContain('<span>A devolver</span><span>12,10 €</span>');
+      expect(html).toContain('<span>Devuelto en efectivo</span><span>12,10 €</span>');
+      expect(html).not.toContain('artículos');
+
+      const card = receiptHtml(buildReceipt({ ...refund, payment: 'card' }, shop), 80, withDay);
+      expect(card).toContain('Devuelto a la tarjeta');
+    });
+
+    it('lists what is added and charges the difference', () => {
+      const charge: Ticket = {
+        ...refund,
+        lines: [{ productId: 'd'.repeat(24), name: 'Vinilo', quantity: 1, unitPriceCents: 1610 }],
+        totalCents: 400,
+      };
+      const html = receiptHtml(buildReceipt(charge, shop), 80, withDay);
+      expect(html).toContain('<p class="sub">Se añade</p>');
+      expect(html).toContain('<span>A pagar</span><span>4,00 €</span>');
+      expect(html).toContain('<span>Pagado en efectivo</span><span>4,00 €</span>');
+    });
+  });
+
   describe('voucher', () => {
     const day = { ...format, day: () => '2 jun 2027' };
     const issued: Ticket = {

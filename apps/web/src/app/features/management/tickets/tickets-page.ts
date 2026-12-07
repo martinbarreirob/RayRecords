@@ -7,6 +7,7 @@ import {
   input,
   signal,
   untracked,
+  type WritableSignal,
 } from '@angular/core';
 import { NgTemplateOutlet } from '@angular/common';
 import { FormsModule } from '@angular/forms';
@@ -16,13 +17,18 @@ import {
   EMPTY_SHOP,
   PAYMENT_LABELS,
   buildReceipt,
+  documentNumberLabel,
+  exactRectificationNumber,
   ticketPayment,
   exactTicketNumber,
   ticketNumberLabel,
   todayIn,
   voidBlock,
+  rectifyBlock,
   type Ticket,
   type TicketCustomer,
+  type VoidTicket,
+  type Voucher,
 } from '@rayrecords/shared';
 import type { Subscription } from 'rxjs';
 import { ApiClient } from '../../../core/api/api-client';
@@ -34,6 +40,7 @@ import { downloadText } from '../../../core/text-export';
 import { Dropdown } from '../../../core/ui/dropdown';
 import { TicketCustomerDialog } from './ticket-customer-dialog';
 import { TicketVoidDialog } from './ticket-void-dialog';
+import { TicketVoucherDialog, type VoucherToApply } from './ticket-voucher-dialog';
 import {
   ALL_DATES,
   EXPORT_LIMIT,
@@ -59,7 +66,25 @@ import {
   canExchange,
   countedTickets,
   exchangeDeadline,
-  voidedLabel,
+  voidSummary,
+  canReopenVoided,
+  formatTicketDate,
+  KIND_CHOICES,
+  STATE_CHOICES,
+  VOUCHER_CHOICES,
+  VOUCHER_STATE_LABELS,
+  filterVouchers,
+  listEntries,
+  ticketStateBadge,
+  rectificationBadge,
+  ticketTitle,
+  canApplyVoucher,
+  toVoucherRows,
+  type KindFilter,
+  type ListEntry,
+  type StateFilter,
+  type VoucherFilter,
+  type VoucherRow,
   type DateRange,
   type RangePreset,
   type TicketRow,
@@ -74,11 +99,13 @@ import { TicketPrinter } from '../../../core/print/ticket-printer';
 import { BusinessStore } from '../../../core/business/business.store';
 import { ConfirmationService } from 'primeng/api';
 import { ConfirmDialogModule } from 'primeng/confirmdialog';
-import { RouterLink } from '@angular/router';
+import { Router, RouterLink } from '@angular/router';
 
 /**
  * The tickets generated in sales, newest first, with the chosen one opened next to the list as a
- * receipt. `?ticket=<id>` opens a specific one (the sales screen links here after a sale).
+ * receipt. `?ticket=<id>` opens a specific one (the sales screen links here after a sale) and
+ * `?cierre=<n>` shows the tickets of a cash close. The compensation vouchers are listed with them:
+ * they are not sales and the cash close does not count them, but they are given at the till.
  */
 @Component({
   selector: 'app-tickets-page',
@@ -96,6 +123,7 @@ import { RouterLink } from '@angular/router';
     Dropdown,
     TicketCustomerDialog,
     TicketVoidDialog,
+    TicketVoucherDialog,
     ScrollFade,
   ],
   providers: [ConfirmationService],
@@ -113,9 +141,9 @@ import { RouterLink } from '@angular/router';
       [hideEyebrowOnMobile]="true"
       [stretchActions]="true"
     >
-      <app-dropdown class="export" label="Exportar los tickets">
+      <app-dropdown label="Exportar los tickets" buttonClass="btn icon-phone">
         <app-icon trigger name="download" />
-        <span trigger>{{ exporting() ? 'Exportando…' : 'Exportar' }}</span>
+        <span trigger class="label">{{ exporting() ? 'Exportando…' : 'Exportar' }}</span>
         <div panel class="dd-menu" role="menu" aria-label="Exportar">
           <p class="dd-note">Se exporta lo que dejan la búsqueda y los filtros.</p>
           <button
@@ -132,11 +160,11 @@ import { RouterLink } from '@angular/router';
           </button>
         </div>
       </app-dropdown>
-      <a class="btn edit-receipt" routerLink="/gestion/tickets/formato">
-        <app-icon name="pencil" />
-        Formato de ticket
+      <a class="btn icon-phone" routerLink="/gestion/tickets/formato" title="Formato de ticket">
+        <app-icon name="settings" />
+        <span class="label">Formato de ticket</span>
       </a>
-      <app-add-button label="Nueva venta" (pressed)="stockSearch.show()" />
+      <app-add-button label="Nueva venta" [fillOnMobile]="true" (pressed)="stockSearch.show()" />
     </app-page-header>
 
     @if (error(); as message) {
@@ -151,7 +179,7 @@ import { RouterLink } from '@angular/router';
           type="search"
           autocomplete="off"
           enterkeyhint="search"
-          placeholder="Buscar por número o producto…"
+          placeholder="Buscar por número, producto o vale…"
           [ngModel]="query()"
           (ngModelChange)="query.set($event ?? '')"
         />
@@ -187,6 +215,20 @@ import { RouterLink } from '@angular/router';
       [hidden]="!filtersOpen()"
     >
       <div class="field">
+        <span id="tickets-filter-kind">Mostrar</span>
+        <div class="segmented" role="group" aria-labelledby="tickets-filter-kind">
+          @for (choice of kindChoices; track choice.id) {
+            <button
+              type="button"
+              [attr.aria-pressed]="kind() === choice.id"
+              (click)="setKind(choice.id)"
+            >
+              {{ choice.label }}
+            </button>
+          }
+        </div>
+      </div>
+      <div class="field">
         <span id="tickets-filter-date">Fecha</span>
         <div class="segmented" role="group" aria-labelledby="tickets-filter-date">
           @for (preset of presets; track preset.id) {
@@ -218,7 +260,52 @@ import { RouterLink } from '@angular/router';
           (valueChange)="setRange({ from: range().from, to: $event })"
         />
       </div>
-      <div class="field">
+      @if (kind() !== 'vouchers') {
+        <div class="field">
+          <span id="tickets-filter-state">Estado</span>
+          <div class="segmented" role="group" aria-labelledby="tickets-filter-state">
+            @for (choice of stateChoices; track choice.id) {
+              <button
+                type="button"
+                [attr.aria-pressed]="state() === choice.id"
+                (click)="setState(choice.id)"
+              >
+                {{ choice.label }}
+              </button>
+            }
+          </div>
+        </div>
+        <div class="field close-field">
+          <label for="tickets-close">Cierre n.º</label>
+          <input
+            id="tickets-close"
+            class="input num"
+            type="text"
+            inputmode="numeric"
+            autocomplete="off"
+            placeholder="Todos"
+            [value]="closeNumber() ?? ''"
+            (change)="setClose($any($event.target).value)"
+            (keydown.enter)="setClose($any($event.target).value)"
+          />
+        </div>
+      } @else {
+        <div class="field">
+          <span id="tickets-filter-voucher">Vales</span>
+          <div class="segmented" role="group" aria-labelledby="tickets-filter-voucher">
+            @for (choice of voucherChoices; track choice.id) {
+              <button
+                type="button"
+                [attr.aria-pressed]="voucherFilter() === choice.id"
+                (click)="voucherFilter.set(choice.id)"
+              >
+                {{ choice.label }}
+              </button>
+            }
+          </div>
+        </div>
+      }
+      <div class="field" [hidden]="kind() === 'vouchers'">
         <span id="tickets-filter-invoice">Factura</span>
         <div class="segmented" role="group" aria-labelledby="tickets-filter-invoice">
           @for (choice of invoiceChoices; track choice.id) {
@@ -241,64 +328,116 @@ import { RouterLink } from '@angular/router';
 
     <div class="layout" appFitViewport>
       <section class="list" aria-label="Lista de tickets" [attr.aria-busy]="loading()">
-        @if (loading() && !rows().length) {
+        @if (loading() && !entries().length) {
           <p class="sr-only" role="status">Cargando tickets…</p>
           <ul class="ghosts skel-in" aria-hidden="true">
             @for (width of ghostRows; track $index) {
               <li><span class="skeleton line" [style.width.%]="width"></span></li>
             }
           </ul>
-        } @else if (visible().length) {
+        } @else if (entries().length) {
           <div class="table-scroll sticky-head">
             <table class="table">
               <thead>
                 <tr>
                   <th scope="col">N.º</th>
                   <th scope="col">Fecha</th>
+                  <th scope="col" class="c-state">Estado</th>
                   <th scope="col" class="num c-units">Artículos</th>
                   <th scope="col" class="num">Total</th>
                 </tr>
               </thead>
               <tbody>
-                @for (row of visible(); track row.id) {
-                  <tr
-                    [class.selected]="row.id === selected()?.id"
-                    [class.voided]="!!row.voidedAt"
-                    (click)="select(row)"
-                  >
-                    <td>
-                      <button
-                        type="button"
-                        class="row-key"
-                        [attr.aria-pressed]="row.id === selected()?.id"
-                        [attr.aria-label]="'Ver el ticket número ' + numberLabel(row.number)"
-                        (click)="select(row); $event.stopPropagation()"
-                      >
-                        {{ numberLabel(row.number) }}
-                      </button>
-                    </td>
-                    <td class="c-when">
-                      {{ row.when }}
-                      @if (row.voidedAt) {
-                        <span class="badge danger" [title]="'Anulado el ' + voidedLabel(row)">
-                          Anulado
+                @for (entry of entries(); track entry.id) {
+                  @if (entry.kind === 'voucher') {
+                    @let voucher = entry.voucher;
+                    <tr
+                      class="voucher-row"
+                      [class.selected]="voucher.id === selectedVoucher()?.id"
+                      (click)="select(entry)"
+                    >
+                      <td>
+                        <button
+                          type="button"
+                          class="row-key"
+                          [attr.aria-pressed]="voucher.id === selectedVoucher()?.id"
+                          [attr.aria-label]="'Ver el vale ' + voucher.code"
+                          (click)="select(entry); $event.stopPropagation()"
+                        >
+                          {{ voucher.code }}
+                        </button>
+                      </td>
+                      <td class="c-when">
+                        {{ voucher.when }}
+                        <span
+                          class="badge accent"
+                          title="Vale para el cliente: no es una venta ni cuenta en el cierre de caja"
+                        >
+                          Vale
                         </span>
-                      }
-                      @if (row.customer) {
-                        <span class="badge" [title]="'Factura a nombre de ' + row.customer.name">
-                          Factura
+                      </td>
+                      <td class="c-state">
+                        <span class="badge" [class.success]="voucher.state === 'ok'">
+                          {{ stateLabel(voucher) }}
                         </span>
-                      }
-                      @if (row.voucherIssued) {
-                        <span class="badge" [title]="'Vale ' + row.voucherIssued.code">Vale</span>
-                      }
-                      @if (row.giftCode) {
-                        <span class="badge" [title]="'Ticket regalo ' + row.giftCode">Regalo</span>
-                      }
-                    </td>
-                    <td class="num c-units">{{ row.units }}</td>
-                    <td class="num c-total">{{ money(row.totalCents) }}</td>
-                  </tr>
+                      </td>
+                      <td class="num c-units muted">—</td>
+                      <td class="num c-total muted" title="No suma en el total de los tickets">
+                        {{ money(voucher.amountCents) }}
+                      </td>
+                    </tr>
+                  } @else {
+                    @let row = entry.ticket;
+                    <tr
+                      [class.selected]="row.id === selected()?.id"
+                      [class.voided]="!!row.voidedAt"
+                      (click)="select(entry)"
+                    >
+                      <td>
+                        <button
+                          type="button"
+                          class="row-key"
+                          [attr.aria-pressed]="row.id === selected()?.id"
+                          [attr.aria-label]="'Ver ' + title(row)"
+                          (click)="select(entry); $event.stopPropagation()"
+                        >
+                          {{ docLabel(row) }}
+                        </button>
+                      </td>
+                      <td class="c-when">
+                        {{ row.when }}
+                        @if (row.customer) {
+                          <span class="badge" [title]="'Factura a nombre de ' + row.customer.name">
+                            Factura
+                          </span>
+                        }
+                        @if (row.voucherIssued) {
+                          <span class="badge" [title]="'Vale ' + row.voucherIssued.code">Vale</span>
+                        }
+                        @if (row.giftCode) {
+                          <span class="badge" [title]="'Ticket regalo ' + row.giftCode"
+                            >Regalo</span
+                          >
+                        }
+                      </td>
+                      <td class="c-state">
+                        @let badge = stateBadge(row);
+                        <span
+                          class="badge"
+                          [class.danger]="badge.tone === 'danger'"
+                          [class.success]="badge.tone === 'success'"
+                          [title]="badge.title"
+                        >
+                          {{ badge.label }}
+                        </span>
+                        @if (rectification(row); as tag) {
+                          <span class="badge" [title]="tag.title">{{ tag.label }}</span>
+                        }
+                      </td>
+                      <td class="num c-units">{{ row.units }}</td>
+                      <td class="num c-total">{{ money(row.totalCents) }}</td>
+                    </tr>
+                  }
                 }
               </tbody>
             </table>
@@ -307,12 +446,12 @@ import { RouterLink } from '@angular/router';
             <p class="capped muted">Se muestran los {{ limit }} tickets más recientes.</p>
           }
           <p class="summary muted" aria-live="polite">{{ shownLabel() }}</p>
-        } @else if (!rows().length && filterCount()) {
+        } @else if (!listed().length && filterCount()) {
           <p class="empty">
-            No hay tickets con esos filtros.
+            No hay nada con esos filtros.
             <button type="button" class="btn sm" (click)="clearFilters()">Quitar filtros</button>
           </p>
-        } @else if (!rows().length) {
+        } @else if (!listed().length) {
           <p class="empty">
             Todavía no hay tickets. Se crean en «Ventas» con el botón «Imprimir ticket».
           </p>
@@ -327,15 +466,20 @@ import { RouterLink } from '@angular/router';
       @if (phone()) {
         <!-- Phone: the ticket is a bottom sheet; it closes with a tap outside or by dragging it down. -->
         @let ticket = selected();
+        @let shownVoucher = selectedVoucher();
         <app-bottom-sheet
           [state]="sheetOpen() ? 'expanded' : 'closed'"
           (stateChange)="sheetOpen.set($event !== 'closed')"
           [collapsible]="false"
-          [label]="ticket ? 'Ticket n.º ' + numberLabel(ticket.number) : 'Ticket'"
+          [label]="ticket ? title(ticket) : shownVoucher ? 'Vale ' + shownVoucher.code : 'Ticket'"
         >
           <span sheetHeader class="sheet-title">
+            @if (shownVoucher) {
+              <span class="sheet-name">Vale {{ shownVoucher.code }}</span>
+              <span class="muted">{{ shownVoucher.when }}</span>
+            }
             @if (ticket) {
-              <span class="sheet-name">Ticket n.º {{ numberLabel(ticket.number) }}</span>
+              <span class="sheet-name">{{ title(ticket) }}</span>
               <span class="muted">{{ ticket.when }}</span>
               @if (ticket.voidedAt) {
                 <span class="badge danger">Anulado</span>
@@ -353,6 +497,12 @@ import { RouterLink } from '@angular/router';
             <div class="receipt-sheet">
               <ng-container *ngTemplateOutlet="lines; context: { $implicit: ticket }" />
             </div>
+          } @else if (shownVoucher) {
+            <div class="receipt-sheet">
+              <ng-container
+                *ngTemplateOutlet="voucherDetail; context: { $implicit: shownVoucher }"
+              />
+            </div>
           }
         </app-bottom-sheet>
       } @else {
@@ -360,7 +510,7 @@ import { RouterLink } from '@angular/router';
           @if (selected(); as ticket) {
             <header class="receipt-head">
               <span class="head-title">
-                <h2>Ticket n.º {{ numberLabel(ticket.number) }}</h2>
+                <h2>{{ title(ticket) }}</h2>
                 <span class="muted" title="Fecha de expedición">{{ ticket.when }}</span>
                 @if (ticket.voidedAt) {
                   <span class="badge danger">Anulado</span>
@@ -376,6 +526,14 @@ import { RouterLink } from '@angular/router';
               }
             </header>
             <ng-container *ngTemplateOutlet="lines; context: { $implicit: ticket }" />
+          } @else if (selectedVoucher(); as voucher) {
+            <header class="receipt-head">
+              <span class="head-title">
+                <h2>Vale {{ voucher.code }}</h2>
+                <span class="muted" title="Fecha de emisión">{{ voucher.when }}</span>
+              </span>
+            </header>
+            <ng-container *ngTemplateOutlet="voucherDetail; context: { $implicit: voucher }" />
           } @else if (!loading()) {
             <p class="receipt-empty muted">Elige un ticket de la lista para ver su detalle.</p>
           }
@@ -388,18 +546,28 @@ import { RouterLink } from '@angular/router';
         <div class="voided-note" role="status">
           <app-icon name="alert-circle" />
           <span class="voided-text">
-            Anulado el {{ voidedLabel(ticket) }}: no cuenta en el cierre de caja ni en los totales.
+            {{ voidSummary(ticket) }}.
+            @if (ticket.cashClose) {
+              Sigue en el cierre n.º {{ ticket.cashClose }}, que no cambia: allí consta como anulado
+              después del cierre. Si la venta fue real, haz un ticket nuevo.
+            } @else {
+              No cuenta en el cierre de caja ni en los totales.
+            }
           </span>
-          <button
-            type="button"
-            class="btn sm"
-            title="Deshace la anulación: el ticket vuelve a contar en la caja"
-            [disabled]="busy()"
-            (click)="confirmReopen(ticket)"
-          >
-            <app-icon name="repeat" />
-            {{ reopenSaving() ? 'Reabriendo…' : 'Reabrir' }}
-          </button>
+          <!-- A voided rectification is not brought back (another one is made instead), nor one
+               voided inside a cash close (that close is a day already counted). -->
+          @if (canReopenVoided(ticket)) {
+            <button
+              type="button"
+              class="btn sm"
+              title="Deshace la anulación: el ticket vuelve a contar en la caja"
+              [disabled]="busy()"
+              (click)="confirmReopen(ticket)"
+            >
+              <app-icon name="repeat" />
+              {{ reopenSaving() ? 'Reabriendo…' : 'Reabrir' }}
+            </button>
+          }
         </div>
       } @else {
         <!-- Printing the ticket is what is asked for most: one wide button, the other copies under it. -->
@@ -447,7 +615,24 @@ import { RouterLink } from '@angular/router';
                 <app-icon class="edit-mark" name="pencil" />
               }
             </button>
-            @if (exchangeable(ticket)) {
+            <!-- A rectifying invoice is corrected through its original: no «Rectificar» on it. -->
+            @if (!ticket.series) {
+              @let notRectifiable = rectifyBlock(ticket);
+              <button
+                type="button"
+                class="btn"
+                [title]="
+                  notRectifiable ??
+                  'Factura rectificativa: abre Ventas con este ticket para quitar o añadir artículos, o corregir un precio. El ticket no cambia.'
+                "
+                [disabled]="!!notRectifiable || busy()"
+                (click)="rectify(ticket)"
+              >
+                <app-icon name="pencil" />
+                Rectificar
+              </button>
+            }
+            @if (exchangeable(ticket) && !ticket.series) {
               <a
                 class="btn"
                 title="Cambio o devolución: abre Ventas con este ticket"
@@ -463,7 +648,9 @@ import { RouterLink } from '@angular/router';
             <button
               type="button"
               class="btn void"
-              [title]="blocked ?? 'Anula el ticket: deja de contar en el cierre de caja'"
+              [title]="
+                blocked ?? 'Anula un ticket que no debió existir: deja de contar en los totales'
+              "
               [disabled]="!!blocked || busy()"
               (click)="openVoid()"
             >
@@ -480,6 +667,57 @@ import { RouterLink } from '@angular/router';
       <!-- One scroll for everything above the total: the exchange and the voucher as cards, as in
            the cart of Ventas, then the lines sold. -->
       <div class="receipt-body" appScrollFade>
+        @if (ticket.rectifies; as original) {
+          <p class="ref-note muted">
+            Rectifica al
+            <button
+              type="button"
+              class="link"
+              (click)="showTicket(original.ticketId, original.number)"
+            >
+              n.º {{ numberLabel(original.number) }}
+            </button>
+            del {{ dayLabel(original.createdAt) }}.
+          </p>
+        }
+        @if (ticket.rectifiedBy?.length) {
+          <p class="ref-note muted">
+            Rectificado por
+            @for (by of ticket.rectifiedBy; track by.ticketId; let last = $last) {
+              <button
+                type="button"
+                class="link"
+                (click)="showTicket(by.ticketId, by.number, by.series)"
+              >
+                {{ docLabel(by) }}</button
+              >{{ last ? '.' : ',' }}
+            }
+          </p>
+        }
+        @if (receipt?.rectifies; as rectifies) {
+          <section class="inset-card" aria-label="Se quita del ticket original">
+            <header class="inset-card-head">
+              <strong>Se quita del ticket n.º {{ numberLabel(rectifies.number) }}</strong>
+              <span class="inset-card-meta muted">A lo que se cobró entonces</span>
+            </header>
+            @if (receipt?.returns?.length) {
+              <ul class="lines returns">
+                @for (line of receipt?.returns ?? []; track $index) {
+                  <li>
+                    <span class="line-qty num">{{ line.quantity }} ×</span>
+                    <span class="line-name">
+                      {{ line.name }}
+                      <small class="muted num">{{ money(line.unitPriceCents) }} / ud.</small>
+                    </span>
+                    <span class="line-total num">−{{ money(line.totalCents) }}</span>
+                  </li>
+                }
+              </ul>
+            } @else {
+              <p class="muted">Nada: solo añade artículos.</p>
+            }
+          </section>
+        }
         @if (receipt?.exchangeOf; as exchangeOf) {
           <section class="inset-card" aria-label="Devolución">
             <header class="inset-card-head">
@@ -516,7 +754,7 @@ import { RouterLink } from '@angular/router';
               <strong>
                 Vale {{ paid.code }}
                 @if (paid.compensation) {
-                  (compensación)
+                  (generado sin cobrar)
                 }
               </strong>
               <span class="inset-card-meta muted">
@@ -560,16 +798,22 @@ import { RouterLink } from '@angular/router';
             {{ units(ticket.units) }} · {{ vatSummary(receipt?.vat ?? []) }}
           </span>
           <span class="total">
-            Total <strong class="num">{{ money(ticket.totalCents) }}</strong>
+            {{ ticket.series ? 'Diferencia' : 'Total' }}
+            <strong class="num">{{ money(ticket.totalCents) }}</strong>
           </span>
         </div>
-        <!-- How the till took it; it can be corrected until a cash close takes the ticket in. -->
-        @if ((receipt?.dueCents ?? 0) > 0) {
+        <!-- How the till took it (or gave it back); it can be corrected until a cash close takes
+             the ticket in: the method, or a voucher that was not applied. -->
+        @if ((receipt?.dueCents ?? 0) !== 0) {
           @let method = ticketPayment(ticket);
           <div class="pay-row">
             <span class="pay-method">
               <app-icon [name]="method === 'card' ? 'credit-card' : 'cash'" />
-              {{ paymentLabels[method] }}
+              @if ((receipt?.dueCents ?? 0) < 0) {
+                Devuelto {{ method === 'card' ? 'a la tarjeta' : 'en efectivo' }}
+              } @else {
+                {{ paymentLabels[method] }}
+              }
               @if (receipt?.payment?.givenCents; as given) {
                 <span class="muted num">
                   · entregado {{ money(given) }}, cambio
@@ -578,26 +822,109 @@ import { RouterLink } from '@angular/router';
               }
             </span>
             @if (ticket.cashClose) {
-              <span
+              <button
+                type="button"
                 class="badge closed"
-                [title]="'En el cierre de caja n.º ' + ticket.cashClose + ': su pago ya no cambia'"
+                [title]="
+                  'En el cierre de caja n.º ' +
+                  ticket.cashClose +
+                  ': su pago ya no cambia. Pulsa para ver los tickets de ese cierre'
+                "
+                (click)="setClose(ticket.cashClose)"
               >
                 <app-icon name="lock" />
                 Cierre n.º {{ ticket.cashClose }}
-              </span>
-            } @else if (!ticket.voidedAt) {
-              <button
-                type="button"
-                class="btn ghost sm"
-                [disabled]="busy()"
-                (click)="switchPayment(ticket)"
-              >
-                Cambiar a {{ method === 'card' ? 'efectivo' : 'tarjeta' }}
               </button>
+            } @else if (!ticket.voidedAt) {
+              <span class="pay-fixes">
+                <button
+                  type="button"
+                  class="btn ghost sm"
+                  [disabled]="busy()"
+                  (click)="switchPayment(ticket)"
+                >
+                  Cambiar a {{ method === 'card' ? 'efectivo' : 'tarjeta' }}
+                </button>
+                @if (voucherApplicable(ticket)) {
+                  <button
+                    type="button"
+                    class="btn ghost sm"
+                    title="El cliente traía un vale que no se aplicó: paga parte de lo cobrado y se le devuelve"
+                    [disabled]="busy()"
+                    (click)="openVoucher()"
+                  >
+                    <app-icon name="ticket" />
+                    Aplicar vale
+                  </button>
+                }
+              </span>
             }
           </div>
         }
         <ng-container *ngTemplateOutlet="actions; context: { $implicit: ticket }" />
+      </footer>
+    </ng-template>
+
+    <ng-template #voucherDetail let-voucher>
+      <div class="receipt-body" appScrollFade>
+        <p class="alert info voucher-note" role="note">
+          Vale generado sin cobrar nada: no es una venta y no cuenta en el cierre de caja. Lo que
+          paga se suma aparte.
+        </p>
+        <dl class="voucher-facts">
+          <div>
+            <dt class="muted">Importe</dt>
+            <dd class="num">{{ money(voucher.amountCents) }}</dd>
+          </div>
+          <div>
+            <dt class="muted">Le queda</dt>
+            <dd class="num">{{ money(voucher.balanceCents) }}</dd>
+          </div>
+          <div>
+            <dt class="muted">Estado</dt>
+            <dd>{{ stateLabel(voucher) }}</dd>
+          </div>
+          <div>
+            <dt class="muted">Caduca</dt>
+            <dd>{{ voucher.expiresAt ? dateLabel(voucher.expiresAt) : 'Sin caducidad' }}</dd>
+          </div>
+          @if (voucher.compensation?.reason) {
+            <div class="wide">
+              <dt class="muted">Motivo</dt>
+              <dd>{{ voucher.compensation?.reason }}</dd>
+            </div>
+          }
+        </dl>
+        @if (voucher.redemptions.length) {
+          <h3 class="voucher-subtitle">Usado en</h3>
+          <ul class="lines">
+            @for (use of voucher.redemptions; track use.ticketId) {
+              <li>
+                <span class="line-name">
+                  <button
+                    type="button"
+                    class="link"
+                    (click)="showTicket(use.ticketId, use.number, use.series)"
+                  >
+                    {{ title(use) }}
+                  </button>
+                  <small class="muted">{{ dateLabel(use.createdAt) }}</small>
+                </span>
+                <span class="line-total num">−{{ money(use.amountCents) }}</span>
+              </li>
+            }
+          </ul>
+        } @else {
+          <p class="muted">Todavía no se ha usado.</p>
+        }
+      </div>
+      <footer class="receipt-foot">
+        <div class="ticket-actions">
+          <button type="button" class="btn primary" (click)="printVoucher(voucher)">
+            <app-icon name="printer" />
+            Imprimir vale
+          </button>
+        </div>
       </footer>
     </ng-template>
 
@@ -616,10 +943,21 @@ import { RouterLink } from '@angular/router';
       <app-ticket-void-dialog
         [open]="voidOpen()"
         [number]="ticket.number"
+        [series]="ticket.series ?? null"
+        [cashClose]="ticket.cashClose ?? null"
         [saving]="voidSaving()"
         [error]="voidError()"
         (confirmed)="voidTicket($event)"
         (closed)="voidOpen.set(false)"
+      />
+      <app-ticket-voucher-dialog
+        [open]="voucherOpen()"
+        [dueCents]="detail()?.dueCents ?? 0"
+        [method]="ticketPayment(ticket)"
+        [saving]="voucherSaving()"
+        [error]="voucherError()"
+        (applied)="applyVoucher($event)"
+        (closed)="voucherOpen.set(false)"
       />
     }
     <p-confirmdialog />
@@ -635,6 +973,9 @@ export class TicketsPage {
   readonly ticket = input<string>();
   /** Query parameter: what to search for (the dashboard links here with a product's name). */
   readonly buscar = input<string>();
+  /** Query parameter: the number of a cash close whose tickets to show (Caja links here). */
+  readonly cierre = input<string>();
+  private readonly router = inject(Router);
 
   protected readonly money = formatCents;
   protected readonly paymentLabels = PAYMENT_LABELS;
@@ -644,8 +985,29 @@ export class TicketsPage {
   protected readonly vatBreakdown = vatBreakdown;
   protected readonly exchangeable = canExchange;
   protected readonly voidBlock = voidBlock;
-  protected readonly voidedLabel = (ticket: Pick<Ticket, 'voidedAt'>) => voidedLabel(ticket);
+  protected readonly rectifyBlock = rectifyBlock;
+  protected readonly voucherApplicable = canApplyVoucher;
+  protected readonly kindChoices = KIND_CHOICES;
+  protected readonly stateChoices = STATE_CHOICES;
+  protected readonly voucherChoices = VOUCHER_CHOICES;
+  protected readonly dateLabel = (iso: string) => formatTicketDate(iso);
+  protected readonly stateLabel = (voucher: VoucherRow) => VOUCHER_STATE_LABELS[voucher.state];
+  protected readonly kind = signal<KindFilter>('all');
+  protected readonly state = signal<StateFilter>('all');
+  /** Only the tickets of this cash close. */
+  protected readonly closeNumber = signal<number | null>(null);
+  protected readonly voucherFilter = signal<VoucherFilter>('all');
+  protected readonly voidSummary = (ticket: Ticket) => voidSummary(ticket);
+  protected readonly canReopenVoided = canReopenVoided;
+  protected readonly stateBadge = (ticket: Ticket) => ticketStateBadge(ticket);
+  protected readonly rectification = rectificationBadge;
   protected readonly numberLabel = ticketNumberLabel;
+  /** «000051» or «R-000003». */
+  protected readonly docLabel = documentNumberLabel;
+  /** «Ticket n.º 000051» or «Rectificativa R-000003». */
+  protected readonly title = ticketTitle;
+  /** «6 dic 2026»: the day of a date, without the time. */
+  protected readonly dayLabel = (iso: string) => formatTicketDate(iso).replace(/,.*$/, '');
   protected readonly limit = TICKETS_LIMIT;
   protected readonly invoiceChoices = INVOICE_CHOICES;
   protected readonly invoice = signal<InvoiceFilter>('all');
@@ -659,6 +1021,9 @@ export class TicketsPage {
   protected readonly voidSaving = signal(false);
   protected readonly voidError = signal('');
   protected readonly reopenSaving = signal(false);
+  protected readonly voucherOpen = signal(false);
+  protected readonly voucherSaving = signal(false);
+  protected readonly voucherError = signal('');
   private readonly confirmation = inject(ConfirmationService);
   protected readonly ghostRows = [92, 84, 96, 78, 88, 82];
 
@@ -672,11 +1037,30 @@ export class TicketsPage {
   protected readonly rangeActive = computed(() => isRangeActive(this.range()));
   /** How many filters of the folding panel are on (the search box is not one of them). */
   protected readonly filterCount = computed(
-    () => Number(this.rangeActive()) + Number(this.invoice() !== 'all'),
+    () =>
+      Number(this.rangeActive()) +
+      Number(this.invoice() !== 'all') +
+      Number(this.kind() !== 'all') +
+      Number(this.state() !== 'all') +
+      Number(this.closeNumber() !== null) +
+      Number(this.kind() === 'vouchers' && this.voucherFilter() !== 'all'),
   );
   protected readonly activePreset = computed(() => presetOf(this.range(), this.today));
   protected readonly filtersOpen = signal(false);
   private request: Subscription | undefined;
+  private voucherRequest: Subscription | undefined;
+  private readonly vouchers = signal<Voucher[]>([]);
+  /**
+   * The vouchers are loaded unless a filter only tickets have (their state for the till, a close,
+   * an invoice) is on, and listed unless only tickets are asked for: "what is shown" only filters
+   * in memory, so switching it never asks the server again.
+   */
+  private readonly loadVouchers = computed(
+    () => this.state() === 'all' && this.closeNumber() === null && this.invoice() === 'all',
+  );
+  protected readonly showVouchers = computed(
+    () => this.kind() !== 'tickets' && this.loadVouchers(),
+  );
   /** Ticket picked by hand; until then the one in the address, or the newest, is shown. */
   private readonly pickedId = signal<string | null>(null);
 
@@ -685,26 +1069,60 @@ export class TicketsPage {
    * old number typed in the search is asked for apart and shown with them.
    */
   private readonly lookedUp = signal<Ticket[]>([]);
-  /** The number typed in the search when it is not among the loaded tickets. */
-  private readonly missingNumber = computed(() => {
-    const number = exactTicketNumber(this.query());
-    return number !== null && !this.tickets().some((t) => t.number === number) ? number : null;
+  /**
+   * The number typed in the search when it is not among the loaded tickets: a plain ticket's, or a
+   * rectifying invoice's («R-3»).
+   */
+  private readonly missingNumber = computed<{ number: number; series?: 'R' } | null>(() => {
+    const query = this.query();
+    const rectification = exactRectificationNumber(query);
+    const number = rectification ?? exactTicketNumber(query);
+    if (number === null) return null;
+    const series = rectification !== null ? ('R' as const) : undefined;
+    const loaded = this.tickets().some((t) => t.number === number && t.series === series);
+    return loaded ? null : { number, ...(series && { series }) };
   });
   private readonly ownRows = computed(() => toTicketRows(this.tickets()));
   protected readonly rows = computed(() => {
     const own = this.ownRows();
     const extra = this.lookedUp().filter((t) => !own.some((row) => row.id === t.id));
     return extra.length
-      ? [...own, ...toTicketRows(extra)].sort((a, b) => b.number - a.number)
+      ? [...own, ...toTicketRows(extra)].sort((a, b) => b.createdAt.localeCompare(a.createdAt))
       : own;
   });
-  protected readonly visible = computed(() => filterTickets(this.rows(), this.query()));
+  protected readonly visible = computed(() =>
+    this.kind() === 'vouchers' ? [] : filterTickets(this.rows(), this.query()),
+  );
+  private readonly voucherRows = computed(() => toVoucherRows(this.vouchers(), Date.now()));
+  protected readonly visibleVouchers = computed<VoucherRow[]>(() => {
+    if (!this.showVouchers()) return [];
+    const wanted = this.voucherFilter();
+    const rows = this.voucherRows().filter(
+      (row) => this.kind() !== 'vouchers' || wanted === 'all' || row.state === wanted,
+    );
+    return filterVouchers(rows, this.query());
+  });
+  /** What the table lists: the tickets and the vouchers that pass the filters, newest first. */
+  protected readonly entries = computed(() => listEntries(this.visible(), this.visibleVouchers()));
+  /** Everything loaded, before the search: to tell "nothing yet" from "nothing matches". */
+  protected readonly listed = computed(() => {
+    const vouchers = this.showVouchers() ? this.voucherRows() : [];
+    return this.kind() === 'vouchers' ? vouchers : [...this.rows(), ...vouchers];
+  });
   protected readonly capped = computed(() => this.tickets().length >= TICKETS_LIMIT);
 
-  protected readonly selected = computed<TicketRow | undefined>(() => {
-    const visible = this.visible();
+  private readonly selectedEntry = computed<ListEntry | undefined>(() => {
+    const entries = this.entries();
     const wanted = this.pickedId() ?? this.ticket();
-    return visible.find((row) => row.id === wanted) ?? visible[0];
+    return entries.find((entry) => entry.id === wanted) ?? entries[0];
+  });
+  protected readonly selected = computed<TicketRow | undefined>(() => {
+    const entry = this.selectedEntry();
+    return entry?.kind === 'ticket' ? entry.ticket : undefined;
+  });
+  protected readonly selectedVoucher = computed<VoucherRow | undefined>(() => {
+    const entry = this.selectedEntry();
+    return entry?.kind === 'voucher' ? entry.voucher : undefined;
   });
 
   /** The chosen ticket as a receipt: each line with its VAT, and the base and VAT of each rate. */
@@ -714,10 +1132,14 @@ export class TicketsPage {
   });
 
   protected readonly shownLabel = computed(() => {
-    if (this.loading() && !this.rows().length) return '';
+    if (this.loading() && !this.entries().length) return '';
     const visible = this.visible();
+    const vouchers = this.visibleVouchers().length;
+    const voucherText = vouchers === 1 ? '1 vale' : `${vouchers} vales`;
+    if (this.kind() === 'vouchers') return voucherText;
     const noun = visible.length === 1 ? 'ticket' : 'tickets';
-    return `${visible.length} ${noun} · ${formatCents(ticketsTotal(visible))}`;
+    const tickets = `${visible.length} ${noun} · ${formatCents(ticketsTotal(visible))}`;
+    return vouchers ? `${tickets} · ${voucherText}` : tickets;
   });
 
   /** The last day the chosen ticket can be exchanged, with the period set in «Formato de ticket». */
@@ -733,6 +1155,7 @@ export class TicketsPage {
       this.customerSaving() ||
       this.paymentSaving() ||
       this.voidSaving() ||
+      this.voucherSaving() ||
       this.reopenSaving(),
   );
 
@@ -746,16 +1169,17 @@ export class TicketsPage {
     this.business.load();
     // An exact number not among the loaded tickets is looked up on the server.
     effect((onCleanup) => {
-      const number = this.missingNumber();
+      const missing = this.missingNumber();
       untracked(() => {
-        if (number === null) {
+        if (missing === null) {
           if (this.lookedUp().length) this.lookedUp.set([]);
           return;
         }
-        if (this.lookedUp().some((t) => t.number === number)) return;
+        const { number, series } = missing;
+        if (this.lookedUp().some((t) => t.number === number && t.series === series)) return;
         let request: Subscription | undefined;
         const timer = setTimeout(() => {
-          request = this.api.tickets({ number, limit: 1 }).subscribe({
+          request = this.api.tickets({ number, ...(series && { series }), limit: 1 }).subscribe({
             next: (found) => this.lookedUp.set(found),
             error: () => this.lookedUp.set([]),
           });
@@ -770,6 +1194,15 @@ export class TicketsPage {
       const search = this.buscar();
       if (search) untracked(() => this.query.set(search));
     });
+    // Caja links here with a close: its tickets, and the filters open to show why.
+    effect(() => {
+      const close = Number(this.cierre());
+      if (!Number.isInteger(close) || close <= 0) return;
+      untracked(() => {
+        this.filtersOpen.set(true);
+        this.setClose(close);
+      });
+    });
     // Leaving the phone layout drops the sheet.
     effect(() => {
       if (!this.phone()) untracked(() => this.sheetOpen.set(false));
@@ -778,12 +1211,12 @@ export class TicketsPage {
     effect(() => {
       const picked = this.pickedId();
       if (!picked || !this.sheetOpen()) return;
-      if (!this.visible().some((row) => row.id === picked))
+      if (!this.entries().some((entry) => entry.id === picked))
         untracked(() => this.sheetOpen.set(false));
     });
     // A ticket named in the address (coming from a sale) opens its sheet once.
     effect(() => {
-      if (!this.ticket() || !this.visible().length) return;
+      if (!this.ticket() || !this.entries().length) return;
       untracked(() => {
         if (this.deepLinkOpened || !this.phone()) return;
         this.deepLinkOpened = true;
@@ -803,13 +1236,28 @@ export class TicketsPage {
   private load(): void {
     const { from, to } = this.range();
     this.request?.unsubscribe();
+    this.voucherRequest?.unsubscribe();
     this.loading.set(true);
+    const close = this.closeNumber();
+    const state = this.state();
+    if (this.loadVouchers()) {
+      this.voucherRequest = this.api
+        .vouchers({ kind: 'compensation', ...(from && { from }), ...(to && { to }) })
+        .subscribe({
+          next: (vouchers) => this.vouchers.set(vouchers),
+          error: (error: unknown) => this.error.set(apiErrorMessage(error)),
+        });
+    } else {
+      this.vouchers.set([]);
+    }
     this.request = this.api
       .tickets({
         limit: TICKETS_LIMIT,
         ...(from && { from }),
         ...(to && { to }),
         ...invoiceParam(this.invoice()),
+        ...(close !== null && { close }),
+        ...(state !== 'all' && { state }),
       })
       .subscribe({
         next: (tickets) => {
@@ -851,17 +1299,50 @@ export class TicketsPage {
   }
 
   protected setInvoice(value: InvoiceFilter): void {
-    if (value === this.invoice()) return;
-    this.invoice.set(value);
+    this.setServerFilter(this.invoice, value);
+  }
+
+  protected setState(value: StateFilter): void {
+    this.setServerFilter(this.state, value);
+  }
+
+  /** What is shown only filters in memory: nothing to ask the server. */
+  protected setKind(value: KindFilter): void {
+    if (value === this.kind()) return;
+    this.kind.set(value);
+    this.pickedId.set(null);
+  }
+
+  /** A filter the server applies: a change asks for the tickets again. */
+  private setServerFilter<T>(filter: WritableSignal<T>, value: T): void {
+    if (value === filter()) return;
+    filter.set(value);
+    this.load();
+  }
+
+  /** Only the tickets of one cash close; an empty or wrong number shows them all again. */
+  protected setClose(value: string | number): void {
+    const number = Number(String(value).trim().replace(/^#/, ''));
+    const close = Number.isInteger(number) && number > 0 ? number : null;
+    if (close === this.closeNumber()) return;
+    this.closeNumber.set(close);
+    if (close !== null && this.kind() === 'vouchers') this.kind.set('all');
     this.load();
   }
 
   protected clearFilters(): void {
+    const reload =
+      this.rangeActive() ||
+      this.invoice() !== 'all' ||
+      this.state() !== 'all' ||
+      this.closeNumber() !== null;
     this.query.set('');
-    const reload = this.invoice() !== 'all' && !this.rangeActive();
+    this.kind.set('all');
+    this.voucherFilter.set('all');
     this.invoice.set('all');
-    this.setRange(ALL_DATES);
-    // `setRange` only reloads when the range changes.
+    this.state.set('all');
+    this.closeNumber.set(null);
+    this.range.set(ALL_DATES);
     if (reload) this.load();
   }
 
@@ -973,21 +1454,54 @@ export class TicketsPage {
     });
   }
 
+  protected openVoucher(): void {
+    this.voucherError.set('');
+    this.voucherOpen.set(true);
+  }
+
+  /**
+   * A voucher the customer had pays part of what the chosen ticket charged: the ticket keeps its
+   * number and lines, and the cashier gives back what the voucher paid. Caja's expected cash
+   * follows from the ticket.
+   */
+  protected applyVoucher(voucher: VoucherToApply): void {
+    const ticket = this.selected();
+    if (!ticket || this.voucherSaving()) return;
+    this.voucherSaving.set(true);
+    this.voucherError.set('');
+    this.api
+      .updateTicket(ticket.id, {
+        voucher: { code: voucher.code, ...(voucher.acceptExpired && { acceptExpired: true }) },
+      })
+      .subscribe({
+        next: (saved) => {
+          this.voucherSaving.set(false);
+          this.voucherOpen.set(false);
+          this.pickedId.set(saved.id);
+          this.replace(saved);
+        },
+        error: (error: unknown) => {
+          this.voucherSaving.set(false);
+          this.voucherError.set(apiErrorMessage(error));
+        },
+      });
+  }
+
   protected openVoid(): void {
     this.voidError.set('');
     this.voidOpen.set(true);
   }
 
   /**
-   * Voids the chosen ticket once its number was typed again: it stays in the list, marked, and
-   * no longer counts in the cash close.
+   * Voids the chosen ticket once its number was typed again and a reason picked: it stays in the
+   * list, marked, and no longer counts in the totals (a close that took it in keeps its figures).
    */
-  protected voidTicket(number: number): void {
+  protected voidTicket(body: VoidTicket): void {
     const ticket = this.selected();
-    if (!ticket || ticket.number !== number || this.voidSaving()) return;
+    if (!ticket || ticket.number !== body.number || this.voidSaving()) return;
     this.voidSaving.set(true);
     this.voidError.set('');
-    this.api.voidTicket(ticket.id, { number }).subscribe({
+    this.api.voidTicket(ticket.id, body).subscribe({
       next: (saved) => {
         this.voidSaving.set(false);
         this.voidOpen.set(false);
@@ -1005,7 +1519,7 @@ export class TicketsPage {
   protected confirmReopen(ticket: Ticket): void {
     this.confirmation.confirm({
       header: 'Reabrir ticket',
-      message: `¿Reabrir el ticket n.º ${ticketNumberLabel(ticket.number)}? Volverá a contar en el próximo cierre de caja y sus unidades saldrán otra vez del stock.`,
+      message: `¿Reabrir el ticket n.º ${documentNumberLabel(ticket)}? Volverá a contar en el próximo cierre de caja y sus unidades saldrán otra vez del stock.`,
       acceptLabel: 'Reabrir',
       rejectLabel: 'Cancelar',
       rejectButtonProps: { severity: 'secondary', outlined: true },
@@ -1037,8 +1551,34 @@ export class TicketsPage {
     this.lookedUp.update(swap);
   }
 
-  protected select(row: TicketRow): void {
-    this.pickedId.set(row.id);
+  protected select(entry: ListEntry): void {
+    this.pickedId.set(entry.id);
     if (this.phone()) this.sheetOpen.set(true);
+  }
+
+  /**
+   * Opens another ticket (the one a rectification corrects, its rectifications, one a voucher paid
+   * for): it is searched by its number, which also looks it up when it is not among the loaded
+   * ones.
+   */
+  protected showTicket(id: string, number: number, series?: Ticket['series']): void {
+    if (this.kind() === 'vouchers') this.setKind('all');
+    this.query.set(documentNumberLabel({ number, series }));
+    this.pickedId.set(id);
+  }
+
+  /**
+   * «Rectificar»: Ventas opens with the ticket to correct; what is taken off and added there makes
+   * a rectifying invoice of series R, and the ticket stays as it was.
+   */
+  protected rectify(ticket: Ticket): void {
+    if (rectifyBlock(ticket) || this.busy()) return;
+    void this.router.navigate(['/gestion/ventas'], {
+      queryParams: { rectificar: ticketNumberLabel(ticket.number) },
+    });
+  }
+
+  protected printVoucher(voucher: Voucher): void {
+    this.printer.printVoucher(voucher);
   }
 }
