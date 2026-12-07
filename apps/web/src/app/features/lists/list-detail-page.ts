@@ -274,9 +274,9 @@ const EXPORTS: readonly ExportOption[] = [
           </div>
 
           <div class="head-tools">
-            <app-dropdown label="Exportar la lista">
+            <app-dropdown label="Exportar la lista" buttonClass="trigger icon-phone">
               <app-icon trigger name="download" />
-              <span trigger class="cfg-text export-text">Exportar</span>
+              <span trigger class="label export-text">Exportar</span>
               <div panel class="dd-menu" role="menu" aria-label="Exportar">
                 @for (option of exports; track option.label) {
                   <button

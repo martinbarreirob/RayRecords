@@ -32,6 +32,23 @@ describe('PageHeader and AddButton phone layout', () => {
     expect(root.querySelector('app-add-button')!.classList.contains('fill')).toBe(true);
   });
 
+  it('shows a plus sign on a phone by default and a given icon on every screen', () => {
+    const fixture = TestBed.createComponent(AddButton);
+    fixture.componentRef.setInput('label', 'Buscar producto');
+    fixture.detectChanges();
+    const root = fixture.nativeElement as HTMLElement;
+    const paths = () =>
+      [...root.querySelectorAll('app-icon path')].map((path) => path.getAttribute('d'));
+    expect(paths()).toContain('M12 5l0 14');
+    expect(root.classList.contains('with-icon')).toBe(false);
+
+    fixture.componentRef.setInput('icon', 'search');
+    fixture.detectChanges();
+    expect(paths()).toContain('M21 21l-6 -6');
+    expect(paths()).not.toContain('M12 5l0 14');
+    expect(root.classList.contains('with-icon')).toBe(true);
+  });
+
   it('renders the title as plain text unless titleLink is set, and then emits titlePressed', () => {
     const fixture = TestBed.createComponent(PageHeader);
     fixture.componentRef.setInput('title', 'Listas');

@@ -1,6 +1,7 @@
 import { Component, HostListener, inject, input, output } from '@angular/core';
 import { PaletteService } from '../palette/palette.service';
 import { Icon } from './icon';
+import type { IconName } from './tabler-icons.generated';
 
 /**
  * The "add something" button of a screen. All of them look the same and show Alt+N (Option+N on
@@ -11,11 +12,13 @@ import { Icon } from './icon';
  *
  * With `iconOnMobile` the phone shows just a plus sign, for headers with little room. With
  * `fillOnMobile` the phone shows the plus sign and the text and the button takes all the width its
- * container leaves (alone in a header row, or next to a flexible sibling).
+ * container leaves (alone in a header row, or next to a flexible sibling). `icon` swaps the plus
+ * sign for another icon (a magnifier for a button that opens a search) and shows it on every
+ * screen, left of the text.
  */
 @Component({
   selector: 'app-add-button',
-  host: { '[class.fill]': 'fillOnMobile()' },
+  host: { '[class.fill]': 'fillOnMobile()', '[class.with-icon]': '!!icon()' },
   imports: [Icon],
   styles: `
     .kbd {
@@ -24,8 +27,12 @@ import { Icon } from './icon';
       color: inherit;
     }
 
-    .plus {
+    .glyph {
       display: none;
+    }
+
+    :host(.with-icon) .glyph {
+      display: inline;
     }
 
     :host(.fill) .btn {
@@ -47,8 +54,8 @@ import { Icon } from './icon';
         padding: 0;
       }
 
-      .icon-only .plus,
-      :host(.fill) .plus {
+      .icon-only .glyph,
+      :host(.fill) .glyph {
         display: inline;
       }
 
@@ -71,7 +78,7 @@ import { Icon } from './icon';
       aria-keyshortcuts="Control+N Alt+N"
       (click)="pressed.emit()"
     >
-      <app-icon name="plus" class="plus" />
+      <app-icon [name]="icon() ?? 'plus'" class="glyph" />
       <span class="text">{{ label() }}</span>
       &ngsp;
       <span class="kbd" aria-hidden="true">Alt N</span>
@@ -85,6 +92,8 @@ export class AddButton {
   readonly iconOnMobile = input(false);
   /** On a phone: plus sign plus text, stretched to the free width of the row. */
   readonly fillOnMobile = input(false);
+  /** An icon on every screen, left of the text, when the action is not "add" (no plus sign then). */
+  readonly icon = input<IconName>();
   /** Emitted by a click and by the keyboard shortcut. */
   readonly pressed = output();
 

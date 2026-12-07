@@ -274,10 +274,9 @@
  * any strip on a phone with `.wrap-phone`). A `.total` cell takes the header colour and a larger
  * value: the figure the others add up to.
  */
-.stat-strip.grid {
+@mixin stat-strip-two-by-two {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  overflow: hidden;
 
   > div + div {
     border-left: 0;
@@ -292,22 +291,14 @@
   }
 }
 
+.stat-strip.grid {
+  @include stat-strip-two-by-two;
+  overflow: hidden;
+}
+
 @media (width <= 767px) {
   .stat-strip.wrap-phone {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-
-    > div + div {
-      border-left: 0;
-    }
-
-    > div:nth-child(even) {
-      border-left: 1px solid var(--line-soft);
-    }
-
-    > div:nth-child(n + 3) {
-      border-top: 1px solid var(--line-soft);
-    }
+    @include stat-strip-two-by-two;
   }
 }
 
@@ -366,6 +357,19 @@
   }
 }
 
+/* The difference closing a count: exact, over or short, in its colour. */
+.sum-list .diff[data-balance='exact'] :is(dt, dd) {
+  color: var(--success);
+}
+
+.sum-list .diff[data-balance='over'] :is(dt, dd) {
+  color: var(--warning);
+}
+
+.sum-list .diff[data-balance='short'] :is(dt, dd) {
+  color: var(--danger);
+}
+
 /*
  * The number of a row as a pill: the real control of the row (keyboard and screen readers) in
  * Tickets, Compras and Caja. Dark while its row is the one shown.
@@ -388,12 +392,17 @@
   }
 }
 
-/* A header tool that keeps its icon on a phone and hides its text (read aloud still). */
+/*
+ * A header tool (a .btn, or a dropdown trigger through its buttonClass) that keeps its icon on a
+ * phone and hides its .label text (read aloud still): at least a touch target square, so an icon
+ * alone stays square and one with a count badge grows to fit it.
+ */
 @media (width <= 767px) {
-  .btn.icon-phone {
-    width: var(--touch-target);
+  .icon-phone {
+    flex: none;
+    min-width: var(--touch-target);
     min-height: var(--touch-target);
-    padding: 0;
+    padding-inline: var(--space-2);
 
     > .label {
       position: absolute;
@@ -403,6 +412,27 @@
       clip-path: inset(50%);
       white-space: nowrap;
     }
+  }
+}
+
+/* A button that reads as a link (part of a sentence, or a secondary action). */
+.link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+
+  &:hover:not(:disabled) {
+    text-decoration-thickness: 2px;
+  }
+
+  &:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
   }
 }
 
