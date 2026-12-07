@@ -1,6 +1,6 @@
 import { countedCents, needsDifferenceNote } from '@rayrecords/shared';
 import { describe, expect, it } from 'vitest';
-import { breakDown, buildCash } from './cash';
+import { OPEN_TICKETS, breakDown, buildCash } from './cash';
 import { createRng } from './rng';
 import { buildStock } from './stock';
 
@@ -10,7 +10,6 @@ const build = () => {
   const { tickets } = buildStock(NOW, createRng(2026));
   return { tickets, ...buildCash(tickets, NOW) };
 };
-const sameDay = (a: Date, b: Date) => a.toDateString() === b.toDateString();
 
 describe('breakDown', () => {
   it('splits an amount into notes and coins from 50 € down', () => {
@@ -29,20 +28,17 @@ describe('breakDown', () => {
 });
 
 describe('buildCash', () => {
-  it('closes every past day with sales and leaves the tickets of today open', () => {
+  it('makes three closes of many tickets and leaves the last ones open', () => {
     const { tickets, closes } = build();
-    const pastDays = new Set(
-      tickets.filter((t) => !sameDay(t.createdAt, NOW)).map((t) => t.createdAt.toDateString()),
-    );
-    expect(closes.length).toBe(pastDays.size);
-    expect(closes.map((close) => close.number)).toEqual(closes.map((_, index) => index + 1));
-    for (const ticket of tickets) {
-      if (sameDay(ticket.createdAt, NOW)) expect(ticket.cashClose).toBeUndefined();
-      else expect(ticket.cashClose).toBeGreaterThan(0);
-    }
+    expect(closes.map((close) => close.number)).toEqual([1, 2, 3]);
+    const open = tickets.filter((ticket) => ticket.cashClose === undefined);
+    expect(open).toHaveLength(OPEN_TICKETS);
+    const lastClosed = Math.max(...tickets.filter((t) => t.cashClose).map((t) => t.number));
+    expect(open.every((ticket) => ticket.number > lastClosed)).toBe(true);
+    for (const close of closes) expect(close.totals.tickets).toBeGreaterThanOrEqual(30);
   });
 
-  it('takes in the tickets of its day, after the last one, and chains the float', () => {
+  it('takes in a run of tickets, after the last one, and chains the float', () => {
     const { tickets, closes } = build();
     let opening = 150_00;
     let since: Date | null = null;
@@ -50,13 +46,15 @@ describe('buildCash', () => {
       const own = tickets.filter((ticket) => ticket.cashClose === close.number);
       expect(close.totals.tickets).toBe(own.length);
       expect(close.totals.firstNumber).toBe(own[0]!.number);
-      expect(own.every((ticket) => sameDay(ticket.createdAt, close.createdAt))).toBe(true);
+      expect(close.totals.lastNumber).toBe(own.at(-1)!.number);
       expect(own.every((ticket) => ticket.createdAt < close.createdAt)).toBe(true);
       expect(close.openingCents).toBe(opening);
       expect(close.since).toEqual(since);
       opening = close.keptCents;
       since = close.createdAt;
     }
+    const open = tickets.filter((ticket) => ticket.cashClose === undefined);
+    expect(open.every((ticket) => ticket.createdAt > since!)).toBe(true);
   });
 
   it('adds up like a close made by the API', () => {
@@ -90,11 +88,19 @@ describe('buildCash', () => {
     expect(closes.some((close) => close.movements.count > 0)).toBe(true);
   });
 
-  it('leaves one movement open today, never after now', () => {
-    const { movements } = build();
+  it('leaves one movement open, after the last close and never after now', () => {
+    const { closes, movements } = build();
     const open = movements.filter((movement) => movement.cashClose === undefined);
     expect(open.length).toBe(1);
     expect(open[0]!.createdAt.getTime()).toBeLessThanOrEqual(NOW.getTime());
-    expect(sameDay(open[0]!.createdAt, NOW)).toBe(true);
+    expect(open[0]!.createdAt > closes.at(-1)!.createdAt).toBe(true);
+  });
+
+  it('puts the movements of a close before it', () => {
+    const { closes, movements } = build();
+    for (const close of closes) {
+      const own = movements.filter((movement) => movement.cashClose === close.number);
+      expect(own.every((movement) => movement.createdAt < close.createdAt)).toBe(true);
+    }
   });
 });

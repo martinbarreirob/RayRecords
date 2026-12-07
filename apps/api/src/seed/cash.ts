@@ -12,55 +12,40 @@ import { closeDoc, ticketTotals } from '../modules/cash/routes';
 /** The float the sample shop leaves in the drawer every night. */
 const FLOAT_CENTS = 150_00;
 
-/** When the shop counts the drawer: after its last sale of the day (it closes at 20:00). */
-const CLOSE_HOUR = 20;
-const CLOSE_MINUTE = 35;
+/** How many closes the demo has, and how many of the last tickets stay open after them. */
+const CLOSES = 3;
+export const OPEN_TICKETS = 30;
 
 /** The largest note the drawer of a small shop holds; the count is broken down from it. */
 const LARGEST_COUNTED_CENTS = 50_00;
 
-/**
- * How far each close is from what the drawer should hold, in turn: most days it matches, some are
- * a few cents off, one is over and one is short enough to need its reason.
- */
-const DIFFERENCES_CENTS = [0, 0, -40, 0, 0, 150, 0, 0, -520, 0, -20];
-const SHORT_NOTE = 'Cambio mal dado a un cliente habitual; lo trae esta semana.';
+type SeedMovement = Pick<CashMovementDoc, 'type' | 'reason' | 'amountCents' | 'note'>;
 
-/** Cash moved by hand on the day of a close, by the position of the close. */
-const MOVEMENTS: {
-  every: number;
-  at: number;
-  hour: number;
-  movement: Pick<CashMovementDoc, 'type' | 'reason' | 'amountCents' | 'note'>;
-}[] = [
+/**
+ * Each close in turn: how far its count is from what the drawer should hold (one matches, one is
+ * over, one is short enough to need its reason) and the cash moved by hand while it was open.
+ */
+const PLAN: { differenceCents: number; movements: SeedMovement[] }[] = [
   {
-    every: 4,
-    at: 1,
-    hour: 12,
-    movement: { type: 'out', reason: 'courier', amountCents: 12_50, note: 'Envío a un cliente' },
+    differenceCents: 0,
+    movements: [
+      { type: 'out', reason: 'courier', amountCents: 12_50, note: 'Envío a un cliente' },
+      { type: 'in', reason: 'bank_change', amountCents: 50_00, note: 'Monedas' },
+    ],
   },
   {
-    every: 7,
-    at: 3,
-    hour: 11,
-    movement: { type: 'out', reason: 'supplier', amountCents: 45_00, note: '' },
+    differenceCents: 150,
+    movements: [{ type: 'out', reason: 'supplier', amountCents: 45_00, note: '' }],
   },
   {
-    every: 9,
-    at: 5,
-    hour: 10,
-    movement: { type: 'in', reason: 'bank_change', amountCents: 50_00, note: 'Monedas' },
-  },
-  {
-    every: 6,
-    at: 4,
-    hour: 17,
-    movement: { type: 'out', reason: 'shop', amountCents: 6_80, note: 'Bolsas y celo' },
+    differenceCents: -520,
+    movements: [{ type: 'out', reason: 'shop', amountCents: 6_80, note: 'Bolsas y celo' }],
   },
 ];
+const SHORT_NOTE = 'Cambio mal dado a un cliente habitual; lo trae esta semana.';
 
 /** The movement still open today, so the till of the demo has one to show. */
-const OPEN_MOVEMENT: Pick<CashMovementDoc, 'type' | 'reason' | 'amountCents' | 'note'> = {
+const OPEN_MOVEMENT: SeedMovement = {
   type: 'out',
   reason: 'courier',
   amountCents: 8_90,
@@ -73,16 +58,9 @@ export interface SeededCash {
   movements: CashMovementDoc[];
 }
 
-/** The local day a moment falls on, as the sales were generated (the machine's time). */
-function dayOf(date: Date): string {
-  return `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`;
-}
-
-/** A moment of the day of `date`, at `hour:minute`. */
-function at(date: Date, hour: number, minute: number): Date {
-  const time = new Date(date);
-  time.setHours(hour, minute, 0, 0);
-  return time;
+/** The moment halfway between two others. */
+function between(a: Date, b: Date): Date {
+  return new Date(Math.floor((a.getTime() + b.getTime()) / 2));
 }
 
 /** An amount as the notes and coins that make it up, from 50 € down. */
@@ -99,52 +77,48 @@ export function breakDown(cents: number): DenominationCount[] {
 }
 
 /**
- * The till of the sample shop: one close per past day with sales, each taking in the tickets of
- * its day (they get their `cashClose`, so `tickets` is changed) and the cash moved by hand that
- * day. Today's tickets stay open, with one movement, so there is a till to close. Nothing here is
- * random: the closes follow from the tickets, and the differences and movements from the position
- * of each close.
+ * The till of the sample shop: the tickets in order, but for the last `OPEN_TICKETS`, split into
+ * `CLOSES` closes of about the same size (each taking in its tickets, which get their
+ * `cashClose`, so `tickets` is changed, and its share of cash moved by hand). The days do not
+ * matter: a close lands between its last ticket and the next one. The last tickets stay open, with
+ * one movement, so the demo always has a full till to close. Nothing here is random: the closes
+ * follow from the tickets, and the differences and movements from the plan.
  */
 export function buildCash(tickets: TicketDoc[], now: Date): SeededCash {
-  const today = dayOf(now);
-  const days = new Map<string, TicketDoc[]>();
-  for (const ticket of [...tickets].sort((a, b) => a.number - b.number)) {
-    const day = dayOf(ticket.createdAt);
-    if (day === today) continue;
-    const list = days.get(day);
-    if (list) list.push(ticket);
-    else days.set(day, [ticket]);
-  }
+  const ordered = [...tickets].sort((a, b) => a.number - b.number);
+  const closed = ordered.slice(0, Math.max(0, ordered.length - OPEN_TICKETS));
+  const size = Math.ceil(closed.length / CLOSES);
 
   const closes: CashCloseDoc[] = [];
   const movements: CashMovementDoc[] = [];
   let openingCents = FLOAT_CENTS;
   let since: Date | null = null;
 
-  [...days.values()].forEach((dayTickets, index) => {
+  for (let index = 0; index * size < closed.length; index++) {
+    const own = closed.slice(index * size, (index + 1) * size);
     const number = index + 1;
-    const first = dayTickets[0]!;
-    const createdAt = at(first.createdAt, CLOSE_HOUR, CLOSE_MINUTE + (index % 20));
+    const first = own[0]!;
+    const last = own.at(-1)!;
+    // `closed` starts `ordered`: the ticket after this close's last one.
+    const next = ordered[index * size + own.length];
+    const createdAt = next ? between(last.createdAt, next.createdAt) : now;
+    const plan = PLAN[index % PLAN.length]!;
 
-    const dayMovements: CashMovementDoc[] = MOVEMENTS.filter(
-      ({ every, at: position }) => index % every === position % every,
-    ).map(({ hour, movement }) => ({
+    const ownMovements: CashMovementDoc[] = plan.movements.map((movement, position) => ({
       _id: new ObjectId(),
       ...movement,
       cashClose: number,
-      createdAt: at(first.createdAt, hour, 10),
+      // Halfway through the tickets of the close, a minute apart.
+      createdAt: new Date(between(first.createdAt, last.createdAt).getTime() + position * 60_000),
     }));
-    movements.push(...dayMovements);
+    movements.push(...ownMovements);
 
-    for (const ticket of dayTickets) ticket.cashClose = number;
-    const totals = ticketTotals(dayTickets);
-    const moved = cashMovementTotals(dayMovements);
+    for (const ticket of own) ticket.cashClose = number;
+    const totals = ticketTotals(own);
+    const moved = cashMovementTotals(ownMovements);
     // The drawer is counted this far from what it should hold; the close works out the rest.
     const expectedCents = expectedCashCents(openingCents, totals.cashCents, moved);
-    const countedCents = Math.max(
-      0,
-      expectedCents + DIFFERENCES_CENTS[index % DIFFERENCES_CENTS.length]!,
-    );
+    const countedCents = Math.max(0, expectedCents + plan.differenceCents);
     const keptCents = Math.min(FLOAT_CENTS, countedCents);
     const { doc } = closeDoc({
       number,
@@ -160,14 +134,14 @@ export function buildCash(tickets: TicketDoc[], now: Date): SeededCash {
     closes.push(doc);
     openingCents = keptCents;
     since = createdAt;
-  });
+  }
 
-  // Still open: taken out a while ago, never after now nor before today's first minute.
+  // Still open: taken out a while ago, after the last close and never after now.
   const anHourAgo = new Date(now.getTime() - 60 * 60 * 1000);
   movements.push({
     _id: new ObjectId(),
     ...OPEN_MOVEMENT,
-    createdAt: dayOf(anHourAgo) === today ? anHourAgo : now,
+    createdAt: since && anHourAgo <= since ? now : anHourAgo,
   });
 
   return { closes, movements };

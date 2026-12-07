@@ -142,7 +142,13 @@ const ROWS: Row[] = [
 
 /** How far back the sample sales go and how many there are. */
 const SALES_DAYS = 30;
-const SALES_COUNT = 48;
+const SALES_COUNT = 160;
+/**
+ * The rows give the stock of a shop with a few dozen sales a month; the demo sells more, so it
+ * starts with this many times those units (and minimums), and the ranking and the sold-out and low
+ * products come out as they would.
+ */
+const STOCK_SCALE = 3;
 const OPENING_HOUR = 10;
 const CLOSING_HOUR = 20;
 
@@ -191,8 +197,8 @@ export function buildStock(now: Date, rng: Rng): SeededStock {
       sku,
       categoryId: (category && categoryIds.get(category)) || null,
       manufacturerId: (category && manufacturerOf.get(category)?._id) || null,
-      quantity,
-      minQuantity,
+      quantity: quantity * STOCK_SCALE,
+      minQuantity: minQuantity * STOCK_SCALE,
       priceCents,
       costCents: unitCost(priceCents, index),
       vatRate: VAT_RATES_BY_SKU[sku] ?? DEFAULT_VAT_RATE,

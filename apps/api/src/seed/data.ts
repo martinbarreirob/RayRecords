@@ -11,6 +11,7 @@ import type { AccountDoc, ImportBatchDoc, TransactionDoc } from '../db/documents
 import { prepareTransactions } from '../modules/expenses/prepare';
 import { buildCash } from './cash';
 import { buildCatalog } from './catalog';
+import { buildRectifications } from './rectifications';
 import { createRng } from './rng';
 import { buildStock } from './stock';
 import { generateCheckingTransactions, withRunningBalance } from './transactions';
@@ -30,6 +31,7 @@ export interface SeedCounts {
   purchases: number;
   tickets: number;
   invoices: number;
+  rectifications: number;
   cashCloses: number;
   cashMovements: number;
   accounts: number;
@@ -64,11 +66,13 @@ export async function seedData(c: Collections, now = new Date()): Promise<SeedCo
   const { tickets } = stock;
   // The till: a close per past day of sales (it marks their tickets), today's left open.
   const cash = buildCash(tickets, now);
+  // A few rectifying invoices today, one of them of a ticket an older close took in.
+  const rectifications = buildRectifications(tickets, stock.products, cash.closes, now);
   await c.stockCategories.insertMany(stock.categories);
   await c.products.insertMany(stock.products);
   await c.manufacturers.insertMany(stock.manufacturers);
   await c.purchases.insertMany(stock.purchases);
-  await c.tickets.insertMany(tickets);
+  await c.tickets.insertMany([...tickets, ...rectifications]);
   if (cash.closes.length) await c.cashCloses.insertMany(cash.closes);
   await c.cashMovements.insertMany(cash.movements);
 
@@ -132,6 +136,7 @@ export async function seedData(c: Collections, now = new Date()): Promise<SeedCo
     purchases: stock.purchases.length,
     tickets: tickets.length,
     invoices: tickets.filter((ticket) => ticket.customer).length,
+    rectifications: rectifications.length,
     cashCloses: cash.closes.length,
     cashMovements: cash.movements.length,
     accounts: 1,
@@ -150,7 +155,7 @@ export function formatSeedCounts(n: SeedCounts): string {
     `  products:      ${n.products} (in ${n.stockCategories} categories)`,
     `  manufacturers: ${n.manufacturers}`,
     `  purchases:     ${n.purchases}`,
-    `  tickets:       ${n.tickets} (${n.invoices} with an invoice)`,
+    `  tickets:       ${n.tickets} (${n.invoices} with an invoice, ${n.rectifications} rectifying invoices)`,
     `  cash closes:   ${n.cashCloses} (with ${n.cashMovements} cash movements)`,
     `  accounts:      ${n.accounts}`,
     `  transactions:  ${n.transactions}`,
