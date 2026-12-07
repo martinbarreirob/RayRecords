@@ -104,8 +104,10 @@ export const DashboardSchema = z.object({
       id: ObjectIdString,
       number: z.number().int().positive(),
       createdAt: IsoDateTime,
-      totalCents: Cents.nonnegative(),
-      units: Count,
+      /** Below zero on an exchange that gave back more than it took (the rest became a voucher). */
+      totalCents: Cents,
+      /** Units sold minus units given back: below zero on such an exchange too. */
+      units: z.number().int(),
     }),
   ),
 });

@@ -17,6 +17,61 @@ export const PAYMENT_LABELS: Record<PaymentMethod, string> = {
 };
 
 /**
+ * The numbering series of the till besides the plain tickets (which have no series): `R`, the
+ * rectifying invoices (`facturas rectificativas`), numbered on their own as R-000001, R-000002…
+ */
+export const TICKET_SERIES = ['R'] as const;
+export type TicketSeries = (typeof TICKET_SERIES)[number];
+
+/** The series of a rectifying invoice. */
+export const RECTIFICATION_SERIES: TicketSeries = 'R';
+
+/**
+ * Where a ticket stands for the till: open (waiting for a close), closed (a close took it in) or
+ * voided (it counts nowhere).
+ */
+export const TICKET_STATES = ['open', 'closed', 'voided'] as const;
+export type TicketState = (typeof TICKET_STATES)[number];
+
+/** Voided wins: a ticket voided after a close took it in keeps that close's number. */
+export function ticketState(ticket: Pick<Ticket, 'voidedAt' | 'cashClose'>): TicketState {
+  if (ticket.voidedAt) return 'voided';
+  return ticket.cashClose !== undefined ? 'closed' : 'open';
+}
+
+/**
+ * Why a ticket was voided: a test, a receipt printed twice, a customer who did not buy in the end,
+ * or another reason written out. A ticket that should never have existed is voided; a real sale
+ * with a mistake is rectified instead (series R). Asked on every void: Verifactu will want it.
+ */
+export const VOID_REASONS = ['test', 'duplicate', 'not_bought', 'other'] as const;
+export type VoidReason = (typeof VOID_REASONS)[number];
+
+export const VOID_REASON_LABELS: Record<VoidReason, string> = {
+  test: 'Prueba',
+  duplicate: 'Ticket duplicado',
+  not_bought: 'El cliente no compró',
+  other: 'Otro motivo',
+};
+
+/** The longest note a void takes. */
+export const MAX_VOID_NOTE_LENGTH = 200;
+
+/**
+ * Why a ticket was voided, in words: «Prueba», «Otro motivo: se cobró dos veces». Empty for one
+ * voided before a reason was asked.
+ */
+export function voidReasonText(ticket: {
+  voidReason?: VoidReason | undefined;
+  voidNote?: string | undefined;
+}): string {
+  const label = ticket.voidReason ? VOID_REASON_LABELS[ticket.voidReason] : '';
+  const note = ticket.voidNote?.trim() ?? '';
+  if (!note) return label;
+  return label ? `${label}: ${note}` : note;
+}
+
+/**
  * The notes and coins counted in a cash close, in cents, largest first: every euro note and coin
  * in circulation.
  */
@@ -41,12 +96,24 @@ export function ticketPayment(ticket: Pick<Ticket, 'payment'>): PaymentMethod {
   return ticket.payment ?? 'cash';
 }
 
-/** What is paid in the till: the total minus what a voucher paid; never below zero. */
+/**
+ * What is paid in the till: the total minus what a voucher paid. Below zero only on a refund: a
+ * rectifying invoice worth less than what it corrects, whose `payment` says how the money went
+ * back. A ticket below zero with no payment is an exchange whose rest became a voucher: nothing
+ * went through the till, so 0.
+ */
 export function ticketDueCents(ticket: {
   totalCents: number;
-  voucherPaid?: { amountCents: number };
+  voucherPaid?: { amountCents: number } | undefined;
+  payment?: PaymentMethod | undefined;
 }): number {
-  return Math.max(0, ticket.totalCents - (ticket.voucherPaid?.amountCents ?? 0));
+  const due = ticket.totalCents - (ticket.voucherPaid?.amountCents ?? 0);
+  return due < 0 && ticket.payment ? due : Math.max(0, due);
+}
+
+/** Whether the ticket gave money back (a refunding rectification): `ticketDueCents` below zero. */
+export function isRefund(ticket: Parameters<typeof ticketDueCents>[0]): boolean {
+  return ticketDueCents(ticket) < 0;
 }
 
 /**
@@ -99,7 +166,10 @@ export interface CashVatRow {
 /** What the tickets of a close add up to, before the cash is counted. */
 export interface CashTotals {
   tickets: number;
-  /** The first and the last ticket number; `null` with no tickets. */
+  /**
+   * The first and the last ticket number of the plain series (rectifying invoices are numbered on
+   * their own); `null` with no such tickets.
+   */
   firstNumber: number | null;
   lastNumber: number | null;
   /** When the first and the last ticket were made; `null` with no tickets. */
@@ -123,6 +193,12 @@ export interface CashTotals {
   /** Vouchers the exchanges left in the customers' favour. */
   vouchersIssued: number;
   vouchersIssuedCents: number;
+  /**
+   * Rectifying invoices (series R, inside `tickets`): how many and what they add up to, with its
+   * sign (a refund is below zero). Missing (read as 0) on closes made before they existed.
+   */
+  rectifications?: number;
+  rectificationsCents?: number;
   /** Base and VAT by rate, highest rate first: the sum of every receipt's own rows. */
   vat: CashVatRow[];
 }
@@ -133,6 +209,8 @@ export interface CashTotals {
  */
 export interface TicketForTotals {
   number: number;
+  /** `R` on a rectifying invoice; missing on a plain ticket. */
+  series?: TicketSeries | undefined;
   lines: readonly TotalsLine[];
   returns?: readonly TotalsLine[];
   totalCents: number;
@@ -146,8 +224,10 @@ export interface TicketForTotals {
 /** Adds up the tickets of a close: what was sold, how it was paid, exchanges, vouchers and VAT. */
 export function cashTotals(tickets: readonly TicketForTotals[]): CashTotals {
   const sorted = [...tickets].sort((a, b) => a.number - b.number);
-  const first = sorted[0];
-  const last = sorted.at(-1);
+  // The range names the plain series: a rectifying invoice has a numbering of its own.
+  const plain = sorted.filter((ticket) => !ticket.series);
+  const first = plain[0];
+  const last = plain.at(-1);
   const vat = new Map<number, CashVatRow>();
   const totals: CashTotals = {
     tickets: sorted.length,
@@ -164,6 +244,8 @@ export function cashTotals(tickets: readonly TicketForTotals[]): CashTotals {
     returnedCents: 0,
     vouchersIssued: 0,
     vouchersIssuedCents: 0,
+    rectifications: 0,
+    rectificationsCents: 0,
     vat: [],
   };
   for (const ticket of sorted) {
@@ -171,9 +253,14 @@ export function cashTotals(tickets: readonly TicketForTotals[]): CashTotals {
     const voucherCents = ticket.voucherPaid?.amountCents ?? 0;
     if (ticket.voucherPaid?.compensation) totals.compensationCents! += voucherCents;
     else totals.voucherPaidCents += voucherCents;
+    // Below zero on a refund: the money that left the drawer, or went back to the card.
     const due = ticketDueCents(ticket);
     if (ticketPayment(ticket) === 'card') totals.cardCents += due;
     else totals.cashCents += due;
+    if (ticket.series) {
+      totals.rectifications! += 1;
+      totals.rectificationsCents! += ticket.totalCents;
+    }
     if (ticket.exchangeOf) {
       totals.exchanges += 1;
       totals.returnedCents += (ticket.returns ?? []).reduce(
@@ -201,7 +288,8 @@ export function cashTotals(tickets: readonly TicketForTotals[]): CashTotals {
 /**
  * What a till sold, as the screen, the closes table, the export and the Z all show it: what was
  * taken in cash and by card plus what vouchers paid. Exchanges are already inside each ticket's
- * total; a voucher left to the customer is not a sale.
+ * total; a voucher left to the customer is not a sale; a refunding rectification is already taken
+ * off the cash or the card.
  */
 export function salesCents(
   totals: Pick<CashTotals, 'cashCents' | 'cardCents' | 'voucherPaidCents'>,
@@ -262,6 +350,8 @@ export interface CloseFigures {
   keptValid: boolean;
   /** The difference is over the threshold: the close must say why. */
   noteNeeded: boolean;
+  /** What stays covers the cash of the tickets taken out of the close (`deferredCents`). */
+  deferredCovered: boolean;
 }
 
 /**
@@ -272,6 +362,8 @@ export function closeFigures(input: {
   expectedCents: number;
   countedCents: number;
   keptCents: number;
+  /** The cash of the tickets taken out of the close: it stays in the drawer for the next one. */
+  deferredCents?: number;
 }): CloseFigures {
   const differenceCents = input.countedCents - input.expectedCents;
   return {
@@ -279,7 +371,37 @@ export function closeFigures(input: {
     withdrawnCents: Math.max(0, input.countedCents - input.keptCents),
     keptValid: input.keptCents >= 0 && input.keptCents <= input.countedCents,
     noteNeeded: needsDifferenceNote(differenceCents),
+    deferredCovered: input.keptCents >= (input.deferredCents ?? 0),
   };
+}
+
+/**
+ * The float a close leaves to the next period: what stayed in the drawer minus the cash of the
+ * tickets it left out, which the next close counts again with those tickets. 0 before any close.
+ */
+export function openingAfter(
+  close: { keptCents: number; deferredCents?: number | undefined } | null | undefined,
+): number {
+  return close ? close.keptCents - (close.deferredCents ?? 0) : 0;
+}
+
+/**
+ * The cash a ticket put in the drawer: what was due, when it was paid in cash (below zero when a
+ * rectification gave cash back). What a ticket left out of a close keeps there for the next one.
+ */
+export function ticketCashCents(ticket: {
+  totalCents: number;
+  payment?: PaymentMethod | undefined;
+  voucherPaid?: { amountCents: number } | undefined;
+}): number {
+  return ticketPayment(ticket) === 'cash' ? ticketDueCents(ticket) : 0;
+}
+
+/** The cash several tickets put in the drawer (`ticketCashCents` of each). */
+export function ticketsCashCents(
+  tickets: readonly Parameters<typeof ticketCashCents>[0][],
+): number {
+  return tickets.reduce((sum, ticket) => sum + ticketCashCents(ticket), 0);
 }
 
 /** What the movements of a period add up to. */

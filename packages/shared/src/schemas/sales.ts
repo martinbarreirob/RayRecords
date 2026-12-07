@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { Cents, IsoDateTime, ObjectIdString } from './common';
 import { VatRateSchema } from './stock';
-import { PAYMENT_METHODS } from '../cash';
+import { MAX_VOID_NOTE_LENGTH, PAYMENT_METHODS, TICKET_SERIES, VOID_REASONS } from '../cash';
 
 /** How the customer paid what was left after any voucher. */
 export const PaymentMethodSchema = z.enum(PAYMENT_METHODS);
@@ -47,24 +47,48 @@ export const TicketCustomerSchema = z.object({
 });
 export type TicketCustomer = z.infer<typeof TicketCustomerSchema>;
 
+/** The numbering series of a ticket; missing on a plain ticket. */
+export const TicketSeriesSchema = z.enum(TICKET_SERIES);
+
+/** Another ticket, by id and number, with its series when it is not a plain ticket. */
+const TicketRefSchema = z.object({
+  ticketId: ObjectIdString,
+  number: z.number().int().positive(),
+  series: TicketSeriesSchema.optional(),
+});
+
 export const TicketSchema = z.object({
   id: ObjectIdString,
-  /** Consecutive, starting at 1. */
+  /** Consecutive within its series, starting at 1. */
   number: z.number().int().positive(),
+  /**
+   * `R` on a rectifying invoice (`factura rectificativa`), numbered on its own (R-000001…); missing
+   * on a plain ticket.
+   */
+  series: TicketSeriesSchema.optional(),
   lines: z.array(TicketLineSchema),
   /**
-   * VAT included: the lines minus the returns, the value of the operation. Below zero only on an
-   * exchange whose returns are worth more than what is taken: that rest is `voucherIssued`, since
-   * money is never given back. A voucher spent on it does not lower it (`voucherPaid` is a means of
-   * payment, not a discount): what is paid in the till is the total minus the voucher.
+   * VAT included: the lines minus the returns, the value of the operation. Below zero on an
+   * exchange whose returns are worth more than what is taken (that rest is `voucherIssued`) and on
+   * a rectifying invoice that takes off more than it adds (refunded in cash or by card: `payment`).
+   * A voucher spent on it does not lower it (`voucherPaid` is a means of payment, not a discount):
+   * what is paid in the till is the total minus the voucher.
    */
   totalCents: Cents,
-  /** Only on exchange tickets: what the customer gave back, taken off the total. */
+  /**
+   * Only on exchange tickets and rectifying invoices: what the customer gave back, or what the
+   * rectification takes off the original, valued as the original sold it and taken off the total.
+   */
   returns: z.array(TicketReturnSchema).optional(),
   /** Only on exchange tickets: the ticket the returned units were bought with. */
-  exchangeOf: z
-    .object({ ticketId: ObjectIdString, number: z.number().int().positive() })
-    .optional(),
+  exchangeOf: TicketRefSchema.optional(),
+  /**
+   * Only on a rectifying invoice: the ticket it corrects, with its issue date (printed on the
+   * rectification). The original is never changed: the rectification states the differences.
+   */
+  rectifies: TicketRefSchema.extend({ createdAt: IsoDateTime }).optional(),
+  /** Only on a ticket that was rectified: its rectifying invoices, oldest first. */
+  rectifiedBy: z.array(TicketRefSchema).optional(),
   /** Only on tickets whose customer asked for an invoice. */
   customer: TicketCustomerSchema.optional(),
   /**
@@ -87,8 +111,9 @@ export const TicketSchema = z.object({
     })
     .optional(),
   /**
-   * How the till took what was due (`dueCents`). Missing on tickets made before payments were
-   * recorded: they read as cash (`ticketPayment`).
+   * How the till took what was due (`ticketDueCents`), or, on a refunding rectification, how the
+   * money went back. Missing on tickets made before payments were recorded: they read as cash
+   * (`ticketPayment`).
    */
   payment: PaymentMethodSchema.optional(),
   /** Paid in cash with the change worked out: what the customer handed over (the change is the rest). */
@@ -100,39 +125,90 @@ export const TicketSchema = z.object({
   cashClose: z.number().int().positive().optional(),
   /**
    * When the ticket was voided: it stays listed with its number, but it no longer counts anywhere
-   * (cash close, dashboard, exports) and its units went back to the stock.
+   * (cash close, dashboard, exports) and its units went back to the stock. A ticket voided after a
+   * close took it in keeps `cashClose`: that close's figures stay as they were counted.
    */
   voidedAt: IsoDateTime.optional(),
+  /** Why it was voided. Missing on tickets voided before a reason was asked. */
+  voidReason: z.enum(VOID_REASONS).optional(),
+  /** The words that go with the reason; always there with `other`. */
+  voidNote: z.string().optional(),
   /** When the sale was made: the issue date of the receipt. */
   createdAt: IsoDateTime,
 });
 export type Ticket = z.infer<typeof TicketSchema>;
 
 /**
+ * A voucher to pay with: its code as typed. `acceptExpired` lets the cashier take one past its date
+ * (a special case, their decision).
+ */
+export const PayingVoucherSchema = z.object({
+  code: z.string().trim().min(1).max(20),
+  acceptExpired: z.boolean().optional(),
+});
+
+/**
  * Changes a ticket already made: sets its customer (or removes it with `null`), makes it a gift,
- * which gives it a code, and/or corrects how it was paid (only until a cash close takes it in). At
- * least one of them.
+ * which gives it a code, and/or corrects how it was paid (only until a cash close takes it in):
+ * the method, or a voucher forgotten at the till, which pays part of what was due (the rest is
+ * given back to the customer). None of it changes the ticket's lines or total. At least one.
  */
 export const UpdateTicketSchema = z
   .object({
     customer: TicketCustomerSchema.nullable().optional(),
     gift: z.literal(true).optional(),
     payment: PaymentMethodSchema.optional(),
+    voucher: PayingVoucherSchema.optional(),
   })
-  .refine((body) => body.customer !== undefined || body.gift || body.payment, 'Nada que cambiar');
+  .refine(
+    (body) => body.customer !== undefined || body.gift || body.payment || body.voucher,
+    'Nada que cambiar',
+  );
 export type UpdateTicket = z.infer<typeof UpdateTicketSchema>;
 
-/** Voids a ticket. Its number is typed again as the confirmation: it must be the ticket's own. */
-export const VoidTicketSchema = z.object({ number: z.number().int().positive() });
+/**
+ * Voids a ticket. Its number is typed again as the confirmation: it must be the ticket's own. The
+ * reason is required, and with `other` so is a note that says it.
+ */
+export const VoidTicketSchema = z
+  .object({
+    number: z.number().int().positive(),
+    reason: z.enum(VOID_REASONS),
+    note: z.string().trim().max(MAX_VOID_NOTE_LENGTH).optional(),
+  })
+  .refine((body) => body.reason !== 'other' || !!body.note, {
+    message: 'Escribe el motivo de la anulación',
+    path: ['note'],
+  });
 export type VoidTicket = z.infer<typeof VoidTicketSchema>;
+
+/** Units of an earlier ticket given back, or taken off it by a rectification. */
+const ReturnedUnitsSchema = z.object({
+  productId: ObjectIdString,
+  quantity: SoldQuantity,
+  restock: z.boolean(),
+});
 
 /**
  * The cart: which products and how many. Names and prices are read from the stock. It may be empty
- * only on an exchange (the customer gives back and takes nothing: all of it goes to a voucher).
+ * only on an exchange (the customer gives back and takes nothing: all of it goes to a voucher) or
+ * on a rectification that only takes lines off.
  */
 export const CreateTicketSchema = z
   .object({
-    lines: z.array(z.object({ productId: ObjectIdString, quantity: SoldQuantity })).max(200),
+    lines: z
+      .array(
+        z.object({
+          productId: ObjectIdString,
+          quantity: SoldQuantity,
+          /**
+           * Only on a rectification: the unit price (VAT included) to charge instead of the
+           * product's current one, to correct a price rung wrong.
+           */
+          unitPriceCents: Cents.nonnegative().max(100_000_00).optional(),
+        }),
+      )
+      .max(200),
     customer: TicketCustomerSchema.optional(),
     /** Sold as a gift: the ticket gets a code and a second, price-free receipt is printed. */
     gift: z.boolean().optional(),
@@ -140,28 +216,38 @@ export const CreateTicketSchema = z
     exchange: z
       .object({
         ticketId: ObjectIdString,
-        returns: z
-          .array(
-            z.object({ productId: ObjectIdString, quantity: SoldQuantity, restock: z.boolean() }),
-          )
-          .min(1)
-          .max(200),
+        returns: z.array(ReturnedUnitsSchema).min(1).max(200),
       })
       .optional(),
     /**
-     * A voucher to pay with: the server takes from it as much as the sale costs, up to its balance.
-     * `acceptExpired` lets the cashier take one past its date (a special case, their decision).
+     * A rectification (a `factura rectificativa` of series R) of an earlier ticket, which is not
+     * changed: `returns` are the units taken off it (valued at its prices), and `lines` what is
+     * added (at the current price or `unitPriceCents`). The total is the difference, charged when
+     * above zero and refunded in cash or by card (`payment`) when below.
      */
-    voucher: z
-      .object({ code: z.string().trim().min(1).max(20), acceptExpired: z.boolean().optional() })
+    rectify: z
+      .object({ ticketId: ObjectIdString, returns: z.array(ReturnedUnitsSchema).max(200) })
       .optional(),
-    /** How the rest is paid; cash when left out. Ignored when nothing is left to pay. */
+    /** A voucher to pay with: the server takes from it as much as the sale costs, up to its balance. */
+    voucher: PayingVoucherSchema.optional(),
+    /**
+     * How the rest is paid; cash when left out. Ignored when nothing is left to pay. On a
+     * rectification that refunds, how the money goes back.
+     */
     payment: PaymentMethodSchema.optional(),
     /** Cash only: what the customer handed over, at least what is due, to print the change. */
     cashGivenCents: Cents.positive().max(100_000_00).optional(),
   })
-  .refine((body) => body.lines.length > 0 || body.exchange, {
+  .refine((body) => body.lines.length > 0 || body.exchange || body.rectify?.returns.length, {
     message: 'El carrito está vacío',
+    path: ['lines'],
+  })
+  .refine((body) => !(body.exchange && body.rectify), {
+    message: 'Un cambio no puede ser también una rectificación',
+    path: ['rectify'],
+  })
+  .refine((body) => body.rectify || body.lines.every((line) => line.unitPriceCents === undefined), {
+    message: 'Solo una rectificación puede cambiar un precio',
     path: ['lines'],
   });
 export type CreateTicket = z.infer<typeof CreateTicketSchema>;

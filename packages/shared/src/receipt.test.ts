@@ -4,12 +4,18 @@ import {
   EMPTY_SHOP,
   buildReceipt,
   ticketNumberLabel,
+  ticketRefs,
+  deferredRefs,
   exactTicketNumber,
   normalizeCode,
   unitsLeft,
   voucherState,
   voidBlock,
+  rectifyBlock,
+  documentNumberLabel,
+  exactRectificationNumber,
   expiryAfter,
+  voidedLaterRefs,
 } from './receipt';
 import type { Ticket } from './schemas/sales';
 
@@ -138,6 +144,19 @@ describe('buildReceipt: VAT and customer', () => {
   it('pads the ticket number', () => {
     expect(ticketNumberLabel(42)).toBe('000042');
     expect(ticketNumberLabel(1234567)).toBe('1234567');
+  });
+
+  it('names several tickets in a sentence', () => {
+    expect(ticketRefs([12, 15])).toBe('n.º 000012, n.º 000015');
+    expect(ticketRefs([])).toBe('');
+  });
+
+  it('names what a close left for the next one, rectifying invoices by their series', () => {
+    expect(deferredRefs({ deferredTickets: [12], deferredRectifications: [3] })).toBe(
+      'n.º 000012, R-000003',
+    );
+    expect(deferredRefs({ deferredTickets: [], deferredRectifications: [3] })).toBe('R-000003');
+    expect(deferredRefs({})).toBe('');
   });
 });
 
@@ -273,11 +292,19 @@ describe('voidBlock', () => {
     expect(voidBlock(ticket)).toBeNull();
   });
 
-  it('refuses one already voided, closed, an exchange or one with units given back', () => {
+  it('lets a ticket a cash close took in be voided, and a closed rectifying invoice too', () => {
+    const closed: Ticket = { ...ticket, cashClose: 4 };
+    const closedRectification: Ticket = { ...closed, series: 'R' };
+    expect(voidBlock(closed)).toBeNull();
+    expect(voidBlock(closedRectification)).toBeNull();
+  });
+
+  it('refuses one already voided, an exchange or one with units given back', () => {
     expect(voidBlock({ ...ticket, voidedAt: '2026-11-18T10:00:00.000Z' })).toMatch(
       /ya está anulado/,
     );
-    expect(voidBlock({ ...ticket, cashClose: 4 })).toMatch(/cierre de caja n\.º 4/);
+    const voidedInClose: Ticket = { ...ticket, cashClose: 4, voidedAt: '2026-11-18T10:00:00.000Z' };
+    expect(voidBlock(voidedInClose)).toMatch(/ya está anulado/);
     expect(voidBlock({ ...ticket, exchangeOf: { ticketId: 'd'.repeat(24), number: 3 } })).toMatch(
       /cambio/,
     );
@@ -286,5 +313,89 @@ describe('voidBlock', () => {
       returnedQuantity: i === 0 ? 1 : 0,
     }));
     expect(voidBlock({ ...ticket, lines: returned })).toMatch(/devolvió/);
+  });
+});
+
+describe('voidedLaterRefs', () => {
+  const money = (cents: number) => `${(cents / 100).toFixed(2).replace('.', ',')} €`;
+
+  it('names each ticket with what it takes off the sales and why it was voided', () => {
+    expect(
+      voidedLaterRefs(
+        {
+          voidedLater: [
+            { number: 124, salesCents: 1890, voidReason: 'test' },
+            { number: 3, series: 'R', salesCents: -200, voidReason: 'other', voidNote: 'Repetida' },
+            { number: 130, salesCents: 0 },
+          ],
+        },
+        money,
+      ),
+    ).toBe(
+      'n.º 000124 (−18,90 €, Prueba), R-000003 (+2,00 €, Otro motivo: Repetida), n.º 000130 (0,00 €)',
+    );
+  });
+
+  it('is empty with none', () => {
+    expect(voidedLaterRefs({}, money)).toBe('');
+    expect(voidedLaterRefs({ voidedLater: [] }, money)).toBe('');
+  });
+});
+
+describe('rectifications', () => {
+  it('blocks voiding a ticket with rectifying invoices, naming them', () => {
+    const rectified = {
+      ...ticket,
+      rectifiedBy: [{ ticketId: 'e'.repeat(24), number: 3, series: 'R' as const }],
+    };
+    expect(voidBlock(rectified)).toMatch(/rectificativas \(R-000003\)/);
+  });
+
+  it('lets any ticket but a voided one or a rectifying invoice be rectified, closed or not', () => {
+    expect(rectifyBlock(ticket)).toBeNull();
+    const closed = { ...ticket, cashClose: 4 };
+    expect(rectifyBlock(closed)).toBeNull();
+    expect(rectifyBlock({ ...ticket, voidedAt: '2026-11-18T10:00:00.000Z' })).toMatch(/anulado/);
+    expect(rectifyBlock({ ...ticket, series: 'R' })).toMatch(/ticket original/);
+  });
+
+  it('labels a rectifying invoice with its series and a plain ticket without one', () => {
+    expect(documentNumberLabel({ number: 3, series: 'R' })).toBe('R-000003');
+    expect(documentNumberLabel({ number: 42 })).toBe('000042');
+    expect(documentNumberLabel({ number: 42, series: null })).toBe('000042');
+  });
+
+  it('reads a rectifying invoice number from a search however it is typed', () => {
+    expect(exactRectificationNumber('R-3')).toBe(3);
+    expect(exactRectificationNumber(' r000003 ')).toBe(3);
+    expect(exactRectificationNumber('R - 12')).toBe(12);
+    expect(exactRectificationNumber('R-0')).toBeNull();
+    expect(exactRectificationNumber('3')).toBeNull();
+    expect(exactRectificationNumber('Rojo')).toBeNull();
+  });
+
+  it('prints a rectification: its series, the ticket it corrects and the refund', () => {
+    const rectification: Ticket = {
+      ...ticket,
+      number: 1,
+      series: 'R',
+      lines: [],
+      returns: [{ ...ticket.lines[1]!, restock: true }],
+      totalCents: -250,
+      payment: 'cash',
+      rectifies: {
+        ticketId: ticket.id,
+        number: 12,
+        createdAt: '2026-12-06T10:00:00.000Z',
+      },
+    };
+    const receipt = buildReceipt(rectification, EMPTY_SHOP);
+    expect(receipt.numberLabel).toBe('R-000001');
+    expect(receipt.series).toBe('R');
+    expect(receipt.rectifies).toEqual({ number: 12, createdAt: '2026-12-06T10:00:00.000Z' });
+    expect(receipt.returnedCents).toBe(250);
+    expect(receipt.dueCents).toBe(-250);
+    expect(receipt.payment).toEqual({ method: 'cash', givenCents: null, changeCents: null });
+    expect(receipt.vat.reduce((sum, row) => sum + row.totalCents, 0)).toBe(-250);
   });
 });

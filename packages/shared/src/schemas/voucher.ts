@@ -1,6 +1,6 @@
 import { z } from 'zod';
-import { MAX_COMPENSATION_CENTS } from '../cash';
-import { Cents, IsoDateTime, ObjectIdString } from './common';
+import { MAX_COMPENSATION_CENTS, TICKET_SERIES } from '../cash';
+import { Cents, DateOnlySchema, IsoDateTime, ObjectIdString } from './common';
 
 /**
  * A voucher: what is left in the customer's favour after an exchange, since money is never given
@@ -29,6 +29,8 @@ export const VoucherSchema = z.object({
     z.object({
       ticketId: ObjectIdString,
       number: z.number().int().positive(),
+      /** `R` when a rectifying invoice was paid with it. */
+      series: z.enum(TICKET_SERIES).optional(),
       amountCents: Cents.positive(),
       createdAt: IsoDateTime,
     }),
@@ -43,3 +45,15 @@ export const CreateCompensationVoucherSchema = z.object({
   reason: z.string().trim().max(200).optional(),
 });
 export type CreateCompensationVoucher = z.infer<typeof CreateCompensationVoucherSchema>;
+
+/**
+ * The vouchers, newest first: every one or only the compensation ones (given by hand), made between
+ * the days `from` and `to` (in the app's time zone, both included) when given.
+ */
+export const VouchersQuerySchema = z.object({
+  kind: z.literal('compensation').optional(),
+  from: DateOnlySchema.optional(),
+  to: DateOnlySchema.optional(),
+  limit: z.coerce.number().int().min(1).max(1000).default(200),
+});
+export type VouchersQuery = z.input<typeof VouchersQuerySchema>;

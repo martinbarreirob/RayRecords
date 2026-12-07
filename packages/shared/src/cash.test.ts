@@ -5,11 +5,21 @@ import {
   cashSuggestions,
   cashTotals,
   changeCents,
+  closeFigures,
   countedCents,
   expectedCashCents,
   needsDifferenceNote,
+  openingAfter,
   salesCents,
+  ticketCashCents,
+  ticketsCashCents,
   ticketPayment,
+  ticketState,
+  ticketDueCents,
+  isRefund,
+  VOID_REASONS,
+  VOID_REASON_LABELS,
+  voidReasonText,
 } from './cash';
 import { csvAmount } from './csv';
 import { buildReceipt, EMPTY_SHOP } from './receipt';
@@ -203,5 +213,127 @@ describe('cash export CSV', () => {
       'Total;;1022,65',
       '',
     ]);
+  });
+});
+
+describe('tickets left out of a close', () => {
+  it('asks what stays to cover their cash', () => {
+    const base = { expectedCents: 8000, countedCents: 8000, keptCents: 2000 };
+    expect(closeFigures(base).deferredCovered).toBe(true);
+    expect(closeFigures({ ...base, deferredCents: 3000 }).deferredCovered).toBe(false);
+    expect(closeFigures({ ...base, keptCents: 3000, deferredCents: 3000 })).toMatchObject({
+      deferredCovered: true,
+      withdrawnCents: 5000,
+    });
+  });
+
+  it('starts the next period from what stayed minus their cash', () => {
+    expect(openingAfter(null)).toBe(0);
+    expect(openingAfter({ keptCents: 5000 })).toBe(5000);
+    expect(openingAfter({ keptCents: 5000, deferredCents: 1200 })).toBe(3800);
+  });
+
+  it('counts as cash only what was paid in cash, after a voucher', () => {
+    expect(ticketCashCents({ totalCents: 1000 })).toBe(1000);
+    expect(ticketCashCents({ totalCents: 1000, payment: 'card' })).toBe(0);
+    expect(ticketCashCents({ totalCents: 1000, voucherPaid: { amountCents: 400 } })).toBe(600);
+    expect(
+      ticketsCashCents([
+        { totalCents: 1000 },
+        { totalCents: 500, payment: 'card' },
+        { totalCents: 300 },
+      ]),
+    ).toBe(1300);
+    expect(ticketsCashCents([])).toBe(0);
+  });
+
+  it('tells where a ticket stands for the till', () => {
+    expect(ticketState({})).toBe('open');
+    expect(ticketState({ cashClose: 2 })).toBe('closed');
+    expect(ticketState({ cashClose: 2, voidedAt: '2026-11-18T10:00:00.000Z' })).toBe('voided');
+    expect(ticketState({ voidedAt: '2026-11-18T10:00:00.000Z' })).toBe('voided');
+  });
+});
+
+describe('void reasons', () => {
+  it('has a Spanish label for every reason', () => {
+    expect(VOID_REASONS.map((reason) => VOID_REASON_LABELS[reason])).toEqual([
+      'Prueba',
+      'Ticket duplicado',
+      'El cliente no compró',
+      'Otro motivo',
+    ]);
+  });
+
+  it('says why a ticket was voided, with its note, and nothing for an old void', () => {
+    expect(voidReasonText({ voidReason: 'duplicate' })).toBe('Ticket duplicado');
+    expect(voidReasonText({ voidReason: 'other', voidNote: ' Se cobró dos veces ' })).toBe(
+      'Otro motivo: Se cobró dos veces',
+    );
+    expect(voidReasonText({ voidReason: 'test', voidNote: 'Caja nueva' })).toBe(
+      'Prueba: Caja nueva',
+    );
+    expect(voidReasonText({})).toBe('');
+  });
+});
+
+describe('rectifications in the till', () => {
+  const rectification = (number: number, totalCents: number, extra: Partial<Ticket> = {}) =>
+    ticket(number, {
+      series: 'R',
+      lines: [],
+      returns: [{ ...line(1, -totalCents), restock: true }],
+      totalCents,
+      rectifies: { ticketId: 'b'.repeat(24), number: 1, createdAt: '2026-12-01T10:00:00.000Z' },
+      ...extra,
+    });
+
+  it('reads a refund as money going out, and an exchange voucher as nothing through the till', () => {
+    expect(ticketDueCents({ totalCents: -800, payment: 'cash' })).toBe(-800);
+    expect(isRefund({ totalCents: -800, payment: 'card' })).toBe(true);
+    // An exchange that left a voucher has no payment: nothing went through the till.
+    expect(ticketDueCents({ totalCents: -800 })).toBe(0);
+    expect(isRefund({ totalCents: -800 })).toBe(false);
+    expect(ticketCashCents({ totalCents: -800, payment: 'cash' })).toBe(-800);
+    expect(ticketCashCents({ totalCents: -800, payment: 'card' })).toBe(0);
+    expect(ticketsCashCents([{ totalCents: 1000 }, { totalCents: -300, payment: 'cash' }])).toBe(
+      700,
+    );
+  });
+
+  it('takes a cash refund off the cash and a card refund off the card, so off the sales', () => {
+    const totals = cashTotals([
+      ticket(1),
+      ticket(2, { payment: 'card' }),
+      rectification(1, -300, { payment: 'cash', createdAt: '2026-12-05T10:00:00.000Z' }),
+      rectification(2, -200, { payment: 'card', createdAt: '2026-12-06T10:00:00.000Z' }),
+    ]);
+    expect(totals).toMatchObject({
+      tickets: 4,
+      totalCents: 1500,
+      cashCents: 700,
+      cardCents: 800,
+      rectifications: 2,
+      rectificationsCents: -500,
+    });
+    expect(salesCents(totals)).toBe(1500);
+    expect(expectedCashCents(1000, totals.cashCents, { inCents: 0, outCents: 0 })).toBe(1700);
+    // The VAT is net of what the rectifications took off.
+    expect(totals.vat.reduce((sum, row) => sum + row.totalCents, 0)).toBe(1500);
+  });
+
+  it('charges a rectification above zero as a sale', () => {
+    const totals = cashTotals([rectification(1, 400, { lines: [line(1, 400)], returns: [] })]);
+    expect(totals).toMatchObject({ cashCents: 400, rectifications: 1, rectificationsCents: 400 });
+  });
+
+  it('names the range of plain tickets only: rectifications are numbered on their own', () => {
+    const totals = cashTotals([
+      ticket(5),
+      ticket(7),
+      rectification(1, -100, { payment: 'cash' }),
+      rectification(9, -100, { payment: 'cash' }),
+    ]);
+    expect(totals).toMatchObject({ tickets: 4, firstNumber: 5, lastNumber: 7 });
   });
 });
