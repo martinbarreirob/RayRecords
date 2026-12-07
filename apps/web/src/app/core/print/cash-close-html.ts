@@ -3,6 +3,8 @@ import {
   countedCents,
   salesCents,
   ticketNumberLabel,
+  deferredRefs,
+  voidedLaterRefs,
   type CashClose,
   type PaperWidth,
   type ReceiptShop,
@@ -32,8 +34,11 @@ export function signedMoney(cents: number, money: (cents: number) => string): st
 /**
  * The report of a cash close as a standalone HTML page for the receipt roll: who issues it, the
  * period and its tickets, what was sold and how it was paid, exchanges and vouchers, the VAT by
- * rate, and the count of the drawer against what it should hold. Every text from the user is
- * escaped; nothing depends on the app's styles.
+ * rate, and the count of the drawer against what it should hold. A close saved again (reopened and
+ * closed, or its count corrected) prints its current figures, its revision and when it was
+ * corrected, under its own date. Tickets voided after the close are named in a note at the foot:
+ * the figures stay as they were counted. Every text from the user is escaped; nothing depends on
+ * the app's styles.
  */
 export function cashCloseHtml(
   close: CashClose,
@@ -62,6 +67,7 @@ export function cashCloseHtml(
       ),
     )
     .join('');
+  const voidedLater = voidedLaterRefs(close, format.money);
   const notes = countedCents(close.counts.filter((c) => c.valueCents >= SMALLEST_NOTE_CENTS));
 
   // What compensation vouchers paid: given away, not sold, so apart and only when there was some.
@@ -103,8 +109,15 @@ ${row('Salidas de caja', `−${money(moved.outCents)}`)}`
   }</header>
 <div class="meta">
   <p class="kind">${CASH_CLOSE_TITLE}</p>
-  <p>N.º ${ticketNumberLabel(close.number)}</p>
-  <p>Fecha: ${escapeHtml(format.date(close.createdAt))}</p>
+  <p>N.º ${ticketNumberLabel(close.number)}${
+    (close.revision ?? 1) > 1 ? ` (revisión ${close.revision})` : ''
+  }</p>
+  <p>Fecha: ${escapeHtml(format.date(close.createdAt))}</p>${
+    close.correctedAt && (close.revision ?? 1) > 1
+      ? `
+  <p>Corregido: ${escapeHtml(format.date(close.correctedAt))}</p>`
+      : ''
+  }
   <p>Desde: ${close.since ? escapeHtml(format.date(close.since)) : 'el primer ticket'}</p>
   <p>Tickets: ${totals.tickets} (${range})</p>
 </div>
@@ -115,7 +128,15 @@ ${row('Pagado con vales', money(totals.voucherPaidCents))}
 ${row('Total ventas', money(salesCents(totals)), 'strong rule')}${compensationRow}
 <p class="sub">Cambios y vales</p>
 ${row(`Cambios (${totals.exchanges})`, `−${money(totals.returnedCents)}`)}
-${row(`Vales emitidos (${totals.vouchersIssued})`, money(totals.vouchersIssuedCents))}
+${row(`Vales emitidos (${totals.vouchersIssued})`, money(totals.vouchersIssuedCents))}${
+    totals.rectifications
+      ? `
+${row(
+  `Rectificativas (${totals.rectifications})`,
+  escapeHtml(signedMoney(totals.rectificationsCents ?? 0, format.money)),
+)}`
+      : ''
+  }
 <p class="sub">IVA</p>
 <table>
   <thead><tr><th scope="col">IVA</th><th scope="col">Base</th><th scope="col">Cuota</th></tr></thead>
@@ -128,7 +149,12 @@ ${row(`Vales emitidos (${totals.vouchersIssued})`, money(totals.vouchersIssuedCe
   }
 <p class="sub">Arqueo</p>
 ${row('Fondo inicial', money(close.openingCents))}
-${row('Efectivo cobrado', money(totals.cashCents))}${movementRows}
+${row('Efectivo cobrado', money(totals.cashCents))}${movementRows}${
+    close.deferredCents
+      ? `
+${row('Tickets al siguiente cierre', money(close.deferredCents))}`
+      : ''
+  }
 ${row('Esperado en caja', money(close.expectedCents), 'strong rule')}
 ${counts}
 ${row('Billetes', money(notes))}
@@ -137,7 +163,17 @@ ${row('Contado', money(close.countedCents), 'strong rule')}
 ${row('Descuadre', escapeHtml(signedMoney(close.differenceCents, format.money)), 'big')}
 ${row('Se deja en caja', money(close.keptCents), 'rule')}
 ${row('Retirado', money(close.withdrawnCents))}
-${close.note ? `<p class="note">${escapeHtml(close.note)}</p>` : ''}
+${
+  deferredRefs(close)
+    ? `<p class="note">Pasan al siguiente cierre: ${deferredRefs(close)}.</p>`
+    : ''
+}
+${close.note ? `<p class="note">${escapeHtml(close.note)}</p>` : ''}${
+    voidedLater
+      ? `
+<p class="note">Anulados después del cierre: ${escapeHtml(voidedLater)}. Las cifras de este cierre son las que se contaron.</p>`
+      : ''
+  }
 </body>
 </html>`;
 }

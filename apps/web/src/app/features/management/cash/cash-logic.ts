@@ -1,13 +1,21 @@
 import {
   DEFAULT_TIME_ZONE,
   DENOMINATIONS_CENTS,
+  PAYMENT_LABELS,
   SMALLEST_NOTE_CENTS,
   addDays,
   salesCents,
+  ticketDueCents,
+  ticketNumberLabel,
+  ticketPayment,
   type CashClose,
+  type CashCloseRevision,
+  type CashTotals,
   type CashExportKind,
   type DenominationCount,
+  type Ticket,
 } from '@rayrecords/shared';
+import { formatTicketDate } from '../tickets/tickets-logic';
 
 /** How many of each note and coin were counted, by value in cents. */
 export type CountState = Readonly<Record<number, number>>;
@@ -28,6 +36,11 @@ export function countRows(state: CountState): DenominationCount[] {
     valueCents: cents,
     quantity: state[cents]!,
   }));
+}
+
+/** A count as a close stores it, back as the count screens hold it: quantity by note or coin. */
+export function countStateOf(rows: readonly DenominationCount[]): CountState {
+  return Object.fromEntries(rows.map((row) => [row.valueCents, row.quantity]));
 }
 
 /** The note or coin after `cents` in the count (Enter moves there); `null` after the last one. */
@@ -273,4 +286,83 @@ export function rangeLabel(from: string, to: string): string {
     return `${Number(d)} ${MONTHS[Number(m) - 1]!.slice(0, 3).toLowerCase()} ${y}`;
   };
   return from === to ? day(from) : `${day(from)} – ${day(to)}`;
+}
+
+/**
+ * «3 tickets, del n.º 000007 al n.º 000009» (or «1 ticket, el n.º …»), and « · 2 rectificativas»
+ * when there are some (series R, numbered on their own); empty with none.
+ */
+export function ticketsRangeLine(totals: CashTotals): string {
+  const { firstNumber, lastNumber } = totals;
+  const rectifications = totals.rectifications ?? 0;
+  const plain = totals.tickets - rectifications;
+  const parts: string[] = [];
+  if (plain > 0 && firstNumber !== null && lastNumber !== null) {
+    parts.push(
+      plain === 1
+        ? `1 ticket, el n.º ${ticketNumberLabel(firstNumber)}`
+        : `${plain} tickets, del n.º ${ticketNumberLabel(firstNumber)} al n.º ${ticketNumberLabel(lastNumber)}`,
+    );
+  }
+  if (rectifications > 0) {
+    parts.push(`${rectifications} ${rectifications === 1 ? 'rectificativa' : 'rectificativas'}`);
+  }
+  return parts.join(' · ');
+}
+
+/** The most tickets the API lists at once: a close's, or the open ones a close takes in. */
+export const TICKETS_LIMIT = 5000;
+
+/**
+ * «Efectivo», «Tarjeta», or «Vale» for a ticket paid in full with vouchers; «Efectivo · devuelto»
+ * or «Tarjeta · devuelto» for a rectifying invoice that gave money back, and «Sin cobro» for one
+ * that settled nothing.
+ */
+export function ticketPayLabel(ticket: Ticket): string {
+  const due = ticketDueCents(ticket);
+  if (due === 0) return ticket.series && !ticket.voucherPaid ? 'Sin cobro' : 'Vale';
+  const method = PAYMENT_LABELS[ticketPayment(ticket)];
+  return due < 0 ? `${method} · devuelto` : method;
+}
+
+/**
+ * «Desde el cierre n.º 4 · 20 nov 2026, 20:47», or «Desde el primer ticket» when there is no
+ * previous close: where a period starts.
+ */
+export function sinceLine(previous: { number: number; createdAt: string } | null): string {
+  return previous
+    ? `Desde el cierre n.º ${previous.number} · ${formatTicketDate(previous.createdAt)}`
+    : 'Desde el primer ticket';
+}
+
+const SHORT_DAY = new Intl.DateTimeFormat('es-ES', {
+  day: 'numeric',
+  month: 'short',
+  timeZone: DEFAULT_TIME_ZONE,
+});
+
+/**
+ * «Rev. 2 · corregido el 8 dic»: a close saved again (after a reopening, or with its count
+ * corrected), at the head of its detail; empty for one never redone.
+ */
+export function correctionLine(close: Pick<CashClose, 'revision' | 'correctedAt'>): string {
+  if (!close.correctedAt) return '';
+  return `Rev. ${close.revision ?? 1} · corregido el ${SHORT_DAY.format(new Date(close.correctedAt))}`;
+}
+
+/**
+ * A line of a close's history: «Rev. 1, del 7 dic 2026, 13:31: 2 tickets, 20,00 €, al banco
+ * 4,00 €. Arqueo corregido el 8 dic 2026, 09:10 («Se contó mal»)», or «Reabierto el …» for a
+ * version that was reopened. A version's date is when it was saved: closed, or redone.
+ */
+export function revisionLine(old: CashCloseRevision, money: (cents: number) => string): string {
+  const tickets = `${old.totals.tickets} ${old.totals.tickets === 1 ? 'ticket' : 'tickets'}`;
+  const figures = `${tickets}, ${money(salesCents(old.totals))}, al banco ${money(old.withdrawnCents)}`;
+  const end = old.recountedAt
+    ? { label: 'Arqueo corregido', at: old.recountedAt, reason: old.recountReason }
+    : { label: 'Reabierto', at: old.reopenedAt, reason: old.reopenReason };
+  const ending = end.at
+    ? ` ${end.label} el ${formatTicketDate(end.at)}${end.reason ? ` («${end.reason}»)` : ''}`
+    : '';
+  return `Rev. ${old.revision}, del ${formatTicketDate(old.correctedAt ?? old.createdAt)}: ${figures}.${ending}`;
 }

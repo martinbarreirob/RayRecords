@@ -2,9 +2,13 @@ import { Component, computed, input, linkedSignal, output } from '@angular/core'
 import { FormsModule } from '@angular/forms';
 import {
   DIFFERENCE_NOTE_THRESHOLD_CENTS,
+  cashTotals,
   closeFigures,
   salesCents,
+  ticketCashCents,
+  documentNumberLabel,
   type CurrentCash,
+  type Ticket,
 } from '@rayrecords/shared';
 import { DialogModule } from 'primeng/dialog';
 import { centsToField, eurosToCents, formatCents } from '../../../core/format';
@@ -12,39 +16,102 @@ import { Icon } from '../../../core/ui/icon';
 import { NumericInput } from '../../../core/ui/numeric-input';
 import { CashBalance } from './cash-balance';
 import { keepPresets } from './cash-logic';
+import { CashTicketCells } from './cash-ticket-cells';
 
-/** What the confirmation hands back: what stays in the drawer and the note of the close. */
+/**
+ * What the confirmation hands back: what stays in the drawer, the note of the close and the open
+ * tickets left out of it, for the next one.
+ */
 export interface CashCloseChoice {
   keptCents: number;
   note: string;
+  exclude: string[];
 }
 
 /**
- * «Cerrar caja»: the confirmation of a close. It shows what should be in the drawer against what
- * was counted, asks how much stays for the next day and works out what goes to the bank. Without a
- * count, or with one made before later sales or movements, it sends to count first, and a difference over the threshold needs its reason.
+ * «Cerrar caja»: the confirmation of a close. It lists the tickets it takes in (one can be left
+ * for the next close by unticking it), shows what should be in the drawer against what was
+ * counted, asks how much stays for the next day and works out what goes to the bank. Without a
+ * count, or with one made before later sales or movements, it sends to count first, and a
+ * difference over the threshold needs its reason. With the last close reopened, it is that close
+ * that is closed again.
  */
 @Component({
   selector: 'app-cash-close-dialog',
-  imports: [DialogModule, FormsModule, Icon, NumericInput, CashBalance],
+  imports: [DialogModule, FormsModule, Icon, NumericInput, CashBalance, CashTicketCells],
   styleUrl: './cash-dialogs.scss',
   template: `
     <p-dialog
-      header="Cerrar caja"
+      [header]="reopened() ? 'Volver a cerrar el cierre n.º ' + reopened() : 'Cerrar caja'"
       [visible]="open()"
       (visibleChange)="$event || closed.emit()"
       [modal]="true"
       [draggable]="false"
-      [style]="{ width: 'min(480px, 96vw)' }"
+      [style]="{ width: 'min(520px, 96vw)' }"
       [breakpoints]="{ '767px': '100vw' }"
     >
       @if (cash(); as c) {
         <div class="close-body">
           <p class="lead">
-            Se {{ c.totals.tickets === 1 ? 'cierra' : 'cierran' }} {{ c.totals.tickets }}
-            {{ c.totals.tickets === 1 ? 'ticket' : 'tickets' }} ({{ money(sold()) }}) y su forma de
-            pago ya no podrá cambiar.
+            Se {{ closing() === 1 ? 'cierra' : 'cierran' }} {{ closing() }}
+            {{ closing() === 1 ? 'ticket' : 'tickets' }} ({{ money(sold()) }}) y su forma de pago ya
+            no podrá cambiar.
+            @if (left().length) {
+              {{ left().length }} {{ left().length === 1 ? 'pasa' : 'pasan' }} al siguiente cierre.
+            }
           </p>
+
+          @if (tickets(); as list) {
+            @if (list.length) {
+              <section class="close-tickets" aria-labelledby="close-tickets-title">
+                <header class="close-tickets-head">
+                  <span id="close-tickets-title">
+                    Tickets del cierre
+                    <span class="muted num">({{ closing() }} de {{ list.length }})</span>
+                  </span>
+                  @if (left().length) {
+                    <button type="button" class="link" (click)="includeAll()">Incluir todos</button>
+                  }
+                </header>
+                <ul class="close-tickets-list">
+                  @for (ticket of list; track ticket.id) {
+                    @let out = excluded().has(ticket.id);
+                    <li [class.out]="out">
+                      <label>
+                        <input
+                          type="checkbox"
+                          [checked]="!out"
+                          [attr.aria-label]="
+                            (ticket.series
+                              ? 'Incluir la rectificativa '
+                              : 'Incluir el ticket n.º ') +
+                            numberLabel(ticket) +
+                            ' en el cierre'
+                          "
+                          (change)="toggle(ticket.id, $any($event.target).checked)"
+                        />
+                        <app-cash-ticket-cells
+                          [ticket]="ticket"
+                          [out]="out"
+                          [hidePayOnPhone]="true"
+                        />
+                      </label>
+                    </li>
+                  }
+                </ul>
+                <p class="hint">
+                  @if (left().length) {
+                    Los desmarcados pasan al siguiente cierre. Su efectivo,
+                    {{ money(deferredCents()) }}, se queda en la caja.
+                  } @else {
+                    Desmarca un ticket para dejarlo para el siguiente cierre.
+                  }
+                </p>
+              </section>
+            }
+          } @else {
+            <p class="hint" role="status">Cargando los tickets del cierre…</p>
+          }
 
           @if (countedCents() === null) {
             <dl class="sum-list">
@@ -108,6 +175,11 @@ export interface CashCloseChoice {
             </div>
             @if (!keptValid()) {
               <p class="hint danger" role="alert">No se puede dejar más de lo contado.</p>
+            } @else if (!figures().deferredCovered) {
+              <p class="hint danger" role="alert">
+                Deja al menos {{ money(deferredCents()) }}: es el efectivo de los tickets que pasan
+                al siguiente cierre.
+              </p>
             }
 
             <label class="field">
@@ -143,7 +215,9 @@ export interface CashCloseChoice {
         <button type="button" class="btn" (click)="closed.emit()">Cancelar</button>
         <button type="button" class="btn primary" [disabled]="!canClose()" (click)="confirm()">
           <app-icon name="lock" />
-          {{ busy() ? 'Cerrando…' : 'Cerrar e imprimir' }}
+          {{
+            busy() ? 'Cerrando…' : reopened() ? 'Volver a cerrar e imprimir' : 'Cerrar e imprimir'
+          }}
         </button>
       </ng-template>
     </p-dialog>
@@ -158,6 +232,8 @@ export class CashCloseDialog {
   readonly countStale = input(false);
   readonly busy = input(false);
   readonly error = input('');
+  /** The tickets still open, which the close takes in; `null` while they load. */
+  readonly tickets = input<Ticket[] | null>(null);
   readonly confirmed = output<CashCloseChoice>();
   /** «Contar ahora» / «Volver a contar»: the page opens the count and comes back here. */
   readonly countRequested = output<void>();
@@ -166,6 +242,9 @@ export class CashCloseDialog {
   protected readonly money = formatCents;
   protected readonly field = centsToField;
   protected readonly threshold = DIFFERENCE_NOTE_THRESHOLD_CENTS;
+  protected readonly numberLabel = documentNumberLabel;
+  /** The number of the reopened close this one saves again, if any. */
+  protected readonly reopened = computed(() => this.cash()?.reopened?.number ?? null);
 
   /** The period of the till; a new one (after a close, or the first opening) resets the fields. */
   private readonly period = computed(() => this.cash(), {
@@ -175,10 +254,42 @@ export class CashCloseDialog {
   protected readonly keptText = linkedSignal(() => centsToField(this.period()?.openingCents ?? 0));
   /** Going to count and back keeps what was typed; a new period starts with no note. */
   protected readonly note = linkedSignal({ source: this.period, computation: () => '' });
+  /** The open tickets unticked: they wait for the next close. A new period starts with none. */
+  protected readonly excluded = linkedSignal({
+    source: this.period,
+    computation: () => new Set<string>(),
+  });
+
+  /**
+   * The open tickets split into those the close takes in and those left for the next one, with the
+   * cash of the latter: still in the drawer, so what stays must cover it.
+   */
+  private readonly split = computed(() => {
+    const excluded = this.excluded();
+    const included: Ticket[] = [];
+    const left: Ticket[] = [];
+    let deferredCents = 0;
+    for (const ticket of this.tickets() ?? []) {
+      if (excluded.has(ticket.id)) {
+        left.push(ticket);
+        deferredCents += ticketCashCents(ticket);
+      } else {
+        included.push(ticket);
+      }
+    }
+    return { included, left, deferredCents };
+  });
+  protected readonly left = computed(() => this.split().left);
+  protected readonly deferredCents = computed(() => this.split().deferredCents);
+  /** What the close adds up: the ticked tickets, or the whole period until they load. */
+  private readonly totals = computed(() =>
+    this.tickets() ? cashTotals(this.split().included) : (this.cash()?.totals ?? null),
+  );
+  protected readonly closing = computed(() => this.totals()?.tickets ?? 0);
 
   protected readonly sold = computed(() => {
-    const cash = this.cash();
-    return cash ? salesCents(cash.totals) : 0;
+    const totals = this.totals();
+    return totals ? salesCents(totals) : 0;
   });
   protected readonly presets = computed(() => keepPresets(this.cash()?.openingCents ?? 0));
   protected readonly kept = computed(() => {
@@ -191,6 +302,7 @@ export class CashCloseDialog {
       expectedCents: this.cash()?.expectedCents ?? 0,
       countedCents: this.countedCents() ?? 0,
       keptCents: this.kept() ?? 0,
+      deferredCents: this.deferredCents(),
     }),
   );
   protected readonly keptValid = computed(() => this.kept() !== null && this.figures().keptValid);
@@ -200,12 +312,30 @@ export class CashCloseDialog {
       !!this.cash() &&
       this.countedCents() !== null &&
       this.keptValid() &&
+      this.figures().deferredCovered &&
       (!this.figures().noteNeeded || !!this.note().trim()),
   );
+
+  protected toggle(id: string, included: boolean): void {
+    this.excluded.update((excluded) => {
+      const next = new Set(excluded);
+      if (included) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  protected includeAll(): void {
+    this.excluded.set(new Set());
+  }
 
   protected confirm(): void {
     const kept = this.kept();
     if (!this.canClose() || kept === null) return;
-    this.confirmed.emit({ keptCents: kept, note: this.note().trim() });
+    this.confirmed.emit({
+      keptCents: kept,
+      note: this.note().trim(),
+      exclude: this.left().map((ticket) => ticket.id),
+    });
   }
 }

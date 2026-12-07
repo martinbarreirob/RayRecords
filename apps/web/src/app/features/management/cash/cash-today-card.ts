@@ -1,9 +1,10 @@
 import { Component, computed, input, output } from '@angular/core';
-import { salesCents, ticketNumberLabel, type CurrentCash } from '@rayrecords/shared';
-import { formatCents, formatSignedCents } from '../../../core/format';
+import type { CurrentCash } from '@rayrecords/shared';
+import { formatCents } from '../../../core/format';
 import { Icon } from '../../../core/ui/icon';
-import { formatTicketDate } from '../tickets/tickets-logic';
-import { movementsNetCents } from './cash-logic';
+import { CashExpectedSums } from './cash-expected-sums';
+import { sinceLine, ticketsRangeLine } from './cash-logic';
+import { CashSalesFigures } from './cash-sales-figures';
 
 /**
  * «Ventas de hoy»: what the till holds since the last close. Its head says which tickets and since
@@ -14,8 +15,10 @@ import { movementsNetCents } from './cash-logic';
  */
 @Component({
   selector: 'app-cash-today-card',
-  imports: [Icon],
+  imports: [Icon, CashSalesFigures, CashExpectedSums],
   styles: `
+    @use '../../../core/ui/breakpoints' as bp;
+
     :host {
       display: block;
       min-width: 0;
@@ -52,50 +55,10 @@ import { movementsNetCents } from './cash-logic';
       padding: var(--space-4);
     }
 
-    /* The four figures two by two (the global .stat-strip.grid), each label with its icon. */
-    .stat-strip {
-      dt {
-        display: flex;
-        align-items: center;
-        gap: 6px;
-        overflow: hidden;
-        white-space: nowrap;
-        text-overflow: ellipsis;
-      }
-
-      dd {
-        white-space: nowrap;
-      }
-    }
-
-    /* What compensation vouchers paid: under the figures, apart, as it is not a sale. */
-    .aside {
-      display: flex;
-      align-items: baseline;
-      justify-content: space-between;
-      gap: var(--space-3);
-      margin: 0;
-      padding: 0 var(--space-4);
-      color: var(--muted);
-      font-size: var(--text-sm);
-
-      dt {
-        display: flex;
-        align-items: center;
-        gap: 6px;
-        min-width: 0;
-      }
-
-      dd {
-        margin: 0;
-        font-variant-numeric: tabular-nums;
-        white-space: nowrap;
-      }
-    }
-
+    /* Taller than a desktop control, and never under the touch target on a phone. */
     .close {
       width: 100%;
-      min-height: 40px;
+      min-height: max(40px, var(--control-height));
       font-size: var(--text-base);
     }
 
@@ -103,11 +66,28 @@ import { movementsNetCents } from './cash-logic';
       display: grid;
       gap: var(--space-2);
     }
+
+    /* A phone: the card takes the width of the screen with slimmer sides, for the figures. */
+    @include bp.below(tablet) {
+      .head {
+        padding: var(--space-3) var(--space-3) var(--space-2);
+      }
+
+      .body {
+        padding: var(--space-3);
+      }
+    }
   `,
   template: `
     <section class="today" aria-labelledby="today-title" [attr.aria-busy]="loading()">
       <header class="head">
-        <h2 id="today-title">Ventas de hoy</h2>
+        <h2 id="today-title">
+          {{
+            cash()?.reopened
+              ? 'Cierre n.º ' + cash()!.reopened!.number + ' reabierto'
+              : 'Ventas de hoy'
+          }}
+        </h2>
         @if (cash(); as c) {
           @if (c.totals.tickets) {
             <p>{{ ticketsLine() }}</p>
@@ -119,53 +99,9 @@ import { movementsNetCents } from './cash-logic';
       <div class="body">
         @if (cash(); as c) {
           @if (open()) {
-            @let t = c.totals;
-            <dl class="stat-strip grid">
-              <div>
-                <dt><app-icon name="cash" />Efectivo</dt>
-                <dd>{{ money(t.cashCents) }}</dd>
-              </div>
-              <div>
-                <dt><app-icon name="credit-card" />Tarjeta</dt>
-                <dd>{{ money(t.cardCents) }}</dd>
-              </div>
-              <div>
-                <dt><app-icon name="gift" />Vales y regalo</dt>
-                <dd>{{ money(t.voucherPaidCents) }}</dd>
-              </div>
-              <div class="total">
-                <dt>Total ventas</dt>
-                <dd>{{ money(sold()) }}</dd>
-              </div>
-            </dl>
+            <app-cash-sales-figures [totals]="c.totals" />
 
-            @if (t.compensationCents) {
-              <dl class="aside" title="Pagado con vales de compensación: no es venta">
-                <dt><app-icon name="gift" />Compensaciones (no son ventas)</dt>
-                <dd>{{ money(t.compensationCents) }}</dd>
-              </dl>
-            }
-
-            <dl class="sum-list">
-              <div>
-                <dt>Fondo</dt>
-                <dd>{{ money(c.openingCents) }}</dd>
-              </div>
-              <div>
-                <dt>Efectivo de ventas</dt>
-                <dd>{{ money(t.cashCents) }}</dd>
-              </div>
-              @if (c.movements.count) {
-                <div>
-                  <dt>Entradas y salidas</dt>
-                  <dd>{{ signed(net()) }}</dd>
-                </div>
-              }
-              <div class="sum">
-                <dt>Debería haber en caja</dt>
-                <dd>{{ money(c.expectedCents) }}</dd>
-              </div>
-            </dl>
+            <app-cash-expected-sums [figures]="c" />
 
             <button
               type="button"
@@ -174,7 +110,7 @@ import { movementsNetCents } from './cash-logic';
               (click)="closeRequested.emit()"
             >
               <app-icon name="lock" />
-              Cerrar caja
+              {{ c.reopened ? 'Volver a cerrar' : 'Cerrar caja' }}
             </button>
           } @else {
             <p class="empty">
@@ -204,33 +140,15 @@ export class CashTodayCard {
   /** Something to close: a ticket or a movement since the last close. */
   protected readonly open = computed(() => {
     const cash = this.cash();
-    return !!cash && (cash.totals.tickets > 0 || cash.movements.count > 0);
+    return !!cash && (cash.totals.tickets > 0 || cash.movements.count > 0 || !!cash.reopened);
   });
 
   protected readonly money = formatCents;
-  protected readonly signed = formatSignedCents;
-
-  protected readonly sold = computed(() => {
-    const cash = this.cash();
-    return cash ? salesCents(cash.totals) : 0;
-  });
-
-  protected readonly net = computed(() => {
-    const movements = this.cash()?.movements;
-    return movements ? movementsNetCents(movements) : 0;
-  });
 
   protected readonly ticketsLine = computed(() => {
-    const t = this.cash()?.totals;
-    if (!t?.tickets || t.firstNumber === null || t.lastNumber === null) return '';
-    if (t.tickets === 1) return `1 ticket, el n.º ${ticketNumberLabel(t.firstNumber)}`;
-    return `${t.tickets} tickets, del n.º ${ticketNumberLabel(t.firstNumber)} al n.º ${ticketNumberLabel(t.lastNumber)}`;
+    const totals = this.cash()?.totals;
+    return totals ? ticketsRangeLine(totals) : '';
   });
 
-  protected readonly sinceLine = computed(() => {
-    const last = this.cash()?.lastClose;
-    return last
-      ? `Desde el cierre n.º ${last.number} · ${formatTicketDate(last.createdAt)}`
-      : 'Desde el primer ticket';
-  });
+  protected readonly sinceLine = computed(() => sinceLine(this.cash()?.lastClose ?? null));
 }

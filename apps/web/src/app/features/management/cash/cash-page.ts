@@ -1,4 +1,4 @@
-import { Component, computed, effect, inject, signal } from '@angular/core';
+import { Component, ElementRef, computed, effect, inject, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import {
   cashMovementTotals,
@@ -7,8 +7,10 @@ import {
   type CashClose,
   type CashMovement,
   type CurrentCash,
+  type RecountCashClose,
+  type Ticket,
 } from '@rayrecords/shared';
-import { forkJoin } from 'rxjs';
+import { forkJoin, type Subscription } from 'rxjs';
 import { ApiClient } from '../../../core/api/api-client';
 import { apiErrorMessage } from '../../../core/api/errors';
 import { BusinessStore } from '../../../core/business/business.store';
@@ -17,12 +19,14 @@ import { canUseGlobalShortcut } from '../../../core/palette/go-shortcuts';
 import { TicketPrinter } from '../../../core/print/ticket-printer';
 import { readStored, writeStored } from '../../../core/storage';
 import { Icon } from '../../../core/ui/icon';
+import { Toast } from '../../../core/ui/toast';
 import { PageHeader } from '../../../core/ui/page-header';
 import { CashCloseDialog, type CashCloseChoice } from './cash-close-dialog';
 import { CashClosesTable } from './cash-closes-table';
 import { CashCountDialog } from './cash-count-dialog';
 import {
   COUNT_DRAFT_KEY,
+  TICKETS_LIMIT,
   countRows,
   countStatus,
   readCountDraft,
@@ -30,6 +34,8 @@ import {
 } from './cash-logic';
 import { CashMovementsDialog } from './cash-movements-dialog';
 import { CashTodayCard } from './cash-today-card';
+import { CashRecountDialog } from './cash-recount-dialog';
+import { CashReopenDialog } from './cash-reopen-dialog';
 
 /** How many closes the table asks for at a time. */
 const CLOSES_PAGE = 20;
@@ -52,14 +58,17 @@ const CLOSES_PAGE = 20;
     CashMovementsDialog,
     CashCountDialog,
     CashCloseDialog,
+    CashReopenDialog,
+    CashRecountDialog,
+    Toast,
   ],
   host: { class: 'page', '(document:keydown)': 'onKey($event)' },
   styleUrl: './cash-page.scss',
   template: `
     <app-page-header title="Caja" eyebrow="Gestión" [hideEyebrowOnMobile]="true">
-      <a class="btn ghost export" routerLink="/gestion/caja/exportar">
+      <a class="btn icon-phone" routerLink="/gestion/caja/exportar" title="Exportar a CSV">
         <app-icon name="download" />
-        Exportar
+        <span class="label">Exportar</span>
       </a>
       <button
         type="button"
@@ -89,13 +98,33 @@ const CLOSES_PAGE = 20;
     @if (error(); as message) {
       <p class="alert" role="alert">{{ message }}</p>
     }
-    @if (closedNotice(); as closed) {
-      <p class="alert success" role="status">
-        Cierre n.º {{ closed.number }} hecho: {{ closed.totals.tickets }}
-        {{ closed.totals.tickets === 1 ? 'ticket' : 'tickets' }}, se retiran
-        {{ money(closed.withdrawnCents) }}. Se ha impreso el Z.
-      </p>
-    }
+    <app-toast
+      [notice]="closedNotice() ?? reopenedNotice() ?? recountedNotice()"
+      (closed)="clearNotices($event)"
+    >
+      @if (closedNotice(); as closed) {
+        <span>
+          @if ((closed.revision ?? 1) > 1) {
+            Cierre n.º {{ closed.number }} guardado de nuevo (revisión {{ closed.revision }}):
+          } @else {
+            Cierre n.º {{ closed.number }} hecho:
+          }
+          {{ closed.totals.tickets }}
+          {{ closed.totals.tickets === 1 ? 'ticket' : 'tickets' }}, se retiran
+          {{ money(closed.withdrawnCents) }}. Se ha impreso el Z.
+        </span>
+      } @else if (reopenedNotice(); as number) {
+        <span>
+          Cierre n.º {{ number }} reabierto: sus tickets vuelven a estar abiertos. Cuando termines,
+          cierra la caja para guardarlo otra vez.
+        </span>
+      } @else if (recountedNotice(); as recounted) {
+        <span>
+          Arqueo del cierre n.º {{ recounted.number }} corregido (revisión
+          {{ recounted.revision }}): al banco {{ money(recounted.withdrawnCents) }}.
+        </span>
+      }
+    </app-toast>
 
     <div class="layout">
       <app-cash-today-card
@@ -109,9 +138,12 @@ const CLOSES_PAGE = 20;
         [loading]="loading()"
         [hasMore]="hasMore()"
         [loadingMore]="loadingMore()"
-        [fresh]="closedNotice()?.number ?? null"
+        [fresh]="freshClose()"
+        [reopenable]="reopenable()"
         (more)="loadMore()"
         (reprint)="printer.printCashClose($event)"
+        (reopen)="openReopen($event)"
+        (recount)="openRecount($event)"
       />
     </div>
 
@@ -135,14 +167,30 @@ const CLOSES_PAGE = 20;
       [countStale]="countState() === 'stale'"
       [busy]="saving()"
       [error]="closeError()"
+      [tickets]="openTickets()"
       (countRequested)="countFromClose()"
       (confirmed)="close($event)"
       (closed)="closeOpen.set(false)"
+    />
+    <app-cash-reopen-dialog
+      [close]="reopenTarget()"
+      [busy]="saving()"
+      [error]="reopenError()"
+      (confirmed)="reopen($event)"
+      (closed)="reopenTarget.set(null)"
+    />
+    <app-cash-recount-dialog
+      [close]="recountTarget()"
+      [busy]="saving()"
+      [error]="recountError()"
+      (confirmed)="recount($event)"
+      (closed)="recountTarget.set(null)"
     />
   `,
 })
 export class CashPage {
   private readonly api = inject(ApiClient);
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   private readonly business = inject(BusinessStore);
   protected readonly printer = inject(TicketPrinter);
 
@@ -157,6 +205,29 @@ export class CashPage {
   protected readonly error = signal('');
   protected readonly closeError = signal('');
   protected readonly closedNotice = signal<CashClose | null>(null);
+  /** The close just made: its row stays marked after the notice goes, until the next action. */
+  protected readonly freshClose = signal<number | null>(null);
+  protected readonly reopenedNotice = signal<number | null>(null);
+  /** The tickets the close takes in, loaded when its confirmation opens; `null` meanwhile. */
+  protected readonly openTickets = signal<Ticket[] | null>(null);
+  /** The request for the open tickets under way, dropped when a new one starts. */
+  private openTicketsRequest?: Subscription;
+  /** The close whose reopening is being confirmed. */
+  protected readonly reopenTarget = signal<CashClose | null>(null);
+  protected readonly reopenError = signal('');
+  /** The close whose count is being corrected. */
+  protected readonly recountTarget = signal<CashClose | null>(null);
+  protected readonly recountError = signal('');
+  protected readonly recountedNotice = signal<CashClose | null>(null);
+  /**
+   * Only the last close can be reopened or have its count corrected, and not while the till is
+   * reopened already.
+   */
+  protected readonly reopenable = computed(() => {
+    const last = this.closes()[0];
+    if (!last || last.reopenedAt || this.current()?.reopened) return null;
+    return last.number;
+  });
 
   protected readonly movementsOpen = signal(false);
   protected readonly countOpen = signal(false);
@@ -181,8 +252,15 @@ export class CashPage {
     this.countState() === 'current' ? countedCents(countRows(this.counts())) : null,
   );
 
-  /** The period the count belongs to: the number of the last close, 0 before the first. */
-  private readonly period = computed(() => this.current()?.lastClose?.number ?? 0);
+  /**
+   * The period the count belongs to: the number of the last close, 0 before the first; a reopened
+   * close is a period of its own (negative, so it never matches a normal one).
+   */
+  private readonly period = computed(() => {
+    const current = this.current();
+    if (current?.reopened) return -current.reopened.number;
+    return current?.lastClose?.number ?? 0;
+  });
   /** The draft was read back from the browser: only from then on is it written again. */
   private readonly restored = signal(false);
 
@@ -218,6 +296,19 @@ export class CashPage {
     }
   }
 
+  /**
+   * The floating notice was closed: nothing is announced any more. From its X, the focus goes to
+   * the newest close (the one it spoke of), not to the page.
+   */
+  protected clearNotices(by: 'button' | 'time'): void {
+    this.closedNotice.set(null);
+    this.reopenedNotice.set(null);
+    this.recountedNotice.set(null);
+    if (by === 'button') {
+      this.host.nativeElement.querySelector<HTMLElement>('tr.close-row button')?.focus();
+    }
+  }
+
   protected openCount(): void {
     this.returnToClose = false;
     this.countOpen.set(true);
@@ -226,6 +317,80 @@ export class CashPage {
   protected openClose(): void {
     this.closeError.set('');
     this.closeOpen.set(true);
+    this.loadOpenTickets();
+  }
+
+  /** The open tickets, for the list of the confirmation (newest last: the order of the numbers). */
+  private loadOpenTickets(): void {
+    this.openTickets.set(null);
+    this.openTicketsRequest?.unsubscribe();
+    this.openTicketsRequest = this.api.tickets({ state: 'open', limit: TICKETS_LIMIT }).subscribe({
+      next: (tickets) => this.openTickets.set([...tickets].reverse()),
+      error: (error: unknown) => {
+        this.openTickets.set([]);
+        this.closeError.set(apiErrorMessage(error));
+      },
+    });
+  }
+
+  protected openReopen(close: CashClose): void {
+    this.reopenError.set('');
+    this.reopenTarget.set(close);
+  }
+
+  /** Reopens the last close: its row says so, and the till shows its tickets again. */
+  protected reopen(reason: string): void {
+    const target = this.reopenTarget();
+    if (!target || this.saving()) return;
+    this.saving.set(true);
+    this.reopenError.set('');
+    this.closedNotice.set(null);
+    this.freshClose.set(null);
+    this.api.reopenCashClose(target.id, reason ? { reason } : {}).subscribe({
+      next: (close) => {
+        this.saving.set(false);
+        this.reopenTarget.set(null);
+        this.recountedNotice.set(null);
+        this.reopenedNotice.set(close.number);
+        this.upsertClose(close);
+        this.reloadCurrent();
+      },
+      error: (error: unknown) => {
+        this.saving.set(false);
+        this.reopenError.set(apiErrorMessage(error));
+      },
+    });
+  }
+
+  protected openRecount(close: CashClose): void {
+    this.recountError.set('');
+    this.recountTarget.set(close);
+  }
+
+  /**
+   * Corrects the count of the last close: it takes its new figures in the list, and the till its
+   * new float. Nothing is printed: «Imprimir Z» prints the corrected one when wanted.
+   */
+  protected recount(input: RecountCashClose): void {
+    const target = this.recountTarget();
+    if (!target || this.saving()) return;
+    this.saving.set(true);
+    this.recountError.set('');
+    this.api.recountCashClose(target.id, input).subscribe({
+      next: (close) => {
+        this.saving.set(false);
+        this.recountTarget.set(null);
+        this.closedNotice.set(null);
+        this.reopenedNotice.set(null);
+        this.recountedNotice.set(close);
+        this.upsertClose(close);
+        this.reloadFloat();
+      },
+      error: (error: unknown) => {
+        this.saving.set(false);
+        this.recountError.set(apiErrorMessage(error));
+      },
+    });
   }
 
   /** «Contar ahora» in the confirmation: count, and come back to it. */
@@ -261,20 +426,25 @@ export class CashPage {
     this.saving.set(true);
     this.closeError.set('');
     this.closedNotice.set(null);
+    this.freshClose.set(null);
     this.api
       .createCashClose({
         counts: countRows(this.counts()),
         keptCents: choice.keptCents,
         ...(choice.note && { note: choice.note }),
+        ...(choice.exclude.length && { exclude: choice.exclude }),
       })
       .subscribe({
         next: (close) => {
           this.saving.set(false);
           this.closeOpen.set(false);
           this.closedNotice.set(close);
+          this.freshClose.set(close.number);
+          this.reopenedNotice.set(null);
+          this.recountedNotice.set(null);
           this.printer.printCashClose(close);
           // The new close heads the list (the pages already shown stay) and a new period opens.
-          this.closes.update((list) => [close, ...list]);
+          this.upsertClose(close);
           this.reloadCurrent();
         },
         error: (error: unknown) => {
@@ -314,6 +484,15 @@ export class CashPage {
     });
   }
 
+  /** A close in the list takes its new state in its place; a new one heads the list. */
+  private upsertClose(close: CashClose): void {
+    this.closes.update((list) =>
+      list.some((c) => c.id === close.id)
+        ? list.map((c) => (c.id === close.id ? close : c))
+        : [close, ...list],
+    );
+  }
+
   /** After a close: the till starts a new period, and its count starts empty. */
   private reloadCurrent(): void {
     this.api.currentCash().subscribe({
@@ -323,6 +502,17 @@ export class CashPage {
         this.countSaved.set(false);
         this.countSavedFor.set(null);
       },
+      error: (error: unknown) => this.error.set(apiErrorMessage(error)),
+    });
+  }
+
+  /**
+   * After a correction of the last close's count: the till is the same period with a new float,
+   * so the count being made of it stays (the page tells whether it still matches).
+   */
+  private reloadFloat(): void {
+    this.api.currentCash().subscribe({
+      next: (current) => this.current.set(current),
       error: (error: unknown) => this.error.set(apiErrorMessage(error)),
     });
   }

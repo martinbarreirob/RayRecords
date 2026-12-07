@@ -1,4 +1,9 @@
-import type { CashClose } from '@rayrecords/shared';
+import {
+  cashTotals,
+  type CashClose,
+  type CashCloseRevision,
+  type Ticket,
+} from '@rayrecords/shared';
 import { describe, expect, it } from 'vitest';
 import {
   COINS,
@@ -6,7 +11,9 @@ import {
   balanceChip,
   balanceOf,
   closesSummary,
+  correctionLine,
   countRows,
+  countStateOf,
   countStatus,
   keepPresets,
   monthOptions,
@@ -15,6 +22,10 @@ import {
   quarterOptions,
   rangeLabel,
   readCountDraft,
+  revisionLine,
+  sinceLine,
+  ticketPayLabel,
+  ticketsRangeLine,
   yearOptions,
 } from './cash-logic';
 
@@ -32,6 +43,16 @@ describe('cash logic', () => {
     expect(quantityFrom('')).toBe(0);
     expect(quantityFrom(null)).toBe(0);
     expect(quantityFrom('abc')).toBe(0);
+  });
+
+  it('reads a stored count back as the count screens hold it', () => {
+    const rows = [
+      { valueCents: 5000, quantity: 2 },
+      { valueCents: 1, quantity: 3 },
+    ];
+    expect(countStateOf(rows)).toEqual({ 5000: 2, 1: 3 });
+    expect(countRows(countStateOf(rows))).toEqual(rows);
+    expect(countStateOf([])).toEqual({});
   });
 
   it('turns the count into rows, only what there is and largest first', () => {
@@ -136,5 +157,101 @@ describe('cash logic', () => {
   it('labels a range of days', () => {
     expect(rangeLabel('2026-11-03', '2026-11-30')).toBe('3 nov 2026 – 30 nov 2026');
     expect(rangeLabel('2026-11-03', '2026-11-03')).toBe('3 nov 2026');
+  });
+
+  it('says where a period starts', () => {
+    expect(sinceLine(null)).toBe('Desde el primer ticket');
+    expect(sinceLine({ number: 4, createdAt: '2026-11-20T19:47:00.000Z' })).toMatch(
+      /^Desde el cierre n\.º 4 · /,
+    );
+  });
+
+  it('says when a close was redone, at the head of its detail', () => {
+    expect(correctionLine({})).toBe('');
+    expect(correctionLine({ revision: 2, correctedAt: '2026-12-08T09:10:00.000Z' })).toBe(
+      'Rev. 2 · corregido el 8 dic',
+    );
+  });
+
+  it('describes each earlier version and how it ended', () => {
+    const money = (cents: number) => `${cents / 100} €`;
+    const old: CashCloseRevision = {
+      revision: 1,
+      totals: {
+        tickets: 2,
+        firstNumber: 1,
+        lastNumber: 2,
+        firstAt: null,
+        lastAt: null,
+        totalCents: 2000,
+        cashCents: 1000,
+        cardCents: 1000,
+        voucherPaidCents: 0,
+        exchanges: 0,
+        returnedCents: 0,
+        vouchersIssued: 0,
+        vouchersIssuedCents: 0,
+        vat: [],
+      },
+      openingCents: 0,
+      movements: { count: 0, inCents: 0, outCents: 0 },
+      expectedCents: 1000,
+      countedCents: 900,
+      differenceCents: -100,
+      keptCents: 500,
+      withdrawnCents: 400,
+      note: '',
+      createdAt: '2026-12-07T12:31:00.000Z',
+      recountedAt: '2026-12-08T09:10:00.000Z',
+      recountReason: 'Se contó mal',
+    };
+    const recounted = revisionLine(old, money);
+    expect(recounted).toMatch(/^Rev\. 1, del 7 dic 2026, \d\d:31: 2 tickets, 20 €, al banco 4 €\./);
+    expect(recounted).toMatch(/Arqueo corregido el 8 dic 2026, \d\d:10 \(«Se contó mal»\)$/);
+
+    const { recountedAt: _at, recountReason: _reason, ...figures } = old;
+    const reopened = revisionLine(
+      {
+        ...figures,
+        revision: 2,
+        correctedAt: '2026-12-08T09:10:00.000Z',
+        reopenedAt: '2026-12-09T10:00:00.000Z',
+        reopenReason: '',
+      },
+      money,
+    );
+    // A version made by a correction is dated by it.
+    expect(reopened).toMatch(/^Rev\. 2, del 8 dic 2026/);
+    expect(reopened).toMatch(/Reabierto el 9 dic 2026, \d\d:00$/);
+  });
+});
+
+describe('rectifying invoices in the till', () => {
+  const sale = (number: number, extra: Partial<Ticket> = {}): Ticket => ({
+    id: String(number).padStart(24, '0'),
+    number,
+    lines: [{ productId: 'p', name: 'Disco', quantity: 1, unitPriceCents: 1000 }],
+    totalCents: 1000,
+    payment: 'cash',
+    createdAt: '2026-12-06T10:00:00.000Z',
+    ...extra,
+  });
+  const refund = sale(1, { series: 'R', lines: [], totalCents: -1000, payment: 'card' });
+
+  it('says a refund went back, and that a rectification with nothing to settle took nothing', () => {
+    expect(ticketPayLabel(refund)).toBe('Tarjeta · devuelto');
+    expect(ticketPayLabel(sale(2, { series: 'R', totalCents: 0, payment: undefined }))).toBe(
+      'Sin cobro',
+    );
+    expect(ticketPayLabel(sale(5))).toBe('Efectivo');
+  });
+
+  it('counts the rectifying invoices apart from the range of tickets', () => {
+    expect(ticketsRangeLine(cashTotals([sale(7), sale(8), refund]))).toBe(
+      '2 tickets, del n.º 000007 al n.º 000008 · 1 rectificativa',
+    );
+    expect(ticketsRangeLine(cashTotals([refund, { ...refund, number: 2 }]))).toBe(
+      '2 rectificativas',
+    );
   });
 });

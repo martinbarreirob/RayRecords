@@ -14,18 +14,6 @@ import { BALANCE_LABELS, balanceOf } from './cash-logic';
     :host {
       display: block;
     }
-
-    .diff[data-balance='exact'] :is(dt, dd) {
-      color: var(--success);
-    }
-
-    .diff[data-balance='over'] :is(dt, dd) {
-      color: var(--warning);
-    }
-
-    .diff[data-balance='short'] :is(dt, dd) {
-      color: var(--danger);
-    }
   `,
   template: `
     <dl class="sum-list" aria-live="polite">

@@ -78,6 +78,23 @@ describe('cashCloseHtml', () => {
     expect(body).toContain('Tickets: 4 (000010 – 000013)');
   });
 
+  it('says a close saved again is a revision, and when it was corrected', () => {
+    expect(body).not.toContain('revisión');
+    expect(body).not.toContain('Corregido');
+    const corrected = text(
+      cashCloseHtml(
+        { ...close, revision: 2, correctedAt: '2026-11-20T09:00:00.000Z', keptCents: 9000 },
+        shop,
+        80,
+        format,
+      ),
+    );
+    expect(corrected).toContain('N.º 000003 (revisión 2)');
+    expect(corrected).toContain('Corregido: 19 nov 2026, 21:00');
+    // The figures it prints are the current ones.
+    expect(corrected).toContain('Se deja en caja90,00 €');
+  });
+
   it('lists the sales by payment, the exchanges and the VAT', () => {
     expect(body).toContain('Efectivo50,00 €');
     expect(body).toContain('Tarjeta60,00 €');
@@ -148,6 +165,24 @@ describe('cashCloseHtml', () => {
     expect(text(empty)).toContain('Desde: el primer ticket');
     expect(empty).toContain('size: 58mm auto');
   });
+  it('prints the rectifying invoices apart, with their sign, and those left for later', () => {
+    expect(cashCloseHtml(close, shop, 80, format)).not.toContain('Rectificativas');
+    const html = cashCloseHtml(
+      {
+        ...close,
+        totals: { ...close.totals, rectifications: 2, rectificationsCents: -1210 },
+        deferredTickets: [14],
+        deferredRectifications: [3],
+        deferredCents: -500,
+      },
+      shop,
+      80,
+      format,
+    );
+    expect(html).toContain('<span>Rectificativas (2)</span><span>−12,10 €</span>');
+    expect(text(html)).toContain('Pasan al siguiente cierre: n.º 000014, R-000003.');
+  });
+
   it('lists the cash put in and taken out by hand, only when there was some', () => {
     expect(cashCloseHtml(close, { name: '', taxId: '' }, 80, format)).not.toContain(
       'Salidas de caja',
@@ -160,5 +195,34 @@ describe('cashCloseHtml', () => {
     );
     expect(moved).toContain('<span>Entradas de caja</span><span>+20,00 €</span>');
     expect(moved).toContain('<span>Salidas de caja</span><span>−45,00 €</span>');
+  });
+
+  it('notes the tickets voided after the close, leaving its figures as counted', () => {
+    expect(text(cashCloseHtml(close, shop, 80, format))).not.toContain('Anulados después');
+    const html = cashCloseHtml(
+      {
+        ...close,
+        voidedLater: [
+          {
+            ticketId: 'd'.repeat(24),
+            number: 124,
+            salesCents: 1890,
+            cashCents: 1890,
+            voidedAt: '2026-12-08T12:00:00.000Z',
+            voidReason: 'other',
+            voidNote: '<i>Repetido</i>',
+          },
+        ],
+      },
+      shop,
+      80,
+      format,
+    );
+    expect(text(html)).toContain(
+      'Anulados después del cierre: n.º 000124 (−18,90 €, Otro motivo: <i>Repetido</i>). Las cifras de este cierre son las que se contaron.',
+    );
+    expect(html).not.toContain('<i>Repetido</i>');
+    // The figures are the stored ones.
+    expect(html).toContain('<span>Efectivo</span><span>50,00 €</span>');
   });
 });

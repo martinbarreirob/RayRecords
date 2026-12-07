@@ -7,6 +7,8 @@ import type {
   CashTotals,
   CreateCashClose,
   CurrentCash,
+  RecountCashClose,
+  Ticket,
 } from '@rayrecords/shared';
 import { NEVER, of, throwError } from 'rxjs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -38,7 +40,21 @@ const current: CurrentCash = {
   movements: { count: 0, inCents: 0, outCents: 0 },
   expectedCents: 8000,
   lastClose: { number: 2, createdAt: '2026-11-18T21:00:00.000Z' },
+  reopened: null,
 };
+
+/** The open tickets of `current`: 7 in cash, 8 and 9 by card, 30 € each. */
+function openTicket(number: number, payment: 'cash' | 'card'): Ticket {
+  return {
+    id: String(number).padStart(24, 'f'),
+    number,
+    lines: [{ productId: 'a'.repeat(24), name: 'Disco', quantity: 1, unitPriceCents: 3000 }],
+    totalCents: 3000,
+    payment,
+    createdAt: `2026-11-19T1${number - 7}:00:00.000Z`,
+  };
+}
+const openTickets = [openTicket(9, 'card'), openTicket(8, 'card'), openTicket(7, 'cash')];
 
 function close(number: number, overrides: Partial<CashClose> = {}): CashClose {
   return {
@@ -68,6 +84,42 @@ describe('CashPage', () => {
       currentCash: vi.fn(() => of(current)),
       cashCloses: vi.fn(() => of([close(2), close(1)])),
       cashMovements: vi.fn(() => of([])),
+      tickets: vi.fn(() => of(openTickets)),
+      reopenCashClose: vi.fn((id: string) =>
+        of(close(2, { id, reopenedAt: '2026-11-20T09:00:00.000Z', reopenReason: '' })),
+      ),
+      recountCashClose: vi.fn((id: string, input: RecountCashClose) =>
+        of(
+          close(2, {
+            id,
+            counts: input.counts,
+            countedCents: 8000,
+            differenceCents: 0,
+            keptCents: input.keptCents,
+            withdrawnCents: 8000 - input.keptCents,
+            note: input.note ?? '',
+            revision: 2,
+            correctedAt: '2026-11-20T09:00:00.000Z',
+            revisions: [
+              {
+                revision: 1,
+                totals,
+                openingCents: 5000,
+                movements: { count: 0, inCents: 0, outCents: 0 },
+                expectedCents: 8000,
+                countedCents: 5000,
+                differenceCents: -3000,
+                keptCents: 5000,
+                withdrawnCents: 0,
+                note: 'Faltan 30 €',
+                createdAt: '2026-11-18T21:00:00.000Z',
+                recountedAt: '2026-11-20T09:00:00.000Z',
+                recountReason: input.reason ?? '',
+              },
+            ],
+          }),
+        ),
+      ),
       createCashClose: vi.fn((input: CreateCashClose) =>
         of(close(3, { keptCents: input.keptCents, withdrawnCents: 3000 })),
       ),
@@ -147,7 +199,7 @@ describe('CashPage', () => {
     expect(today).toMatch(/Efectivo\s*30,00\s€/);
     expect(today).toMatch(/Tarjeta\s*60,00\s€/);
     expect(today).toMatch(/Total ventas\s*90,00\s€/);
-    expect(today).toMatch(/Fondo\s*50,00\s€/);
+    expect(today).toMatch(/Fondo inicial\s*50,00\s€/);
     expect(today).toMatch(/Debería haber en caja\s*80,00\s€/);
     expect(today).not.toContain('Compensaciones');
   });
@@ -169,7 +221,42 @@ describe('CashPage', () => {
     });
     const table = el(fixture).querySelector('app-cash-closes-table')!;
     await press(fixture, table.querySelector('tbody tr.close-row')!, '#2');
-    expect(text(table.querySelector('.detail .acts'))).toMatch(/Compensaciones\s8,00\s€/);
+    expect(text(table.querySelector('.detail .aside'))).toMatch(
+      /Compensaciones \(no son ventas\)\s*8,00\s€/,
+    );
+  });
+
+  it('lays a close out as the card of the open till, with the float and the count', async () => {
+    const { fixture } = setup({
+      cashCloses: vi.fn(() =>
+        of([
+          close(2, {
+            since: '2026-11-17T21:00:00.000Z',
+            movements: { count: 1, inCents: 0, outCents: 1500 },
+            expectedCents: 6500,
+            countedCents: 6500,
+            differenceCents: 0,
+            keptCents: 5000,
+            withdrawnCents: 1500,
+          }),
+        ]),
+      ),
+    });
+    const table = el(fixture).querySelector('app-cash-closes-table')!;
+    await press(fixture, table.querySelector('tbody tr.close-row')!, '#2');
+    const sheet = table.querySelector('.detail .sheet')!;
+    expect(text(sheet)).toContain('3 tickets, del n.º 000007 al n.º 000009');
+    expect(text(sheet)).toContain('Desde el cierre n.º 1');
+    expect(text(sheet)).toMatch(/Total ventas\s*90,00\s€/);
+    const [should, count] = [...sheet.querySelectorAll('.sum-list')].map(text);
+    expect(should).toMatch(/Fondo inicial\s*50,00\s€/);
+    expect(should).toMatch(/Efectivo de ventas\s*30,00\s€/);
+    expect(should).toMatch(/Entradas y salidas\s*−15,00\s€/);
+    expect(should).toMatch(/Debería haber en caja\s*65,00\s€/);
+    expect(count).toMatch(/Contado\s*65,00\s€/);
+    expect(count).toMatch(/Cuadra/);
+    expect(count).toMatch(/Se dejó en caja\s*50,00\s€/);
+    expect(count).toMatch(/Al banco\s*15,00\s€/);
   });
 
   it('says so when nothing was sold since the last close', () => {
@@ -197,6 +284,37 @@ describe('CashPage', () => {
     expect(text(el(fixture).querySelector('app-cash-today-card'))).toMatch(
       /Entradas y salidas\s*−15,00\s€/,
     );
+  });
+
+  it('gives the header tools the secondary look, with labels a phone hides but reads aloud', () => {
+    const { fixture } = setup({
+      currentCash: vi.fn(() =>
+        of({ ...current, movements: { count: 2, inCents: 0, outCents: 1500 } }),
+      ),
+    });
+    const header = el(fixture).querySelector('app-page-header')!;
+    const link = header.querySelector<HTMLAnchorElement>('a[href="/gestion/caja/exportar"]')!;
+    expect(link.classList).toContain('btn');
+    expect(link.classList).toContain('icon-phone');
+    expect(link.classList).not.toContain('ghost');
+    expect(text(link.querySelector('.label'))).toBe('Exportar');
+    expect(link.getAttribute('title')).toBe('Exportar a CSV');
+    const movements = button(header, 'Movimientos')!;
+    expect(movements.classList).toContain('icon-phone');
+    expect(text(movements.querySelector('.badge'))).toBe('2');
+    expect(text(button(header, 'Contar efectivo')!.querySelector('.label'))).toBe(
+      'Contar efectivo',
+    );
+    expect(text(header.querySelector('h1'))).toBe('Caja');
+  });
+
+  it('puts the chip of the count at the head of an opened close too, for a phone', async () => {
+    const { fixture } = setup();
+    const table = el(fixture).querySelector('app-cash-closes-table')!;
+    await press(fixture, table.querySelector('tbody tr.close-row')!, '#2');
+    const chip = table.querySelector('.detail .sheet-head .sheet-chips .badge');
+    expect(text(chip)).toMatch(/Falta\s*30,00\s€/);
+    expect(chip?.classList).toContain('danger');
   });
 
   it('counts the drawer and says what is short or over', async () => {
@@ -260,7 +378,7 @@ describe('CashPage', () => {
     const numbers = [...el(fixture).querySelectorAll('tbody tr.close-row td:first-child')];
     expect(numbers.map((cell) => text(cell))).toEqual(['#3', '#2', '#1']);
     expect(JSON.parse(localStorage.getItem('rayrecords.cashCount')!)).toMatchObject({ counts: {} });
-    expect(text(el(fixture).querySelector('.alert.success'))).toContain('Cierre n.º 3 hecho');
+    expect(text(el(fixture).querySelector('app-toast'))).toContain('Cierre n.º 3 hecho');
   });
 
   it('does not let more stay in the drawer than was counted', async () => {
@@ -314,8 +432,9 @@ describe('CashPage', () => {
     expect(text(rows[0])).toMatch(/Falta\s*30,00\s€/);
     await press(fixture, rows[1]!, '#1');
     const detail = table.querySelector('tr.detail-row')!;
+    expect(text(detail)).toMatch(/Fondo inicial\s*50,00\s€/);
     expect(text(detail)).toMatch(/Se dejó en caja\s*50,00\s€/);
-    await press(fixture, detail, 'Z');
+    await press(fixture, detail, 'Imprimir Z');
     expect(printer.printCashClose).toHaveBeenCalledWith(expect.objectContaining({ number: 1 }));
   });
 
@@ -424,5 +543,192 @@ describe('CashPage', () => {
     const { fixture } = setup({ currentCash: vi.fn(() => NEVER) });
     fixture.detectChanges();
     expect(localStorage.getItem('rayrecords.cashCount')).toBe(stored);
+  });
+
+  it('lists the tickets of the close and leaves out the unticked ones for the next', async () => {
+    const { fixture, api } = setup();
+    await countDrawer(fixture, { '50 €': '1', '10 €': '3' });
+    await press(fixture, el(fixture), 'Cerrar caja');
+    const confirm = dialog('Cerrar caja')!;
+    const rows = [...confirm.querySelectorAll('.close-tickets-list li')];
+    expect(rows.map((row) => text(row.querySelector('.num')))).toEqual([
+      '000007',
+      '000008',
+      '000009',
+    ]);
+
+    const first = rows[0]!.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+    first.click();
+    fixture.detectChanges();
+    expect(text(confirm)).toContain('Se cierran 2 tickets');
+    expect(text(confirm)).toContain('1 pasa al siguiente cierre');
+    expect(text(confirm)).toMatch(/Su efectivo, 30,00\s€, se queda en la caja/);
+
+    // What stays must cover the cash of the ticket left out.
+    type(fixture, confirm.querySelector<HTMLInputElement>('#cash-kept')!, '20');
+    expect(text(confirm)).toContain('Deja al menos 30,00');
+    expect(button(confirm, 'Cerrar e imprimir')!.disabled).toBe(true);
+    type(fixture, confirm.querySelector<HTMLInputElement>('#cash-kept')!, '50');
+
+    await press(fixture, confirm, 'Cerrar e imprimir');
+    expect(api.createCashClose).toHaveBeenCalledWith(
+      expect.objectContaining({ keptCents: 5000, exclude: [openTickets[2]!.id] }),
+    );
+  });
+
+  it('lists the tickets of a close made and reopens only the last one', async () => {
+    const { fixture, api } = setup();
+    expect(api.tickets).not.toHaveBeenCalled();
+    const table = el(fixture).querySelector('app-cash-closes-table')!;
+    let rows = [...table.querySelectorAll('tbody tr.close-row')];
+    await press(fixture, rows[1]!, '#1');
+    expect(api.tickets).toHaveBeenLastCalledWith({ close: 1, limit: 5000 });
+    expect(text(table.querySelector('app-cash-close-tickets'))).toContain('000007');
+    expect(button(table.querySelector('tr.detail-row')!, 'Reabrir')).toBeUndefined();
+    expect(button(table.querySelector('tr.detail-row')!, 'Corregir arqueo')).toBeUndefined();
+    // Opened again, it shows the tickets it already has.
+    await press(fixture, rows[1]!, '#1');
+    await press(fixture, rows[1]!, '#1');
+    expect(api.tickets).toHaveBeenCalledTimes(1);
+    expect(text(table.querySelector('app-cash-close-tickets'))).toContain('000007');
+
+    rows = [...table.querySelectorAll('tbody tr.close-row')];
+    await press(fixture, rows[0]!, '#2');
+    // The buttons sit in the head of the close, «Reabrir» last and the main one.
+    const head = table.querySelector('tr.detail-row .sheet-head')!;
+    const buttons = [...head.querySelectorAll('button')];
+    expect(buttons.map((node) => text(node))).toEqual(['Imprimir Z', 'Corregir arqueo', 'Reabrir']);
+    expect(buttons[1]!.classList).not.toContain('primary');
+    expect(buttons[2]!.classList).toContain('primary');
+    await press(fixture, table.querySelector('tr.detail-row')!, 'Reabrir');
+    const confirm = dialog('Reabrir el cierre n.º 2')!;
+    type(fixture, confirm.querySelector('textarea')!, ' Faltaba un ticket ');
+    await press(fixture, confirm, 'Reabrir');
+    expect(api.reopenCashClose).toHaveBeenCalledWith(close(2).id, {
+      reason: 'Faltaba un ticket',
+    });
+    expect(text(el(fixture).querySelector('app-toast'))).toContain('Cierre n.º 2 reabierto');
+    expect(text(table.querySelector('tbody tr.close-row'))).toContain('Reabierto');
+    expect(api.currentCash).toHaveBeenCalledTimes(2);
+    // A reopened close can be closed again, not have its count corrected.
+    expect(button(table.querySelector('tr.detail-row')!, 'Corregir arqueo')).toBeUndefined();
+  });
+
+  it('names the tickets voided after a close and strikes them through in its list', async () => {
+    const voided: Ticket = {
+      ...openTicket(7, 'cash'),
+      cashClose: 2,
+      voidedAt: '2026-12-08T12:00:00.000Z',
+      voidReason: 'test',
+    };
+    const { fixture } = setup({
+      cashCloses: vi.fn(() =>
+        of([
+          close(2, {
+            voidedLater: [
+              {
+                ticketId: voided.id,
+                number: 124,
+                salesCents: 1890,
+                cashCents: 1890,
+                voidedAt: '2026-12-08T12:00:00.000Z',
+                voidReason: 'test',
+              },
+            ],
+          }),
+        ]),
+      ),
+      tickets: vi.fn(() => of([openTicket(8, 'card'), voided])),
+    });
+    const table = el(fixture).querySelector('app-cash-closes-table')!;
+    await press(fixture, table.querySelector('tbody tr.close-row')!, '#2');
+    expect(text(table.querySelector('.detail .voided-later'))).toBe(
+      'Anulados después del cierre: n.º 000124 (−18,90 €, Prueba). Las cifras del cierre siguen como se contaron.',
+    );
+    // The figures stay as they were counted.
+    expect(text(table.querySelector('.detail .sheet'))).toMatch(/Total ventas\s*90,00\s€/);
+    const cells = [...table.querySelectorAll('app-cash-close-tickets app-cash-ticket-cells')];
+    const struck = cells.find((node) => node.classList.contains('out'))!;
+    expect(text(struck)).toContain('000007');
+    expect(struck.querySelector('.badge')?.getAttribute('title')).toBe(
+      'Anulado el 8 dic 2026 · Prueba',
+    );
+    expect(cells.filter((node) => node.classList.contains('out'))).toHaveLength(1);
+  });
+
+  it('corrects the count of the last close from its detail, starting from what it says', async () => {
+    const { fixture, api, printer } = setup({
+      cashCloses: vi.fn(() => of([close(2, { note: 'Faltan 30 €' }), close(1)])),
+    });
+    const table = el(fixture).querySelector('app-cash-closes-table')!;
+    await press(fixture, table.querySelector('tbody tr.close-row')!, '#2');
+    await press(fixture, table.querySelector('tr.detail-row')!, 'Corregir arqueo');
+    const fix = dialog('Corregir el arqueo del cierre n.º 2')!;
+    // Prefilled with the close: one 50 € note, 50 € kept and its note; 30 € short.
+    expect(fix.querySelector<HTMLInputElement>('#cash-recount-5000')!.value).toBe('1');
+    expect(fix.querySelector<HTMLInputElement>('#cash-kept-again')!.value).toBe('50,00');
+    expect(fix.querySelector('textarea')!.value).toBe('Faltan 30 €');
+    expect(text(fix)).toMatch(/Falta\s*−30,00\s€/);
+
+    // Over the threshold the reason is needed: emptying the note blocks it.
+    type(fixture, fix.querySelector('textarea')!, ' ');
+    expect(button(fix, 'Guardar corrección')!.disabled).toBe(true);
+    // Counted again: three 10 € notes more, and it matches.
+    type(fixture, fix.querySelector<HTMLInputElement>('#cash-recount-1000')!, '3');
+    expect(text(fix)).toMatch(/Cuadra\s*0,00\s€/);
+    // No more kept than counted.
+    type(fixture, fix.querySelector<HTMLInputElement>('#cash-kept-again')!, '90');
+    expect(text(fix)).toContain('No se puede dejar más de lo contado');
+    expect(button(fix, 'Guardar corrección')!.disabled).toBe(true);
+    type(fixture, fix.querySelector<HTMLInputElement>('#cash-kept-again')!, '60');
+    expect(text(fix)).toMatch(/Al banco\s*20,00\s€/);
+    type(
+      fixture,
+      fix.querySelector<HTMLInputElement>('input[placeholder^="Se contó mal"]')!,
+      'Un billete pegado',
+    );
+
+    await press(fixture, fix, 'Guardar corrección');
+    expect(api.recountCashClose).toHaveBeenCalledWith(close(2).id, {
+      counts: [
+        { valueCents: 5000, quantity: 1 },
+        { valueCents: 1000, quantity: 3 },
+      ],
+      keptCents: 6000,
+      reason: 'Un billete pegado',
+    });
+    expect(text(el(fixture).querySelector('app-toast'))).toContain(
+      'Arqueo del cierre n.º 2 corregido (revisión 2)',
+    );
+    expect(printer.printCashClose).not.toHaveBeenCalled();
+    // The current till is asked again: its float follows what stays now.
+    expect(api.currentCash).toHaveBeenCalledTimes(2);
+    expect(dialog('Corregir el arqueo del cierre n.º 2')).toBeUndefined();
+
+    // The row takes the new figures, and its detail says it was corrected and what it said before.
+    const detail = table.querySelector('tr.detail-row')!;
+    expect(text(table.querySelector('tbody tr.close-row'))).toContain('Rev. 2');
+    expect(text(detail.querySelector('.sheet-head'))).toContain('Rev. 2 · corregido el 20 nov');
+    expect(text(detail.querySelector('.history'))).toMatch(
+      /Rev\. 1, del 18 nov 2026.*Arqueo corregido el 20 nov 2026.*\(«Un billete pegado»\)/,
+    );
+    expect(text(detail)).toMatch(/Se dejó en caja\s*60,00\s€/);
+  });
+
+  it('shows the API refusal of a correction in its dialog', async () => {
+    const refusal = new HttpErrorResponse({
+      status: 409,
+      error: {
+        error: { message: 'Solo se puede corregir el arqueo del último cierre (el n.º 3)' },
+      },
+    });
+    const { fixture } = setup({ recountCashClose: vi.fn(() => throwError(() => refusal)) });
+    const table = el(fixture).querySelector('app-cash-closes-table')!;
+    await press(fixture, table.querySelector('tbody tr.close-row')!, '#2');
+    await press(fixture, table.querySelector('tr.detail-row')!, 'Corregir arqueo');
+    const fix = dialog('Corregir el arqueo del cierre n.º 2')!;
+    type(fixture, fix.querySelector<HTMLInputElement>('#cash-recount-1000')!, '3');
+    await press(fixture, fix, 'Guardar corrección');
+    expect(text(fix)).toContain('Solo se puede corregir el arqueo del último cierre');
   });
 });

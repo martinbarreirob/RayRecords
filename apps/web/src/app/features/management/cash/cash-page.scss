@@ -24,10 +24,3 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
-
-/* A phone keeps the header on one row: the tools become icons (the global .btn.icon-phone). */
-@include bp.below(tablet) {
-  .export {
-    min-height: var(--touch-target);
-  }
-}

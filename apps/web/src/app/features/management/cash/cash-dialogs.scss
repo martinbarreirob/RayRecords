@@ -1,6 +1,9 @@
 @use '../../../core/ui/breakpoints' as bp;
 
-/* The three dialogs of the till: cash movements, the count of the drawer and the close. */
+/*
+ * The dialogs of the till: cash movements, the count of the drawer, the close, its reopening and
+ * the correction of its count. The notes and coins themselves are app-cash-count-grid.
+ */
 
 .num {
   font-variant-numeric: tabular-nums;
@@ -80,61 +83,6 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Contar efectivo: the grid of the old «Arqueo» panel. */
-.denoms {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--space-2) var(--space-5);
-  margin-bottom: var(--space-4);
-}
-
-.denom-group {
-  display: grid;
-  align-content: start;
-  gap: 6px;
-  min-width: 0;
-  margin: 0;
-  padding: 0;
-  border: 0;
-
-  legend {
-    margin-bottom: var(--space-2);
-    padding: 0;
-    color: var(--muted);
-    font-size: 11px;
-    font-weight: 600;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
-  }
-}
-
-.denom {
-  display: grid;
-  grid-template-columns: 52px 72px minmax(0, 1fr);
-  align-items: center;
-  gap: var(--space-3);
-
-  .input {
-    min-height: 32px;
-    padding: 0 var(--space-2);
-    text-align: right;
-  }
-}
-
-.denom-value {
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
-}
-
-.denom-sum {
-  text-align: right;
-
-  &.muted {
-    color: var(--muted);
-    opacity: 0.7;
-  }
-}
-
 /* What the drawer should hold, alone and in large, before the count (the global `.sum-list`). */
 .sum-list .single {
   font-size: var(--text-base);
@@ -173,22 +121,6 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2) var(--space-3);
-}
-
-.link {
-  margin-left: var(--space-2);
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--muted);
-  font: inherit;
-  font-size: var(--text-xs);
-  text-decoration: underline;
-  cursor: pointer;
-
-  &:hover {
-    color: var(--text);
-  }
 }
 
 .keep {
@@ -237,8 +169,68 @@
     }
   }
 
-  .denoms,
   .keep {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* The tickets a close takes in: ticked; one unticked waits for the next close. */
+.close-tickets {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.close-tickets-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+  font-size: var(--text-sm);
+  font-weight: 600;
+
+  .muted {
+    color: var(--muted);
+    font-weight: 400;
+  }
+}
+
+.close-tickets-list {
+  max-height: 220px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  list-style: none;
+  overscroll-behavior: contain;
+
+  li + li {
+    border-top: 1px solid var(--line-soft);
+  }
+
+  /* The tick, then the ticket's cells (app-cash-ticket-cells, which greys one left out). */
+  label {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    gap: var(--space-3);
+    padding: var(--space-2) var(--space-3);
+    font-size: var(--text-sm);
+    cursor: pointer;
+  }
+
+  li.out {
+    background: var(--row-hover);
+  }
+}
+
+/* The global .link, as a quiet aside next to a label: small and grey until hovered. */
+.link {
+  margin-left: var(--space-2);
+  color: var(--muted);
+  font-size: var(--text-xs);
+
+  &:hover {
+    color: var(--text);
   }
 }
