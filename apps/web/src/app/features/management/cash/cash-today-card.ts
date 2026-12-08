@@ -101,7 +101,7 @@ import { CashSalesFigures } from './cash-sales-figures';
           @if (open()) {
             <app-cash-sales-figures [totals]="c.totals" />
 
-            <app-cash-expected-sums [figures]="c" />
+            <app-cash-expected-sums [figures]="c" [first]="!c.lastClose" />
 
             <button
               type="button"
@@ -112,6 +112,16 @@ import { CashSalesFigures } from './cash-sales-figures';
               <app-icon name="lock" />
               {{ c.reopened ? 'Volver a cerrar' : 'Cerrar caja' }}
             </button>
+            @if (c.reopened) {
+              <button
+                type="button"
+                class="btn close"
+                [disabled]="busy()"
+                (click)="undoReopenRequested.emit()"
+              >
+                Deshacer reapertura
+              </button>
+            }
           } @else {
             <p class="empty">
               Ningún ticket desde el último cierre. En caja quedan
@@ -136,6 +146,8 @@ export class CashTodayCard {
   /** A close is on its way: the button waits. */
   readonly busy = input(false);
   readonly closeRequested = output<void>();
+  /** «Deshacer reapertura»: the reopened close is to go back to how it was. */
+  readonly undoReopenRequested = output<void>();
 
   /** Something to close: a ticket or a movement since the last close. */
   protected readonly open = computed(() => {

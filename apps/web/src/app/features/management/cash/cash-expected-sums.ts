@@ -68,6 +68,8 @@ export class CashExpectedSums {
   readonly figures = input.required<ExpectedCashFigures>();
   /** The name the list is read aloud with, if any. */
   readonly label = input<string | null>(null);
+  /** The first close: no previous one left anything to compare the float with. */
+  readonly first = input(false);
 
   protected readonly money = formatCents;
   protected readonly signed = formatSignedCents;
@@ -75,7 +77,7 @@ export class CashExpectedSums {
   /** What the previous close left, when the float is not that. */
   protected readonly carried = computed(() => {
     const { carriedCents, openingCents } = this.figures();
-    return carriedCents !== undefined && carriedCents !== openingCents
+    return !this.first() && carriedCents !== undefined && carriedCents !== openingCents
       ? { cents: carriedCents }
       : null;
   });

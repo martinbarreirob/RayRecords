@@ -390,6 +390,7 @@ import {
                           <div class="sums">
                             <app-cash-expected-sums
                               [figures]="close"
+                              [first]="close.since === null"
                               label="Lo que debía haber en caja"
                             />
                             <dl class="sum-list" aria-label="Arqueo">

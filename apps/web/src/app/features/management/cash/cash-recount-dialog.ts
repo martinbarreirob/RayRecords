@@ -172,7 +172,8 @@ export class CashRecountDialog {
   /** What the close before it left: the float unless it was set to something else. */
   protected readonly carried = computed(() => {
     const close = this.close();
-    return close ? (close.carriedCents ?? close.openingCents) : null;
+    // The first close has no previous one to go back to.
+    return close && close.since !== null ? (close.carriedCents ?? close.openingCents) : null;
   });
   /** What the drawer should have held with the float as it is now. */
   protected readonly expected = computed(() => {

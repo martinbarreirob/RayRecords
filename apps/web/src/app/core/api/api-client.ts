@@ -290,6 +290,11 @@ export abstract class ApiClient {
   abstract createCashClose(input: CreateCashClose): Observable<CashClose>;
   /** Reopens the last close: its tickets and movements are open again until the till is closed. */
   abstract reopenCashClose(id: string, input: ReopenCashClose): Observable<CashClose>;
+  /**
+   * Undoes the reopening of the last close: it is left as it was, and the withdrawal the reopening
+   * added is gone (409 when its tickets or movements changed meanwhile).
+   */
+  abstract undoReopenCashClose(id: string): Observable<CashClose>;
   /** Corrects the count of the last close without reopening it; it keeps its tickets and date. */
   abstract recountCashClose(id: string, input: RecountCashClose): Observable<CashClose>;
 

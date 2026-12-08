@@ -126,7 +126,7 @@ export interface CashCloseChoice {
           <app-cash-opening-field
             inputId="cash-close-opening"
             [opening]="c.openingCents"
-            [carried]="c.carriedCents"
+            [carried]="c.lastClose ? c.carriedCents : null"
             (openingChange)="openingChange.emit($event)"
           />
 

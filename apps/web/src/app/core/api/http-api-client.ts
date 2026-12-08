@@ -452,6 +452,10 @@ export class HttpApiClient extends ApiClient {
     return this.http.post<CashClose>(`/api/cash-closes/${id}/reopen`, input);
   }
 
+  override undoReopenCashClose(id: string): Observable<CashClose> {
+    return this.http.post<CashClose>(`/api/cash-closes/${id}/undo-reopen`, {});
+  }
+
   override recountCashClose(id: string, input: RecountCashClose): Observable<CashClose> {
     return this.http.post<CashClose>(`/api/cash-closes/${id}/recount`, input);
   }

@@ -825,6 +825,88 @@ export const cashRoutes: FastifyPluginAsyncZod = async (app) => {
   );
 
   /**
+   * Undoes the reopening of the last close: it is left as it was, with the tickets and movements it
+   * had added up, and the withdrawal the reopening added is gone. What was sold since stays open
+   * for the next close. Refused when the close no longer adds up as it did (a ticket of it voided
+   * or its payment changed while it was open): then it has to be closed again.
+   */
+  app.post(
+    '/cash-closes/:id/undo-reopen',
+    {
+      schema: { params: z.object({ id: ObjectIdString }), response: { 200: CashCloseSchema } },
+    },
+    async (request) => {
+      const _id = new ObjectId(request.params.id);
+      const doc = await c.cashCloses.findOne({ _id });
+      if (!doc) throw new ApiError(404, 'not_found', 'El cierre de caja no existe');
+      if (!doc.reopenedAt) throw new ApiError(409, 'conflict', 'Ese cierre no está reabierto');
+
+      // What it took in: what was open when it added its tickets up, but those it left for the
+      // next close; its tickets voided later kept its number through the reopening.
+      const at = doc.ticketsAt ?? doc.createdAt;
+      const deferred = (ticket: TotalsTicketDoc) =>
+        (ticket.series ? doc.deferredRectifications : doc.deferredTickets)?.includes(
+          ticket.number,
+        ) ?? false;
+      const [open, voidedLater, movements] = await Promise.all([
+        c.tickets
+          .find<TotalsTicketDoc>(
+            { ...TICKET_STATE_FILTERS.open, createdAt: { $lte: at } },
+            { projection: TOTALS_PROJECTION },
+          )
+          .toArray(),
+        c.tickets
+          .find<TotalsTicketDoc>(countedInClose(doc.number, at), { projection: TOTALS_PROJECTION })
+          .toArray(),
+        c.cashMovements.find({ cashClose: { $exists: false }, createdAt: { $lte: at } }).toArray(),
+      ]);
+      const tickets = open.filter((ticket) => !deferred(ticket));
+      const totals = ticketTotals([...tickets, ...voidedLater]);
+      const moved = cashMovementTotals(movements);
+      const stored = doc.movements ?? { count: 0, inCents: 0, outCents: 0 };
+      const same =
+        (['tickets', 'totalCents', 'cashCents', 'cardCents', 'voucherPaidCents'] as const).every(
+          (key) => totals[key] === doc.totals[key],
+        ) &&
+        moved.count === stored.count &&
+        moved.inCents === stored.inCents &&
+        moved.outCents === stored.outCents;
+      if (!same) {
+        throw new ApiError(
+          409,
+          'conflict',
+          'Sus tickets o movimientos han cambiado desde que se reabrió: vuelve a cerrarlo',
+        );
+      }
+
+      const restored = await c.cashCloses.findOneAndUpdate(
+        { _id, reopenedAt: doc.reopenedAt },
+        { $unset: { reopenedAt: '', reopenReason: '' } },
+        { returnDocument: 'after' },
+      );
+      if (!restored) throw closedMeanwhile();
+      await Promise.all([
+        tickets.length &&
+          c.tickets.updateMany(
+            { _id: { $in: tickets.map((ticket) => ticket._id) }, ...TICKET_STATE_FILTERS.open },
+            { $set: { cashClose: doc.number } },
+          ),
+        movements.length &&
+          c.cashMovements.updateMany(
+            { _id: { $in: movements.map((m) => m._id) }, cashClose: { $exists: false } },
+            { $set: { cashClose: doc.number } },
+          ),
+        c.cashMovements.deleteMany({
+          fromClose: doc.number,
+          cashClose: { $exists: false },
+          createdAt: doc.reopenedAt,
+        }),
+      ]);
+      return oneWithVoidedLater(restored);
+    },
+  );
+
+  /**
    * Corrects the count of the last close without reopening it: the notes and coins (or the total),
    * what stays, the note and the float it started from, with the rules of closing. Its tickets,
    * movements, totals, number and date stay; what follows from the count and the float (expected,

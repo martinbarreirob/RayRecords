@@ -89,6 +89,7 @@ describe('CashPage', () => {
       reopenCashClose: vi.fn((id: string) =>
         of(close(2, { id, reopenedAt: '2026-11-20T09:00:00.000Z', reopenReason: '' })),
       ),
+      undoReopenCashClose: vi.fn((id: string) => of(close(2, { id }))),
       recountCashClose: vi.fn((id: string, input: RecountCashClose) =>
         of(
           close(2, {
@@ -688,6 +689,47 @@ describe('CashPage', () => {
     expect(button(table.querySelector('tr.detail-row')!, 'Corregir arqueo')).toBeUndefined();
   });
 
+  it('undoes the reopening of the last close from the till', async () => {
+    const reopenedTill: CurrentCash = {
+      ...current,
+      openingCents: 0,
+      carriedCents: 0,
+      movements: { count: 1, inCents: 0, outCents: 3000 },
+      expectedCents: 0,
+      lastClose: null,
+      reopened: {
+        id: close(2).id,
+        number: 2,
+        createdAt: close(2).createdAt,
+        reopenedAt: '2026-11-20T09:00:00.000Z',
+      },
+    };
+    const currentCash = vi.fn(() => of(reopenedTill));
+    const { fixture, api } = setup({
+      currentCash,
+      cashCloses: vi.fn(() => of([close(2, { reopenedAt: '2026-11-20T09:00:00.000Z' })])),
+    });
+    const today = el(fixture).querySelector('app-cash-today-card')!;
+    // The first close: no previous one to say it was changed from.
+    await press(fixture, el(fixture), 'Contar efectivo');
+    const counting = dialog('Contar efectivo')!;
+    type(fixture, counting.querySelector<HTMLInputElement>('#cash-count-opening')!, '20');
+    expect(text(counting)).toContain('Lo que había en la caja al empezar.');
+    expect(text(counting)).not.toContain('Usar ese');
+    expect(text(today)).not.toContain('Cambiado');
+    await press(fixture, counting, 'Cancelar');
+
+    currentCash.mockReturnValue(of(current));
+    await press(fixture, today, 'Deshacer reapertura');
+    const confirm = dialog('Deshacer la reapertura del cierre n.º 2')!;
+    expect(text(confirm)).toContain('Corregir arqueo');
+    await press(fixture, confirm, 'Deshacer reapertura');
+    expect(api.undoReopenCashClose).toHaveBeenCalledWith(close(2).id);
+    expect(text(el(fixture).querySelector('app-toast'))).toContain('Reapertura deshecha');
+    expect(text(el(fixture).querySelector('tbody tr.close-row'))).not.toContain('Reabierto');
+    expect(button(today, 'Deshacer reapertura')).toBeUndefined();
+  });
+
   it('names the tickets voided after a close and strikes them through in its list', async () => {
     const voided: Ticket = {
       ...openTicket(7, 'cash'),
@@ -814,7 +856,15 @@ describe('CashPage', () => {
   it('opens a close counted as a total in the total, with its own float', async () => {
     const { fixture } = setup({
       cashCloses: vi.fn(() =>
-        of([close(2, { counts: [], countedCents: 7000, openingCents: 4000, carriedCents: 5000 })]),
+        of([
+          close(2, {
+            since: '2026-11-17T21:00:00.000Z',
+            counts: [],
+            countedCents: 7000,
+            openingCents: 4000,
+            carriedCents: 5000,
+          }),
+        ]),
       ),
     });
     const table = el(fixture).querySelector('app-cash-closes-table')!;

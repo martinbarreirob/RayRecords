@@ -37,6 +37,7 @@ import { CashMovementsDialog } from './cash-movements-dialog';
 import { CashTodayCard } from './cash-today-card';
 import { CashRecountDialog } from './cash-recount-dialog';
 import { CashReopenDialog } from './cash-reopen-dialog';
+import { CashUndoReopenDialog } from './cash-undo-reopen-dialog';
 
 /** How many closes the table asks for at a time. */
 const CLOSES_PAGE = 20;
@@ -60,6 +61,7 @@ const CLOSES_PAGE = 20;
     CashCountDialog,
     CashCloseDialog,
     CashReopenDialog,
+    CashUndoReopenDialog,
     CashRecountDialog,
     Toast,
   ],
@@ -100,7 +102,7 @@ const CLOSES_PAGE = 20;
       <p class="alert" role="alert">{{ message }}</p>
     }
     <app-toast
-      [notice]="closedNotice() ?? reopenedNotice() ?? recountedNotice()"
+      [notice]="closedNotice() ?? reopenedNotice() ?? recountedNotice() ?? undoneNotice()"
       (closed)="clearNotices($event)"
     >
       @if (closedNotice(); as closed) {
@@ -124,6 +126,11 @@ const CLOSES_PAGE = 20;
           Arqueo del cierre n.º {{ recounted.number }} corregido (revisión
           {{ recounted.revision }}): al banco {{ money(recounted.withdrawnCents) }}.
         </span>
+      } @else if (undoneNotice(); as number) {
+        <span>
+          Reapertura deshecha: el cierre n.º {{ number }} vuelve a estar como estaba. Si hace falta,
+          corrige su arqueo.
+        </span>
       }
     </app-toast>
 
@@ -133,6 +140,7 @@ const CLOSES_PAGE = 20;
         [loading]="loading()"
         [busy]="saving()"
         (closeRequested)="openClose()"
+        (undoReopenRequested)="openUndoReopen()"
       />
       <app-cash-closes-table
         [closes]="closes()"
@@ -161,7 +169,7 @@ const CLOSES_PAGE = 20;
       [total]="countTotal()"
       (totalChange)="setCountTotal($event)"
       [openingCents]="till()?.openingCents ?? 0"
-      [carriedCents]="current()?.carriedCents ?? null"
+      [carriedCents]="current()?.lastClose ? current()!.carriedCents : null"
       (openingChange)="setOpening($event)"
       (saved)="saveCount()"
       (closed)="closeCount()"
@@ -185,6 +193,13 @@ const CLOSES_PAGE = 20;
       [error]="reopenError()"
       (confirmed)="reopen($event)"
       (closed)="reopenTarget.set(null)"
+    />
+    <app-cash-undo-reopen-dialog
+      [close]="undoTarget()"
+      [busy]="saving()"
+      [error]="undoError()"
+      (confirmed)="undoReopen()"
+      (closed)="undoTarget.set(null)"
     />
     <app-cash-recount-dialog
       [close]="recountTarget()"
@@ -233,6 +248,10 @@ export class CashPage {
   /** The close whose reopening is being confirmed. */
   protected readonly reopenTarget = signal<CashClose | null>(null);
   protected readonly reopenError = signal('');
+  /** The reopened close whose reopening is being undone. */
+  protected readonly undoTarget = signal<CashClose | null>(null);
+  protected readonly undoError = signal('');
+  protected readonly undoneNotice = signal<number | null>(null);
   /** The close whose count is being corrected. */
   protected readonly recountTarget = signal<CashClose | null>(null);
   protected readonly recountError = signal('');
@@ -329,6 +348,7 @@ export class CashPage {
     this.closedNotice.set(null);
     this.reopenedNotice.set(null);
     this.recountedNotice.set(null);
+    this.undoneNotice.set(null);
     if (by === 'button') {
       this.host.nativeElement.querySelector<HTMLElement>('tr.close-row button')?.focus();
     }
@@ -383,6 +403,39 @@ export class CashPage {
       error: (error: unknown) => {
         this.saving.set(false);
         this.reopenError.set(apiErrorMessage(error));
+      },
+    });
+  }
+
+  /** The reopened close, as the list holds it. */
+  protected openUndoReopen(): void {
+    const number = this.current()?.reopened?.number;
+    const target = this.closes().find((close) => close.number === number);
+    if (!target) return;
+    this.undoError.set('');
+    this.undoTarget.set(target);
+  }
+
+  /** Leaves the reopened close as it was: its row and the till go back to before the reopening. */
+  protected undoReopen(): void {
+    const target = this.undoTarget();
+    if (!target || this.saving()) return;
+    this.saving.set(true);
+    this.undoError.set('');
+    this.api.undoReopenCashClose(target.id).subscribe({
+      next: (close) => {
+        this.saving.set(false);
+        this.undoTarget.set(null);
+        this.closedNotice.set(null);
+        this.reopenedNotice.set(null);
+        this.recountedNotice.set(null);
+        this.undoneNotice.set(close.number);
+        this.upsertClose(close);
+        this.reloadCurrent();
+      },
+      error: (error: unknown) => {
+        this.saving.set(false);
+        this.undoError.set(apiErrorMessage(error));
       },
     });
   }
