@@ -330,6 +330,12 @@ export const CASH_MOVEMENT_REASON_LABELS: Record<CashMovementReason, string> = {
 export const MAX_CASH_MOVEMENT_CENTS = 100_000_00;
 
 /**
+ * The most a typed amount of the drawer may be (the float it started with, or a count given as a
+ * total): a typo guard, not a business rule.
+ */
+export const MAX_DRAWER_CENTS = 1_000_000_00;
+
+/**
  * Above this difference between counted and expected cash (either way), a close must say why:
  * small differences are coins, larger ones need an explanation.
  */

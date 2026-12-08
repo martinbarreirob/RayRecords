@@ -148,7 +148,12 @@ ${row(
       : ''
   }
 <p class="sub">Arqueo</p>
-${row('Fondo inicial', money(close.openingCents))}
+${row('Fondo inicial', money(close.openingCents))}${
+    close.carriedCents !== undefined && close.carriedCents !== close.openingCents
+      ? `
+${row('Dejado por el cierre anterior', money(close.carriedCents))}`
+      : ''
+  }
 ${row('Efectivo cobrado', money(totals.cashCents))}${movementRows}${
     close.deferredCents
       ? `
@@ -156,10 +161,14 @@ ${row('Tickets al siguiente cierre', money(close.deferredCents))}`
       : ''
   }
 ${row('Esperado en caja', money(close.expectedCents), 'strong rule')}
-${counts}
+${
+  close.counts.length
+    ? `${counts}
 ${row('Billetes', money(notes))}
 ${row('Monedas', money(close.countedCents - notes))}
-${row('Contado', money(close.countedCents), 'strong rule')}
+`
+    : ''
+}${row('Contado', money(close.countedCents), 'strong rule')}
 ${row('Descuadre', escapeHtml(signedMoney(close.differenceCents, format.money)), 'big')}
 ${row('Se deja en caja', money(close.keptCents), 'rule')}
 ${row('Retirado', money(close.withdrawnCents))}

@@ -16,6 +16,7 @@ import { Icon } from '../../../core/ui/icon';
 import { NumericInput } from '../../../core/ui/numeric-input';
 import { CashBalance } from './cash-balance';
 import { keepPresets } from './cash-logic';
+import { CashOpeningField } from './cash-opening-field';
 import { CashTicketCells } from './cash-ticket-cells';
 
 /**
@@ -31,14 +32,23 @@ export interface CashCloseChoice {
 /**
  * «Cerrar caja»: the confirmation of a close. It lists the tickets it takes in (one can be left
  * for the next close by unticking it), shows what should be in the drawer against what was
- * counted, asks how much stays for the next day and works out what goes to the bank. Without a
+ * counted (with the float it started from, which can be set here when it was not what the last
+ * close left), asks how much stays for the next day and works out what goes to the bank. Without a
  * count, or with one made before later sales or movements, it sends to count first, and a
  * difference over the threshold needs its reason. With the last close reopened, it is that close
  * that is closed again.
  */
 @Component({
   selector: 'app-cash-close-dialog',
-  imports: [DialogModule, FormsModule, Icon, NumericInput, CashBalance, CashTicketCells],
+  imports: [
+    DialogModule,
+    FormsModule,
+    Icon,
+    NumericInput,
+    CashBalance,
+    CashTicketCells,
+    CashOpeningField,
+  ],
   styleUrl: './cash-dialogs.scss',
   template: `
     <p-dialog
@@ -112,6 +122,13 @@ export interface CashCloseChoice {
           } @else {
             <p class="hint" role="status">Cargando los tickets del cierre…</p>
           }
+
+          <app-cash-opening-field
+            inputId="cash-close-opening"
+            [opening]="c.openingCents"
+            [carried]="c.carriedCents"
+            (openingChange)="openingChange.emit($event)"
+          />
 
           @if (countedCents() === null) {
             <dl class="sum-list">
@@ -237,6 +254,8 @@ export class CashCloseDialog {
   readonly confirmed = output<CashCloseChoice>();
   /** «Contar ahora» / «Volver a contar»: the page opens the count and comes back here. */
   readonly countRequested = output<void>();
+  /** The float was changed: the page works out what the drawer should hold with it. */
+  readonly openingChange = output<number>();
   readonly closed = output<void>();
 
   protected readonly money = formatCents;

@@ -1,6 +1,7 @@
 import {
   cashTotals,
   type CashClose,
+  type CurrentCash,
   type CashCloseRevision,
   type Ticket,
 } from '@rayrecords/shared';
@@ -15,6 +16,10 @@ import {
   countRows,
   countStateOf,
   countStatus,
+  countBody,
+  countedOf,
+  drawerCentsFrom,
+  followField,
   keepPresets,
   monthOptions,
   nextDenomination,
@@ -23,6 +28,7 @@ import {
   rangeLabel,
   readCountDraft,
   revisionLine,
+  withOpening,
   sinceLine,
   ticketPayLabel,
   ticketsRangeLine,
@@ -90,12 +96,20 @@ describe('cash logic', () => {
       saved: true,
       expectedCents: 10000,
     });
-    const empty = { counts: {}, saved: false, expectedCents: null };
+    const empty = {
+      counts: {},
+      saved: false,
+      expectedCents: null,
+      totalCents: null,
+      openingCents: null,
+    };
     expect(readCountDraft(stored, 4)).toEqual({
       period: 4,
       counts: { 5000: 2 },
       saved: true,
       expectedCents: 10000,
+      totalCents: null,
+      openingCents: null,
     });
     expect(readCountDraft(stored, 5)).toEqual({ period: 5, ...empty });
     expect(readCountDraft('not json', 4)).toEqual({ period: 4, ...empty });
@@ -109,11 +123,56 @@ describe('cash logic', () => {
       counts: { 5000: 2 },
       saved: true,
       expectedCents: null,
+      totalCents: null,
+      openingCents: null,
     });
     const odd = JSON.stringify({ period: 4, counts: {}, saved: true, expectedCents: '10000' });
     expect(readCountDraft(odd, 4).expectedCents).toBeNull();
     const unsaved = JSON.stringify({ period: 4, counts: {}, saved: false, expectedCents: 10000 });
     expect(readCountDraft(unsaved, 4).expectedCents).toBeNull();
+  });
+
+  it('reads back the total typed and the float set by hand, when they are amounts', () => {
+    const stored = JSON.stringify({ period: 4, counts: {}, totalCents: 8250, openingCents: 15000 });
+    expect(readCountDraft(stored, 4)).toMatchObject({ totalCents: 8250, openingCents: 15000 });
+    const odd = JSON.stringify({ period: 4, counts: {}, totalCents: -5, openingCents: '150' });
+    expect(readCountDraft(odd, 4)).toMatchObject({ totalCents: null, openingCents: null });
+  });
+
+  it('counts the notes and coins, or takes the total typed instead', () => {
+    expect(countedOf({ 5000: 1, 100: 3 }, null)).toBe(5300);
+    expect(countedOf({ 5000: 1 }, 1234)).toBe(1234);
+    expect(countBody({ 5000: 1 }, null)).toEqual({ counts: [{ valueCents: 5000, quantity: 1 }] });
+    expect(countBody({ 5000: 1 }, 1234)).toEqual({ counts: [], countedCents: 1234 });
+  });
+
+  it('reads a typed amount of the drawer, from zero up to the limit', () => {
+    expect(drawerCentsFrom('150')).toBe(15000);
+    expect(drawerCentsFrom('82,5')).toBe(8250);
+    expect(drawerCentsFrom('-1')).toBeNull();
+    expect(drawerCentsFrom('.')).toBeNull();
+    expect(drawerCentsFrom('99999999')).toBeNull();
+  });
+
+  it('keeps what is being typed while it reads as the same amount', () => {
+    expect(followField(1500)).toBe('15,00');
+    expect(followField(1500, { value: '15,' })).toBe('15,');
+    expect(followField(0, { value: '' })).toBe('');
+    expect(followField(2000, { value: '15' })).toBe('20,00');
+    expect(followField(null, { value: '15' })).toBe('');
+  });
+
+  it('works out what the drawer should hold with another float', () => {
+    const cash = {
+      openingCents: 5000,
+      carriedCents: 5000,
+      totals: { cashCents: 3000 },
+      movements: { count: 1, inCents: 0, outCents: 1000 },
+      expectedCents: 7000,
+    } as CurrentCash;
+    expect(withOpening(cash, null)).toBe(cash);
+    expect(withOpening(cash, 5000)).toBe(cash);
+    expect(withOpening(cash, 2000)).toMatchObject({ openingCents: 2000, expectedCents: 4000 });
   });
 
   it('takes a saved count as good only while the drawer should hold the same', () => {

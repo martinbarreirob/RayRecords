@@ -2,7 +2,6 @@ import { Component, ElementRef, computed, effect, inject, signal } from '@angula
 import { RouterLink } from '@angular/router';
 import {
   cashMovementTotals,
-  countedCents,
   expectedCashCents,
   type CashClose,
   type CashMovement,
@@ -27,9 +26,11 @@ import { CashCountDialog } from './cash-count-dialog';
 import {
   COUNT_DRAFT_KEY,
   TICKETS_LIMIT,
-  countRows,
+  countBody,
   countStatus,
+  countedOf,
   readCountDraft,
+  withOpening,
   type CountState,
 } from './cash-logic';
 import { CashMovementsDialog } from './cash-movements-dialog';
@@ -128,7 +129,7 @@ const CLOSES_PAGE = 20;
 
     <div class="layout">
       <app-cash-today-card
-        [cash]="current()"
+        [cash]="till()"
         [loading]="loading()"
         [busy]="saving()"
         (closeRequested)="openClose()"
@@ -154,21 +155,27 @@ const CLOSES_PAGE = 20;
     />
     <app-cash-count-dialog
       [open]="countOpen()"
-      [expectedCents]="current()?.expectedCents ?? 0"
+      [expectedCents]="till()?.expectedCents ?? 0"
       [counts]="counts()"
       (countsChange)="setCounts($event)"
+      [total]="countTotal()"
+      (totalChange)="setCountTotal($event)"
+      [openingCents]="till()?.openingCents ?? 0"
+      [carriedCents]="current()?.carriedCents ?? null"
+      (openingChange)="setOpening($event)"
       (saved)="saveCount()"
       (closed)="closeCount()"
     />
     <app-cash-close-dialog
       [open]="closeOpen()"
-      [cash]="current()"
+      [cash]="till()"
       [countedCents]="counted()"
       [countStale]="countState() === 'stale'"
       [busy]="saving()"
       [error]="closeError()"
       [tickets]="openTickets()"
       (countRequested)="countFromClose()"
+      (openingChange)="setOpening($event)"
       (confirmed)="close($event)"
       (closed)="closeOpen.set(false)"
     />
@@ -196,7 +203,18 @@ export class CashPage {
 
   protected readonly money = formatCents;
 
+  /** The till as the API gives it. */
   protected readonly current = signal<CurrentCash | null>(null);
+  /**
+   * The float set by hand for the period, when the drawer did not start with what the last close
+   * left; `null` to keep that one. Kept in the browser with the count, and sent with the close.
+   */
+  protected readonly opening = signal<number | null>(null);
+  /** The till as it is shown and closed: with the float set by hand, if any. */
+  protected readonly till = computed(() => {
+    const current = this.current();
+    return current && withOpening(current, this.opening());
+  });
   protected readonly closes = signal<CashClose[]>([]);
   protected readonly hasMore = signal(false);
   protected readonly loading = signal(true);
@@ -237,10 +255,15 @@ export class CashPage {
 
   /** The count of the drawer, kept in the browser until the till is closed. */
   protected readonly counts = signal<CountState>({});
+  /** The drawer counted as a total; `null` while it is counted note by note. */
+  protected readonly countTotal = signal<number | null>(null);
   protected readonly countSaved = signal(false);
   /** What the drawer should have held when the count was saved: a sale or movement since changes it. */
   private readonly countSavedFor = signal<number | null>(null);
-  /** Whether the saved count still matches what the drawer should hold now. */
+  /**
+   * Whether the saved count still matches what the drawer should hold now. It is compared with the
+   * figure of the API: changing the float does not change what is in the drawer.
+   */
   protected readonly countState = computed(() =>
     countStatus(this.countSaved(), this.countSavedFor(), this.current()?.expectedCents ?? 0),
   );
@@ -249,7 +272,7 @@ export class CashPage {
    * before, or once the drawer should hold something else (the counts stay, to adjust them).
    */
   protected readonly counted = computed(() =>
-    this.countState() === 'current' ? countedCents(countRows(this.counts())) : null,
+    this.countState() === 'current' ? countedOf(this.counts(), this.countTotal()) : null,
   );
 
   /**
@@ -277,6 +300,8 @@ export class CashPage {
           counts: this.counts(),
           saved: this.countSaved(),
           expectedCents: this.countSavedFor(),
+          totalCents: this.countTotal(),
+          openingCents: this.opening(),
         }),
       );
     });
@@ -407,6 +432,18 @@ export class CashPage {
     this.countSavedFor.set(null);
   }
 
+  /** The total typed changed, or the way of counting: the count is to be taken as good again. */
+  protected setCountTotal(total: number | null): void {
+    this.countTotal.set(total);
+    this.countSaved.set(false);
+    this.countSavedFor.set(null);
+  }
+
+  /** The float the period started from; back to `null` when it is the one the API gives. */
+  protected setOpening(cents: number): void {
+    this.opening.set(cents === this.current()?.openingCents ? null : cents);
+  }
+
   protected saveCount(): void {
     this.countSaved.set(true);
     this.countSavedFor.set(this.current()?.expectedCents ?? null);
@@ -423,14 +460,16 @@ export class CashPage {
 
   protected close(choice: CashCloseChoice): void {
     if (this.saving() || this.counted() === null) return;
+    const opening = this.opening();
     this.saving.set(true);
     this.closeError.set('');
     this.closedNotice.set(null);
     this.freshClose.set(null);
     this.api
       .createCashClose({
-        counts: countRows(this.counts()),
+        ...countBody(this.counts(), this.countTotal()),
         keptCents: choice.keptCents,
+        ...(opening !== null && { openingCents: opening }),
         ...(choice.note && { note: choice.note }),
         ...(choice.exclude.length && { exclude: choice.exclude }),
       })
@@ -499,6 +538,8 @@ export class CashPage {
       next: (current) => {
         this.current.set(current);
         this.counts.set({});
+        this.countTotal.set(null);
+        this.opening.set(null);
         this.countSaved.set(false);
         this.countSavedFor.set(null);
       },
@@ -532,6 +573,8 @@ export class CashPage {
         // The count kept in the browser, if it is of this period; a new period starts empty.
         const draft = readCountDraft(readStored(COUNT_DRAFT_KEY), this.period());
         this.counts.set(draft.counts);
+        this.countTotal.set(draft.totalCents);
+        this.opening.set(draft.openingCents);
         this.countSaved.set(draft.saved);
         this.countSavedFor.set(draft.expectedCents);
         this.restored.set(true);

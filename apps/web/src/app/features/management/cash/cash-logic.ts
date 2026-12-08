@@ -1,9 +1,12 @@
 import {
   DEFAULT_TIME_ZONE,
   DENOMINATIONS_CENTS,
+  MAX_DRAWER_CENTS,
   PAYMENT_LABELS,
   SMALLEST_NOTE_CENTS,
   addDays,
+  countedCents,
+  expectedCashCents,
   salesCents,
   ticketDueCents,
   ticketNumberLabel,
@@ -12,9 +15,11 @@ import {
   type CashCloseRevision,
   type CashTotals,
   type CashExportKind,
+  type CurrentCash,
   type DenominationCount,
   type Ticket,
 } from '@rayrecords/shared';
+import { centsToField, eurosToCents } from '../../../core/format';
 import { formatTicketDate } from '../tickets/tickets-logic';
 
 /** How many of each note and coin were counted, by value in cents. */
@@ -41,6 +46,56 @@ export function countRows(state: CountState): DenominationCount[] {
 /** A count as a close stores it, back as the count screens hold it: quantity by note or coin. */
 export function countStateOf(rows: readonly DenominationCount[]): CountState {
   return Object.fromEntries(rows.map((row) => [row.valueCents, row.quantity]));
+}
+
+/**
+ * What was counted: the total typed (`totalCents`, when the drawer was counted as a whole) or the
+ * notes and coins added up.
+ */
+export function countedOf(counts: CountState, totalCents: number | null): number {
+  return totalCents ?? countedCents(countRows(counts));
+}
+
+/** The count as a close or a correction sends it: the notes and coins, or the total alone. */
+export function countBody(
+  counts: CountState,
+  totalCents: number | null,
+): { counts: DenominationCount[]; countedCents?: number } {
+  return totalCents === null
+    ? { counts: countRows(counts) }
+    : { counts: [], countedCents: totalCents };
+}
+
+/** A typed amount of the drawer in cents: euros from 0 up to the limit, or `null`. */
+export function drawerCentsFrom(text: string): number | null {
+  const cents = eurosToCents(text);
+  return cents !== null && cents >= 0 && cents <= MAX_DRAWER_CENTS ? cents : null;
+}
+
+/**
+ * The text of a euro field that follows a value held elsewhere: what was typed stays while it
+ * still reads as that value (so «15,» is not rewritten as «15,00» mid-typing), and anything else
+ * shows the value. For `linkedSignal`.
+ */
+export function followField(cents: number | null, previous?: { value: string }): string {
+  if (cents === null) return '';
+  // An empty box reads as 0, so clearing it to type again does not fill it back.
+  return previous && drawerCentsFrom(previous.value || '0') === cents
+    ? previous.value
+    : centsToField(cents);
+}
+
+/**
+ * The till with another float than the one it was read with: what the drawer should hold moves
+ * with it. `null` leaves it as it was.
+ */
+export function withOpening(cash: CurrentCash, openingCents: number | null): CurrentCash {
+  if (openingCents === null || openingCents === cash.openingCents) return cash;
+  return {
+    ...cash,
+    openingCents,
+    expectedCents: expectedCashCents(openingCents, cash.totals.cashCents, cash.movements),
+  };
 }
 
 /** The note or coin after `cents` in the count (Enter moves there); `null` after the last one. */
@@ -82,6 +137,8 @@ export function balanceChip(differenceCents: number, money: (cents: number) => s
  * after one close (`period` is that close's number, 0 before the first): once the till is closed it
  * no longer applies. `saved` is whether «Guardar recuento» was pressed, and `expectedCents` what the
  * drawer should have held then: a sale or a movement after it makes the count out of date.
+ * `totalCents` is the count typed as a total instead of note by note, and `openingCents` the float
+ * the period started from when it is not what the last close left.
  */
 export interface CountDraft {
   period: number;
@@ -89,6 +146,10 @@ export interface CountDraft {
   saved: boolean;
   /** What the drawer should have held when the count was saved; `null` if unknown or not saved. */
   expectedCents: number | null;
+  /** The count typed as a total; `null` when it is counted note by note. */
+  totalCents: number | null;
+  /** The float set by hand for the period; `null` to start from what the last close left. */
+  openingCents: number | null;
 }
 
 export const COUNT_DRAFT_KEY = 'rayrecords.cashCount';
@@ -98,7 +159,14 @@ export const COUNT_DRAFT_KEY = 'rayrecords.cashCount';
  * saved draft from before `expectedCents` was kept reads with `null`, so it counts as out of date.
  */
 export function readCountDraft(text: string | null, period: number): CountDraft {
-  const empty: CountDraft = { period, counts: {}, saved: false, expectedCents: null };
+  const empty: CountDraft = {
+    period,
+    counts: {},
+    saved: false,
+    expectedCents: null,
+    totalCents: null,
+    openingCents: null,
+  };
   if (!text) return empty;
   try {
     const value = JSON.parse(text) as Partial<CountDraft>;
@@ -111,10 +179,26 @@ export function readCountDraft(text: string | null, period: number): CountDraft 
     const saved = value.saved === true;
     const expected = value.expectedCents;
     const expectedCents = saved && Number.isSafeInteger(expected) ? (expected as number) : null;
-    return { period, counts, saved, expectedCents };
+    return {
+      period,
+      counts,
+      saved,
+      expectedCents,
+      totalCents: drawerCents(value.totalCents),
+      openingCents: drawerCents(value.openingCents),
+    };
   } catch {
     return empty;
   }
+}
+
+/** A stored amount of the drawer, or `null` when it is missing or not one. */
+function drawerCents(value: unknown): number | null {
+  return Number.isSafeInteger(value) &&
+    (value as number) >= 0 &&
+    (value as number) <= MAX_DRAWER_CENTS
+    ? (value as number)
+    : null;
 }
 
 /**

@@ -6,6 +6,7 @@ import {
   DENOMINATIONS_CENTS,
   MAX_CASH_MOVEMENT_CENTS,
   MAX_DENOMINATION_COUNT,
+  MAX_DRAWER_CENTS,
   TICKET_SERIES,
   VOID_REASONS,
 } from '../cash';
@@ -98,8 +99,13 @@ export const CashMovementTotalsSchema = z.object({
  */
 export const CurrentCashSchema = z.object({
   totals: CashTotalsSchema,
-  /** What the last close left in the drawer; 0 before the first close. */
+  /**
+   * The float the period starts from unless the close says otherwise: what the last close left
+   * (`carriedCents`), or the float a reopened close was given.
+   */
   openingCents: Cents.nonnegative(),
+  /** What the last close left in the drawer; 0 before the first close. */
+  carriedCents: Cents.nonnegative(),
   /** The cash put in and taken out by hand since the last close. */
   movements: CashMovementTotalsSchema,
   /** The float plus the cash taken plus what went in minus what went out. */
@@ -132,13 +138,21 @@ const CashCloseFieldsSchema = z.object({
   /** When the previous close was made; `null` for the first one. */
   since: IsoDateTime.nullable(),
   totals: CashTotalsSchema,
-  /** The float in the drawer when the period started. */
+  /**
+   * The float in the drawer when the period started: what the previous close left, unless the close
+   * was given another one (the drawer paid an invoice in between, say).
+   */
   openingCents: Cents.nonnegative(),
+  /**
+   * What the previous close left, only when the float was set to something else; missing when the
+   * period started from it.
+   */
+  carriedCents: Cents.nonnegative().optional(),
   /** The cash put in and taken out by hand during the period. */
   movements: CashMovementTotalsSchema,
   /** The float plus the cash taken, plus what went in and minus what went out. */
   expectedCents: Cents,
-  /** Every note and coin counted (only those with some). */
+  /** Every note and coin counted (only those with some); empty when the total was typed. */
   counts: z.array(DenominationCountSchema),
   countedCents: Cents.nonnegative(),
   /** Counted minus expected: above zero there is more cash than there should be. */
@@ -180,6 +194,7 @@ const CashCloseFieldsSchema = z.object({
 export const CashCloseRevisionSchema = CashCloseFieldsSchema.pick({
   totals: true,
   openingCents: true,
+  carriedCents: true,
   movements: true,
   expectedCents: true,
   countedCents: true,
@@ -229,10 +244,16 @@ export const CashCloseSchema = CashCloseFieldsSchema.extend({
 });
 export type CashClose = z.infer<typeof CashCloseSchema>;
 
-/** The notes and coins counted and what stays: what a close and a correction of its count ask. */
+/**
+ * The count and what stays: what a close and a correction of its count ask. The drawer is counted
+ * note by note (`counts`) or as a total (`countedCents`, with `counts` empty). `openingCents` sets
+ * the float the period started from, when it is not what the previous close left.
+ */
 const countFields = {
   counts: z.array(DenominationCountSchema).max(DENOMINATIONS_CENTS.length),
+  countedCents: Cents.nonnegative().max(MAX_DRAWER_CENTS).optional(),
   keptCents: Cents.nonnegative(),
+  openingCents: Cents.nonnegative().max(MAX_DRAWER_CENTS).optional(),
   note: z.string().trim().max(500).optional(),
 };
 
@@ -241,9 +262,17 @@ const noRepeatedDenomination = (body: { counts: DenominationCount[] }) =>
   new Set(body.counts.map((row) => row.valueCents)).size === body.counts.length;
 const repeatedDenomination = { message: 'Un billete o moneda está repetido', path: ['counts'] };
 
+/** A count is either note by note or a total, never both. */
+const countOneWay = (body: { counts: DenominationCount[]; countedCents?: number | undefined }) =>
+  body.countedCents === undefined || body.counts.every((row) => row.quantity === 0);
+const countBothWays = {
+  message: 'Indica el total o los billetes y monedas, no las dos cosas',
+  path: ['countedCents'],
+};
+
 /**
  * Closes the till: the count and what stays in the drawer. The float comes from the previous
- * close (0 for the very first one). The server refuses a close whose difference is over
+ * close (0 for the very first one) unless `openingCents` gives another. The server refuses a close whose difference is over
  * `DIFFERENCE_NOTE_THRESHOLD_CENTS` without a note saying why.
  */
 export const CreateCashCloseSchema = z
@@ -255,17 +284,20 @@ export const CreateCashCloseSchema = z
      */
     exclude: z.array(ObjectIdString).max(5000).optional(),
   })
-  .refine(noRepeatedDenomination, repeatedDenomination);
+  .refine(noRepeatedDenomination, repeatedDenomination)
+  .refine(countOneWay, countBothWays);
 export type CreateCashClose = z.infer<typeof CreateCashCloseSchema>;
 
 /**
- * Corrects the count of the last close without reopening it: the notes and coins, what stays and
- * the note, with the same rules as closing; optionally saying why. Its tickets, movements and
- * totals do not change; what it said before is kept as a revision.
+ * Corrects the count of the last close without reopening it: the notes and coins (or the total),
+ * what stays, the note and the float it started from, with the same rules as closing; optionally
+ * saying why. Its tickets, movements and totals do not change; what it said before is kept as a
+ * revision.
  */
 export const RecountCashCloseSchema = z
   .object({ ...countFields, reason: z.string().trim().max(500).optional() })
-  .refine(noRepeatedDenomination, repeatedDenomination);
+  .refine(noRepeatedDenomination, repeatedDenomination)
+  .refine(countOneWay, countBothWays);
 export type RecountCashClose = z.infer<typeof RecountCashCloseSchema>;
 
 /** Reopens the last close, optionally saying why. */

@@ -123,7 +123,11 @@ export function closeDoc(input: {
   totals: CashTotals;
   movements: CashMovementTotals;
   openingCents: number;
+  /** What the previous close left: stored only when the float was set to something else. */
+  carriedCents?: number | undefined;
   counts: DenominationCount[];
+  /** The count given as a total, with no notes and coins. */
+  countedCents?: number | undefined;
   keptCents: number;
   note: string;
   createdAt: Date;
@@ -141,7 +145,11 @@ export function closeDoc(input: {
   // The drawer also holds the cash of the tickets left out: they are paid, just not closed yet.
   const expectedCents =
     expectedCashCents(openingCents, totals.cashCents, movements) + (deferred?.cashCents ?? 0);
-  const counted = countedCents(counts);
+  const counted = input.countedCents ?? countedCents(counts);
+  const carried =
+    input.carriedCents !== undefined && input.carriedCents !== openingCents
+      ? input.carriedCents
+      : undefined;
   const figures = closeFigures({
     expectedCents,
     countedCents: counted,
@@ -156,9 +164,10 @@ export function closeDoc(input: {
       since: input.since,
       totals: totalsDoc(totals),
       openingCents,
+      ...(carried !== undefined && { carriedCents: carried }),
       movements,
       expectedCents,
-      counts,
+      counts: input.countedCents === undefined ? counts : [],
       countedCents: counted,
       differenceCents: figures.differenceCents,
       keptCents,
@@ -191,6 +200,7 @@ function toCashClose(doc: CashCloseDoc, voidedLater: readonly VoidedLater[] = []
     since: doc.since?.toISOString() ?? null,
     totals: totalsOut(doc.totals),
     openingCents: doc.openingCents,
+    ...(doc.carriedCents !== undefined && { carriedCents: doc.carriedCents }),
     movements: doc.movements,
     expectedCents: doc.expectedCents,
     counts: doc.counts,
@@ -313,7 +323,8 @@ function totalsDoc(totals: CashTotals): CashCloseDoc['totals'] {
 /**
  * The till. There is no opening: it is always open, and a close takes in every ticket and every
  * cash movement made since the previous one (but those it is told to leave for the next). The
- * float it starts from is what the previous close left in the drawer.
+ * float it starts from is what the previous close left in the drawer, unless the close gives
+ * another (the drawer paid an invoice in between, say).
  *
  * The last close can be reopened: its tickets and movements are open again, with whatever was sold
  * since, and closing the till then saves that close again under its own number, keeping what it
@@ -383,10 +394,13 @@ export const cashRoutes: FastifyPluginAsyncZod = async (app) => {
     ]);
     const totals = ticketTotals(tickets);
     const moved = cashMovementTotals(movements);
-    const openingCents = openingAfter(base);
+    const carriedCents = openingAfter(base);
+    // A reopened close keeps the float it was given, unless the close says otherwise again.
+    const openingCents = reopened ? reopened.openingCents : carriedCents;
     return {
       totals,
       openingCents,
+      carriedCents,
       movements: moved,
       expectedCents: expectedCashCents(openingCents, totals.cashCents, moved),
       lastClose: base ? { number: base.number, createdAt: base.createdAt.toISOString() } : null,
@@ -597,7 +611,7 @@ export const cashRoutes: FastifyPluginAsyncZod = async (app) => {
     '/cash-closes',
     { schema: { body: CreateCashCloseSchema, response: { 201: CashCloseSchema } } },
     async (request, reply) => {
-      const { keptCents } = request.body;
+      const { keptCents, countedCents: typedTotal } = request.body;
       const note = request.body.note?.trim() ?? '';
       const counts = countsOf(request.body.counts);
       const excluded = new Set(request.body.exclude ?? []);
@@ -620,7 +634,11 @@ export const cashRoutes: FastifyPluginAsyncZod = async (app) => {
       };
       const now = new Date();
       let since: Date | null = reopened ? reopened.since : null;
-      let openingCents = openingAfter(previous);
+      let carriedCents = openingAfter(previous);
+      // The float given, or the one a reopened close had, or what the previous close left.
+      const openingOf = (carried: number) =>
+        request.body.openingCents ?? reopened?.openingCents ?? carried;
+      let openingCents = openingOf(carriedCents);
       const build = (number: number, totals: CashTotals, moved: CashMovementTotals) =>
         closeDoc({
           number,
@@ -628,7 +646,9 @@ export const cashRoutes: FastifyPluginAsyncZod = async (app) => {
           totals,
           movements: moved,
           openingCents,
+          carriedCents,
           counts,
+          countedCents: typedTotal,
           keptCents,
           note,
           createdAt: now,
@@ -662,6 +682,7 @@ export const cashRoutes: FastifyPluginAsyncZod = async (app) => {
               }),
               ...(fields.deferredTickets &&
                 !fields.deferredRectifications && { deferredRectifications: '' }),
+              ...(fields.carriedCents === undefined && { carriedCents: '' }),
             },
             $push: { revisions: revisionOf(reopened) },
           },
@@ -676,9 +697,11 @@ export const cashRoutes: FastifyPluginAsyncZod = async (app) => {
             if ((last?.number ?? 0) !== (previous?.number ?? 0) || last?.reopenedAt) {
               throw closedMeanwhile();
             }
-            // The float is what the previous close left; the first one starts from an empty drawer.
+            // The float is what the previous close left (the first one starts from an empty
+            // drawer), unless the close gives another.
             since = last?.createdAt ?? null;
-            openingCents = openingAfter(last);
+            carriedCents = openingAfter(last);
+            openingCents = openingOf(carriedCents);
             const { doc, figures } = build((last?.number ?? 0) + 1, read.totals, read.movements);
             check(figures);
             return doc;
@@ -802,9 +825,10 @@ export const cashRoutes: FastifyPluginAsyncZod = async (app) => {
   );
 
   /**
-   * Corrects the count of the last close without reopening it: the notes and coins, what stays
-   * and the note, with the rules of closing. Its tickets, movements, totals, number and date stay;
-   * what follows from the count (counted, difference, kept, to the bank) is redone, what it said
+   * Corrects the count of the last close without reopening it: the notes and coins (or the total),
+   * what stays, the note and the float it started from, with the rules of closing. Its tickets,
+   * movements, totals, number and date stay; what follows from the count and the float (expected,
+   * counted, difference, kept, to the bank) is redone, what it said
    * before is kept as a revision, and the next period starts from the new float. Two corrections at
    * once, or a close made meanwhile, are a conflict.
    */
@@ -839,14 +863,18 @@ export const cashRoutes: FastifyPluginAsyncZod = async (app) => {
       const { keptCents } = request.body;
       const note = request.body.note?.trim() ?? '';
       const deferredCents = doc.deferredCents ?? 0;
+      // What the previous close left does not change; the float it started from may be corrected.
+      const carriedCents = doc.carriedCents ?? doc.openingCents;
       // Built again from what it took in: only the figures that follow from the count change.
       const { doc: built, figures } = closeDoc({
         number: doc.number,
         since: doc.since,
         totals: totalsOut(doc.totals),
         movements: doc.movements,
-        openingCents: doc.openingCents,
+        openingCents: request.body.openingCents ?? doc.openingCents,
+        carriedCents,
         counts: countsOf(request.body.counts),
+        countedCents: request.body.countedCents,
         keptCents,
         note,
         createdAt: doc.createdAt,
@@ -868,6 +896,8 @@ export const cashRoutes: FastifyPluginAsyncZod = async (app) => {
         revision: doc.revision ?? { $exists: false },
       };
       const counted = (from: CashCloseDoc) => ({
+        openingCents: from.openingCents,
+        expectedCents: from.expectedCents,
         counts: from.counts,
         countedCents: from.countedCents,
         differenceCents: from.differenceCents,
@@ -878,7 +908,14 @@ export const cashRoutes: FastifyPluginAsyncZod = async (app) => {
       const saved = await c.cashCloses.findOneAndUpdate(
         sameVersion,
         {
-          $set: { ...counted(built), correctedAt: now, revision: revision + 1 },
+          $set: {
+            ...counted(built),
+            ...(built.carriedCents !== undefined && { carriedCents: built.carriedCents }),
+            correctedAt: now,
+            revision: revision + 1,
+          },
+          ...(built.carriedCents === undefined &&
+            doc.carriedCents !== undefined && { $unset: { carriedCents: '' } }),
           $push: { revisions: revisionOf(doc, { at: now, reason: request.body.reason ?? '' }) },
         },
         { returnDocument: 'after' },
@@ -893,10 +930,12 @@ export const cashRoutes: FastifyPluginAsyncZod = async (app) => {
           {
             $set: {
               ...counted(doc),
+              ...(doc.carriedCents !== undefined && { carriedCents: doc.carriedCents }),
               ...(doc.correctedAt && { correctedAt: doc.correctedAt }),
               ...(doc.revision !== undefined && { revision: doc.revision }),
             },
             $unset: {
+              ...(doc.carriedCents === undefined && { carriedCents: '' }),
               ...(!doc.correctedAt && { correctedAt: '' }),
               ...(doc.revision === undefined && { revision: '' }),
             },

@@ -1,20 +1,60 @@
-import { Component, input, model } from '@angular/core';
+import {
+  Component,
+  Injector,
+  afterNextRender,
+  inject,
+  input,
+  linkedSignal,
+  model,
+} from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { denominationLabel, formatCents } from '../../../core/format';
 import { NumericInput } from '../../../core/ui/numeric-input';
-import { COINS, NOTES, nextDenomination, quantityFrom, type CountState } from './cash-logic';
+import {
+  COINS,
+  NOTES,
+  countedOf,
+  drawerCentsFrom,
+  followField,
+  nextDenomination,
+  quantityFrom,
+  type CountState,
+} from './cash-logic';
 
 /**
  * The drawer note by note and coin by coin: a box per note and coin with what it adds up to, notes
  * on one side and coins on the other. Enter goes to the next one, and from the last one to the
- * element `doneId` names (the button that saves the count). «Contar efectivo» and «Corregir
- * arqueo» both use it.
+ * element `doneId` names (the button that saves the count). Or, with «Solo el total», one box for
+ * the whole drawer (`total`), with the notes and coins kept aside in case it goes back. «Contar
+ * efectivo» and «Corregir arqueo» both use it.
  */
 @Component({
   selector: 'app-cash-count-grid',
   imports: [FormsModule, NumericInput],
   styles: `
     @use '../../../core/ui/breakpoints' as bp;
+
+    .mode {
+      margin-bottom: var(--space-4);
+    }
+
+    .total {
+      display: grid;
+      gap: var(--space-1);
+      max-width: 260px;
+      margin-bottom: var(--space-4);
+
+      label {
+        color: var(--muted);
+      }
+
+      .input {
+        min-height: var(--touch-target);
+        font-size: var(--text-xl);
+        font-weight: 600;
+        text-align: right;
+      }
+    }
 
     .denoms {
       display: grid;
@@ -81,49 +121,118 @@ import { COINS, NOTES, nextDenomination, quantityFrom, type CountState } from '.
     }
   `,
   template: `
-    <div class="denoms">
-      @for (group of groups; track group.label) {
-        <fieldset class="denom-group">
-          <legend>{{ group.label }}</legend>
-          @for (cents of group.values; track cents) {
-            <label class="denom">
-              <span class="denom-value">{{ denomination(cents) }}</span>
-              <input
-                class="input num"
-                appNumeric="integer"
-                inputmode="numeric"
-                autocomplete="off"
-                [id]="idPrefix() + '-' + cents"
-                [attr.aria-label]="'Cantidad de ' + denomination(cents)"
-                [ngModel]="counts()[cents] || null"
-                (ngModelChange)="setCount(cents, $event)"
-                (focus)="select($event)"
-                (keydown.enter)="next($event, cents)"
-              />
-              <span class="denom-sum num" [class.muted]="!counts()[cents]">
-                {{ money((counts()[cents] ?? 0) * cents) }}
-              </span>
-            </label>
-          }
-        </fieldset>
-      }
+    <div class="segmented mode" role="group" aria-label="Cómo se cuenta">
+      <button type="button" [attr.aria-pressed]="total() === null" (click)="byDenomination()">
+        Billetes y monedas
+      </button>
+      <button type="button" [attr.aria-pressed]="total() !== null" (click)="byTotal()">
+        Solo el total
+      </button>
     </div>
+
+    @if (total() !== null) {
+      <div class="total field">
+        <label [for]="idPrefix() + '-total'">Total contado</label>
+        <input
+          class="input num"
+          appNumeric="decimal"
+          inputmode="decimal"
+          autocomplete="off"
+          [id]="idPrefix() + '-total'"
+          [ngModel]="totalText()"
+          (ngModelChange)="setTotal($event)"
+          (focus)="select($event)"
+          (keydown.enter)="done($event)"
+        />
+      </div>
+    } @else {
+      <div class="denoms">
+        @for (group of groups; track group.label) {
+          <fieldset class="denom-group">
+            <legend>{{ group.label }}</legend>
+            @for (cents of group.values; track cents) {
+              <label class="denom">
+                <span class="denom-value">{{ denomination(cents) }}</span>
+                <input
+                  class="input num"
+                  appNumeric="integer"
+                  inputmode="numeric"
+                  autocomplete="off"
+                  [id]="idPrefix() + '-' + cents"
+                  [attr.aria-label]="'Cantidad de ' + denomination(cents)"
+                  [ngModel]="counts()[cents] || null"
+                  (ngModelChange)="setCount(cents, $event)"
+                  (focus)="select($event)"
+                  (keydown.enter)="next($event, cents)"
+                />
+                <span class="denom-sum num" [class.muted]="!counts()[cents]">
+                  {{ money((counts()[cents] ?? 0) * cents) }}
+                </span>
+              </label>
+            }
+          </fieldset>
+        }
+      </div>
+    }
   `,
 })
 export class CashCountGrid {
   /** How many of each note and coin, edited here. */
   readonly counts = model<CountState>({});
+  /** The drawer counted as a whole, in cents; `null` while it is counted note by note. */
+  readonly total = model<number | null>(null);
   /** The start of each box's id: «cash-count-500» for the 5 € note. */
   readonly idPrefix = input('cash-count');
   /** Where Enter goes from the last coin. */
   readonly doneId = input('cash-count-save');
 
+  private readonly injector = inject(Injector);
   protected readonly money = formatCents;
   protected readonly denomination = denominationLabel;
   protected readonly groups = [
     { label: 'Billetes', values: NOTES },
     { label: 'Monedas', values: COINS },
   ];
+
+  /** The total as typed: it follows `total`, but keeps «15,» while it is being typed. */
+  protected readonly totalText = linkedSignal<number | null, string>({
+    source: this.total,
+    computation: (cents, previous) => followField(cents, previous),
+  });
+
+  /** «Solo el total»: one box, starting from what the notes and coins add up to. */
+  protected byTotal(): void {
+    if (this.total() !== null) return;
+    this.total.set(countedOf(this.counts(), null));
+    // After the box is drawn and after ngModel writes its value (a task later), which would
+    // otherwise leave the caret after «0,00» and refuse what is typed.
+    afterNextRender(
+      () =>
+        setTimeout(() => {
+          const box = document.getElementById(this.idPrefix() + '-total') as HTMLInputElement;
+          box?.focus();
+          box?.select();
+        }),
+      { injector: this.injector },
+    );
+  }
+
+  /** «Billetes y monedas»: back to the boxes, as they were left. */
+  protected byDenomination(): void {
+    this.total.set(null);
+  }
+
+  /** What is not an amount counts as nothing; the box keeps what was typed. */
+  protected setTotal(text: string): void {
+    this.totalText.set(text);
+    this.total.set(drawerCentsFrom(text || '0') ?? 0);
+  }
+
+  /** Enter in the total goes to `doneId`. */
+  protected done(event: Event): void {
+    event.preventDefault();
+    document.getElementById(this.doneId())?.focus();
+  }
 
   protected setCount(cents: number, value: unknown): void {
     const quantity = quantityFrom(value);
