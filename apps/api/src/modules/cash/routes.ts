@@ -827,8 +827,10 @@ export const cashRoutes: FastifyPluginAsyncZod = async (app) => {
   /**
    * Undoes the reopening of the last close: it is left as it was, with the tickets and movements it
    * had added up, and the withdrawal the reopening added is gone. What was sold since stays open
-   * for the next close. Refused when the close no longer adds up as it did (a ticket of it voided
-   * or its payment changed while it was open): then it has to be closed again.
+   * for the next close. A ticket of it voided, or whose payment changed, while it was open is taken
+   * as it is now: a voided one stays in it as voided later, and its totals, expected and difference
+   * are redone, keeping what it said before as a revision. Refused when its tickets or movements
+   * are no longer the same ones (a movement of it removed): then it has to be closed again.
    */
   app.post(
     '/cash-closes/:id/undo-reopen',
@@ -848,7 +850,7 @@ export const cashRoutes: FastifyPluginAsyncZod = async (app) => {
         (ticket.series ? doc.deferredRectifications : doc.deferredTickets)?.includes(
           ticket.number,
         ) ?? false;
-      const [open, voidedLater, movements] = await Promise.all([
+      const [open, voidedLater, voidedMeanwhile, movements] = await Promise.all([
         c.tickets
           .find<TotalsTicketDoc>(
             { ...TICKET_STATE_FILTERS.open, createdAt: { $lte: at } },
@@ -858,30 +860,78 @@ export const cashRoutes: FastifyPluginAsyncZod = async (app) => {
         c.tickets
           .find<TotalsTicketDoc>(countedInClose(doc.number, at), { projection: TOTALS_PROJECTION })
           .toArray(),
+        // Voided while it was reopened: it had them, so they go back to it as voided later.
+        c.tickets
+          .find<TotalsTicketDoc>(
+            {
+              cashClose: { $exists: false },
+              voidedAt: { $gte: doc.reopenedAt },
+              createdAt: { $lte: at },
+            },
+            { projection: TOTALS_PROJECTION },
+          )
+          .toArray(),
         c.cashMovements.find({ cashClose: { $exists: false }, createdAt: { $lte: at } }).toArray(),
       ]);
       const tickets = open.filter((ticket) => !deferred(ticket));
-      const totals = ticketTotals([...tickets, ...voidedLater]);
+      const voided = voidedMeanwhile.filter((ticket) => !deferred(ticket));
+      const totals = ticketTotals([...tickets, ...voidedLater, ...voided]);
       const moved = cashMovementTotals(movements);
       const stored = doc.movements ?? { count: 0, inCents: 0, outCents: 0 };
-      const same =
-        (['tickets', 'totalCents', 'cashCents', 'cardCents', 'voucherPaidCents'] as const).every(
-          (key) => totals[key] === doc.totals[key],
-        ) &&
+      // The same tickets and movements; a ticket of it voided, or whose payment or voucher changed,
+      // while it was open is taken as it is now, and the figures that follow from it are redone.
+      const sameSet =
+        totals.tickets === doc.totals.tickets &&
         moved.count === stored.count &&
         moved.inCents === stored.inCents &&
         moved.outCents === stored.outCents;
-      if (!same) {
+      if (!sameSet) {
         throw new ApiError(
           409,
           'conflict',
           'Sus tickets o movimientos han cambiado desde que se reabrió: vuelve a cerrarlo',
         );
       }
+      const sameTotals = JSON.stringify(totalsDoc(totals)) === JSON.stringify(doc.totals);
 
+      const redone = sameTotals
+        ? null
+        : closeDoc({
+            number: doc.number,
+            since: doc.since,
+            totals,
+            movements: stored,
+            openingCents: doc.openingCents,
+            carriedCents: doc.carriedCents ?? doc.openingCents,
+            counts: doc.counts,
+            countedCents: doc.counts.length ? undefined : doc.countedCents,
+            keptCents: doc.keptCents,
+            note: doc.note,
+            createdAt: doc.createdAt,
+            ...(doc.deferredCents !== undefined && {
+              deferred: {
+                tickets: doc.deferredTickets ?? [],
+                rectifications: doc.deferredRectifications,
+                cashCents: doc.deferredCents,
+              },
+            }),
+          }).doc;
+      const now = new Date();
       const restored = await c.cashCloses.findOneAndUpdate(
         { _id, reopenedAt: doc.reopenedAt },
-        { $unset: { reopenedAt: '', reopenReason: '' } },
+        redone
+          ? {
+              $set: {
+                totals: redone.totals,
+                expectedCents: redone.expectedCents,
+                differenceCents: redone.differenceCents,
+                correctedAt: now,
+                revision: (doc.revision ?? 1) + 1,
+              },
+              $unset: { reopenedAt: '', reopenReason: '' },
+              $push: { revisions: revisionOf(doc) },
+            }
+          : { $unset: { reopenedAt: '', reopenReason: '' } },
         { returnDocument: 'after' },
       );
       if (!restored) throw closedMeanwhile();
@@ -889,6 +939,15 @@ export const cashRoutes: FastifyPluginAsyncZod = async (app) => {
         tickets.length &&
           c.tickets.updateMany(
             { _id: { $in: tickets.map((ticket) => ticket._id) }, ...TICKET_STATE_FILTERS.open },
+            { $set: { cashClose: doc.number } },
+          ),
+        voided.length &&
+          c.tickets.updateMany(
+            {
+              _id: { $in: voided.map((ticket) => ticket._id) },
+              cashClose: { $exists: false },
+              voidedAt: { $exists: true },
+            },
             { $set: { cashClose: doc.number } },
           ),
         movements.length &&

@@ -68,17 +68,34 @@ describe.skipIf(!h)('undoing the reopening of a close (integration)', () => {
     expect(fix.status).toBe(200);
   });
 
-  it('refuses when a ticket of the close changed while it was open', async () => {
+  it('takes a ticket voided or paid otherwise while it was open as it is now', async () => {
     expect((await reopen(first)).status).toBe(200);
-    const [ticket] = ((await call('GET', '/tickets?state=open&limit=50')).body as Ticket[]).filter(
+    const mine = ((await call('GET', '/tickets?state=open&limit=50')).body as Ticket[]).filter(
       (t) => t.id !== left.id && Date.parse(t.createdAt) <= Date.parse(first.createdAt),
     );
-    const card = ticket!.payment === 'card' ? 'cash' : 'card';
-    expect((await call('PATCH', `/tickets/${ticket!.id}`, { payment: card })).status).toBe(200);
+    const cash = mine.find((t) => t.payment !== 'card')!;
+    const card = mine.find((t) => t.payment === 'card')!;
+    expect((await call('PATCH', `/tickets/${card.id}`, { payment: 'cash' })).status).toBe(200);
+    expect(
+      (await call('POST', `/tickets/${cash.id}/void`, { number: cash.number, reason: 'test' }))
+        .status,
+    ).toBe(200);
 
     const res = await undo(first);
-    expect(res.status).toBe(409);
-    expect(JSON.stringify(res.body)).toMatch(/vuelve a cerrarlo/);
-    expect((await current()).reopened?.number).toBe(first.number);
+    expect(res.status).toBe(200);
+    const redone = res.body as CashClose;
+    expect(redone.reopenedAt).toBeUndefined();
+    // The voided one still counts, as voided later; the card one is cash now.
+    expect(redone.totals.tickets).toBe(2);
+    expect(redone.totals.cashCents).toBe(2000);
+    expect(redone.totals.cardCents).toBe(0);
+    // The float, the cash of its tickets, the movement in and the cash of the one left out.
+    expect(redone.expectedCents).toBe(200 + 2000 + 300 + 1000);
+    expect(redone.countedCents).toBe(2300);
+    expect(redone.differenceCents).toBe(-1200);
+    expect(redone.withdrawnCents).toBe(1000);
+    expect(redone.revisions?.at(-1)?.totals.cardCents).toBe(1000);
+    expect(redone.voidedLater?.map((t) => t.number)).toEqual([cash.number]);
+    expect(await movements()).toEqual([]);
   });
 });
