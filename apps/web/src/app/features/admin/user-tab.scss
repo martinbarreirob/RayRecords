@@ -1,0 +1,112 @@
+// The cards of the user page's tabs (each tab is a component that uses this sheet).
+@use '../../core/ui/breakpoints' as bp;
+
+:host {
+  display: block;
+}
+
+.alert {
+  margin: 0;
+}
+
+.two {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-4);
+  align-items: start;
+}
+
+.column {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+h2 {
+  font-size: var(--text-base);
+  font-weight: 600;
+}
+
+.card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-height: 32px;
+}
+
+/* Read mode: each field is a small label over its value. */
+.fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-3) var(--space-4);
+  margin: 0;
+}
+
+.fields > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.fields > .wide {
+  grid-column: 1 / -1;
+}
+
+.fields dt {
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+
+.fields dd {
+  margin: 0;
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+
+.fields dd.empty {
+  color: var(--muted);
+}
+
+.hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.muted {
+  color: var(--muted);
+}
+
+@include bp.below(laptop) {
+  .two {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@include bp.below(tablet) {
+  .fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .actions .btn {
+    flex: 1 1 auto;
+    min-height: var(--touch-target);
+  }
+}
