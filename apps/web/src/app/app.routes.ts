@@ -3,16 +3,23 @@ import { authChildGuard, authGuard, homeGuard } from './core/auth/auth.guard';
 
 /**
  * One lazy-loaded section per feature module: the initial bundle only holds the shell and each
- * module is downloaded on first visit. Everything except `/login` requires a session;
- * `authChildGuard` also checks every address against the areas (`canVisit`): each section requires
- * its service (the administration, an admin). The root goes to the first section the user may
- * open.
+ * module is downloaded on first visit. Everything except `/login` and `/restablecer` requires a
+ * session; `authChildGuard` also checks every address against the areas (`canVisit`): each section
+ * requires its service (the administration, an admin). The root goes to the first section the
+ * user may open.
  */
 export const routes: Routes = [
   {
     path: 'login',
     title: 'Iniciar sesión · RayRecords',
     loadComponent: () => import('./features/auth/login-page').then((m) => m.LoginPage),
+  },
+  {
+    // Public: the link an admin sends to set or reset a password.
+    path: 'restablecer',
+    title: 'Elegir contraseña · RayRecords',
+    loadComponent: () =>
+      import('./features/auth/reset-password-page').then((m) => m.ResetPasswordPage),
   },
   {
     path: '',
@@ -46,6 +53,11 @@ export const routes: Routes = [
         path: 'gestion',
         loadChildren: () =>
           import('./features/management/management.routes').then((m) => m.MANAGEMENT_ROUTES),
+      },
+      {
+        path: 'cuenta',
+        loadChildren: () =>
+          import('./features/account/account.routes').then((m) => m.ACCOUNT_ROUTES),
       },
     ],
   },
