@@ -7,6 +7,7 @@ import type { Collections, Database } from './db/client';
 import { scopedCollections } from './db/scope';
 import { registerErrorHandling } from './http/errors';
 import { accountRoutes } from './modules/account/routes';
+import { adminRoutes } from './modules/admin/routes';
 import { registerRouteAccess, type ClassifiedRoute } from './modules/auth/access';
 import { authRoutes } from './modules/auth/routes';
 import { businessRoutes } from './modules/business/routes';
@@ -89,6 +90,7 @@ export async function buildApp({ config, database }: AppOptions): Promise<Fastif
       await api.register(healthRoutes);
       await api.register(authRoutes);
       await api.register(accountRoutes);
+      await api.register(adminRoutes);
       await api.register(listsRoutes);
       await api.register(itemsRoutes);
       await api.register(notesRoutes);
