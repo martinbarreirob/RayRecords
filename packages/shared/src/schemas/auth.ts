@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { SERVICE_IDS } from '../services';
 import { ObjectIdString } from './common';
 
 /**
@@ -8,9 +9,19 @@ import { ObjectIdString } from './common';
 export const ThemePreferenceSchema = z.enum(['system', 'light', 'dark']);
 export type ThemePreference = z.infer<typeof ThemePreferenceSchema>;
 
-/** What an account may do. `admin` adds the development tools (the element inspector). */
+/**
+ * What an account may do. `admin` has every service, the administration area and the element
+ * inspector; `user` only the services granted to it.
+ */
 export const UserRoleSchema = z.enum(['admin', 'user']);
 export type UserRole = z.infer<typeof UserRoleSchema>;
+
+/** The parts of the app an account may use (see `services.ts`). */
+export const ServiceIdSchema = z.enum(SERVICE_IDS);
+
+/** A disabled account cannot sign in; missing means active. */
+export const UserStatusSchema = z.enum(['active', 'disabled']);
+export type UserStatus = z.infer<typeof UserStatusSchema>;
 
 export const UserSchema = z.object({
   id: ObjectIdString,
@@ -19,6 +30,13 @@ export const UserSchema = z.object({
   /** High contrast: stronger borders, text and surfaces, for screens that wash out the soft greys. */
   contrast: z.boolean(),
   role: UserRoleSchema,
+  /** The services the account really has: every one for an admin or an account without a list. */
+  services: z.array(ServiceIdSchema),
+  /** While true the API only answers `/auth/me`, `/auth/logout` and `/account/password`. */
+  mustChangePassword: z.boolean(),
+  /** For the header of the user menu; missing until it is filled in. */
+  displayName: z.string().optional(),
+  email: z.string().optional(),
 });
 export type User = z.infer<typeof UserSchema>;
 
@@ -35,9 +53,6 @@ export const LoginInputSchema = z.object({
   password: z.string().min(1).max(256),
 });
 export type LoginInput = z.infer<typeof LoginInputSchema>;
-
-/** Minimum length when creating or changing the password (not applied at login). */
-export const MIN_PASSWORD_LENGTH = 12;
 
 /** Error format shared by the whole API. `details` only appears on validation errors. */
 export const ApiErrorSchema = z.object({

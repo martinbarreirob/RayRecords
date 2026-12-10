@@ -1,8 +1,7 @@
 import { z } from 'zod';
 import { HEX_COLOR_RE } from '../category-look';
-import { IsoDateTime, ObjectIdString } from './common';
+import { IsoDateTime, ObjectIdString, Text } from './common';
 
-const Text = (max: number) => z.string().trim().min(1).max(max);
 const HexColor = z.string().regex(HEX_COLOR_RE, 'Color no válido').toLowerCase();
 
 /**

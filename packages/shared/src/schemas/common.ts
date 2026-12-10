@@ -17,6 +17,9 @@ export const TimeSchema = z
 
 export const IsoDateTime = z.iso.datetime();
 
+/** A required text field: trimmed, not empty, at most `max` characters. */
+export const Text = (max: number) => z.string().trim().min(1).max(max);
+
 /** Amounts are always integer cents, never floats. */
 export const Cents = z.number().int().safe();
 
