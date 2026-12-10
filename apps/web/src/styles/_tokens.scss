@@ -253,15 +253,15 @@
 }
 
 /* The page grows with the window (see the responsive standard in docs/DESIGN.md): header and screens share it. */
+/* It stops growing early: on a large monitor long rows are hard to follow, so the margins take the rest. */
 @media (width >= 1440px) {
   :root {
-    --page-max: 1600px;
     --page-gutter: 32px;
   }
 }
 
 @media (width >= 1920px) {
   :root {
-    --page-max: 1840px;
+    --page-max: 1600px;
   }
 }

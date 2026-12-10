@@ -97,7 +97,7 @@ Every screen is designed for four window sizes, named once in `apps/web/src/app/
 | `phone`   | < 768 px    | One column, 44 px touch targets, the page scrolls; secondary blocks fold behind a button.           |
 | `tablet`  | 768 – 1023  | Areas stack (a grid over its detail) and the screen fits the window.                                |
 | `laptop`  | 1024 – 1439 | The full layout; the page column is up to 1440 px with 24 px sides (`--page-max`, `--page-gutter`). |
-| `desktop` | >= 1440     | The same layout; the page column widens (1600 px, 1840 px from 1920) and the sides grow to 32 px.   |
+| `desktop` | >= 1440     | The same layout; the page column stays at 1440 px (1600 px from 1920) and the sides grow to 32 px.  |
 
 Height counts as much as width. A window of 760 px or less is `short` (`bp.short`): blocks that are not the content of the screen fold or shrink instead of pushing the page down.
 
