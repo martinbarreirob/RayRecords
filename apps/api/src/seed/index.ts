@@ -1,8 +1,9 @@
 import { loadConfig } from '../config';
 import { connectDatabase } from '../db/client';
 import { ensureIndexes } from '../db/indexes';
+import { buildActivity } from './activity';
 import { formatSeedCounts, seedData } from './data';
-import { seedUser } from './user';
+import { SAMPLE_USERS, seedUser } from './user';
 
 /**
  * Development and demo seeder: DROPS the database and fills it with sample data.
@@ -34,9 +35,27 @@ async function main() {
     await ensureIndexes(c);
 
     const username = await seedUser(c, process.env);
-    const counts = await seedData(c);
+    const now = new Date();
+    const counts = await seedData(c, now);
 
-    console.log(`${formatSeedCounts(counts)}\n  user:          ${username}`);
+    // The account history the activity screens show.
+    const users = await c.users.find({}, { projection: { username: 1 } }).toArray();
+    const admin = users.find((user) => user.username === username)!;
+    const activity = buildActivity(
+      { id: admin._id, username: admin.username },
+      users.map((user) => ({ id: user._id, username: user.username })),
+      now,
+    );
+    await c.auditEvents.insertMany(activity);
+
+    const sample = SAMPLE_USERS.map((user) => user.username).join(', ');
+    console.log(
+      [
+        formatSeedCounts(counts),
+        `  users:         ${username} (admin) + ${sample}; password = username`,
+        `  activity:      ${activity.length} audit events`,
+      ].join('\n'),
+    );
     console.log('Done.');
   } finally {
     await database.close();
