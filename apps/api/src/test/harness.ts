@@ -1,5 +1,12 @@
-import type { CashClose, CurrentCash, Product, Ticket } from '@rayrecords/shared';
-import type { FastifyInstance } from 'fastify';
+import type {
+  CashClose,
+  CurrentCash,
+  Product,
+  ServiceId,
+  Ticket,
+  UserRole,
+} from '@rayrecords/shared';
+import type { FastifyInstance, LightMyRequestResponse } from 'fastify';
 import { buildApp } from '../app';
 import { connectDatabase, type Database } from '../db/client';
 import { ensureIndexes } from '../db/indexes';
@@ -7,7 +14,24 @@ import { SESSION_COOKIE } from '../modules/auth/sessions';
 import { upsertUser } from '../modules/auth/users';
 
 const MONGO_URI = process.env.MONGO_URI ?? 'mongodb://127.0.0.1:27017';
-const PASSWORD = 'a long test password';
+export const PASSWORD = 'a long test password';
+
+/**
+ * Each sign-in comes from a client address of its own (the socket address, not a header: only a
+ * trusted proxy may set X-Forwarded-For). The login is rate limited per IP, and a suite that signs
+ * in many users (or fails on purpose) would otherwise hit the limit meant for brute force. The
+ * addresses are in 198.18.0.0/15, outside the private ranges trusted as proxies.
+ */
+let nextAddress = 0;
+export const freshAddress = () => {
+  nextAddress++;
+  return `198.${18 + ((nextAddress >> 16) & 1)}.${(nextAddress >> 8) & 255}.${nextAddress & 255}`;
+};
+
+export interface CreateUserOptions {
+  services?: ServiceId[];
+  role?: UserRole;
+}
 
 export interface Harness {
   app: FastifyInstance;
@@ -31,7 +55,19 @@ export interface Harness {
   /** Closes the till counting exactly what it expects and keeping nothing, with the body given. */
   closeTill: (body?: Record<string, unknown>) => Promise<{ status: number; body: CashClose }>;
   /** Creates another user in the same database and signs them in (see `createUser`). */
-  createUser: (username: string, dataPrefix?: string) => Promise<TestUser>;
+  createUser: (
+    username: string,
+    dataPrefix?: string,
+    options?: CreateUserOptions,
+  ) => Promise<TestUser>;
+  /** Signs in an existing user (with the test password unless another is given). */
+  signIn: (username: string, password?: string) => Promise<TestUser>;
+  /** A raw login attempt, from an address of its own. */
+  login: (
+    username: string,
+    password: string,
+    remoteAddress?: string,
+  ) => Promise<LightMyRequestResponse>;
   close: () => Promise<void>;
 }
 
@@ -64,19 +100,29 @@ export async function createHarness(): Promise<Harness | null> {
   await upsertUser(database.collections, 'martin', PASSWORD);
   const app = await buildApp({ config: { nodeEnv: 'test', logLevel: 'silent' }, database });
 
-  const signIn = async (username: string): Promise<TestUser> => {
-    const login = await app.inject({
+  const login = (username: string, password: string, remoteAddress = freshAddress()) =>
+    app.inject({
       method: 'POST',
       url: '/api/auth/login',
-      payload: { username, password: PASSWORD },
+      remoteAddress,
+      payload: { username, password },
     });
-    const cookie = `${SESSION_COOKIE}=${login.cookies.find((c) => c.name === SESSION_COOKIE)!.value}`;
+
+  // A signed-in user keeps its address for every request, like a real browser: per-IP limits of
+  // other routes then apply per test user instead of to the whole suite at once.
+  const signIn = async (username: string, password = PASSWORD): Promise<TestUser> => {
+    const remoteAddress = freshAddress();
+    const response = await login(username, password, remoteAddress);
+    const session = response.cookies.find((c) => c.name === SESSION_COOKIE);
+    if (!session) throw new Error(`Could not sign in ${username}: ${response.statusCode}`);
+    const cookie = `${SESSION_COOKIE}=${session.value}`;
     return {
       cookie,
       call: async (method, url, payload) => {
         const response = await app.inject({
           method,
           url: `/api${url}`,
+          remoteAddress,
           headers: { cookie },
           ...(payload !== undefined && { payload: payload as object }),
         });
@@ -111,15 +157,18 @@ export async function createHarness(): Promise<Harness | null> {
         keptCents: 0,
         ...body,
       }),
-    createUser: async (username, dataPrefix) => {
-      await upsertUser(
-        database.collections,
-        username,
-        PASSWORD,
-        dataPrefix !== undefined ? { dataPrefix } : {},
-      );
+    createUser: async (username, dataPrefix, options = {}) => {
+      await upsertUser(database.collections, username, PASSWORD, {
+        ...(dataPrefix !== undefined && { dataPrefix }),
+        ...(options.services !== undefined && { services: options.services }),
+      });
+      if (options.role) {
+        await database.collections.users.updateOne({ username }, { $set: { role: options.role } });
+      }
       return signIn(username);
     },
+    signIn,
+    login,
     close: async () => {
       await app.close();
       await database.db.dropDatabase();

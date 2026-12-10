@@ -31,6 +31,7 @@ export const captureRoutes: FastifyPluginAsyncZod = async (app) => {
   app.post(
     '/capture',
     { schema: { body: CaptureInputSchema, response: { 200: CaptureResponseSchema } } },
+    // Getting here takes the personal service (see `ROUTE_ACCESS`), which holds both destinations.
     async (request) => {
       const lists = await c.lists.find({ archived: false }).toArray();
       const aliases = lists.flatMap((list) => (list.captureAlias ? [list.captureAlias] : []));

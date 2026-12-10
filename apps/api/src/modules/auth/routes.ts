@@ -1,17 +1,53 @@
-import { LoginInputSchema, UpdateUserSchema, UserSchema } from '@rayrecords/shared';
+import {
+  LoginInputSchema,
+  PasswordResetRequestSchema,
+  PasswordTokenInfoSchema,
+  SetPasswordWithTokenSchema,
+  UpdateUserSchema,
+  UserSchema,
+} from '@rayrecords/shared';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { ObjectId } from 'mongodb';
 import { z } from 'zod';
+import { USERNAME_COLLATION } from '../../db/indexes';
 import { ApiError } from '../../http/errors';
+import { auditParty, recordAudit } from '../audit/audit';
 import { setSessionCookie } from './guard';
 import { DUMMY_HASH, verifyPassword } from './password';
+import { registerFailedPassword } from './lockout';
+import { lookUpPasswordToken, type PasswordTokenLookup } from './password-tokens';
 import { SESSION_COOKIE, createSession, deleteSession } from './sessions';
-import { publicUser, toUser } from './users';
+import { assertPasswordAcceptable, isLocked, publicUser, storePassword, toUser } from './users';
 
-/** 10 attempts per IP every 15 minutes: enough for real use, useless for brute force. */
-const LOGIN_RATE_LIMIT = { max: 10, timeWindow: '15 minutes' };
+/**
+ * 10 attempts per IP every 15 minutes: enough for real use, useless for brute force. Typing the
+ * current password to change it has the same limit, so guessing it there is as slow.
+ */
+export const LOGIN_RATE_LIMIT = { max: 10, timeWindow: '15 minutes' };
+/** The public link pages: the token is 256 random bits, the limit only stops hammering. */
+const PASSWORD_TOKEN_RATE_LIMIT = { max: 30, timeWindow: '15 minutes' };
+/** «¿Has olvidado la contraseña?»: a person asks once or twice; more only fills the admin's queue. */
+const RESET_REQUEST_RATE_LIMIT = { max: 5, timeWindow: '15 minutes' };
+/** A repeated request only refreshes its date; the audit log records it at most once an hour. */
+const RESET_REQUEST_AUDIT_GAP_MS = 60 * 60 * 1000;
+
+const accountDisabled = () => new ApiError(403, 'account_disabled', 'Esta cuenta está desactivada');
+
+const invalidCredentials = () =>
+  new ApiError(401, 'invalid_credentials', 'Usuario o contraseña incorrectos');
+
+function tokenError(state: Exclude<PasswordTokenLookup['state'], 'valid'>): ApiError {
+  if (state === 'missing') return new ApiError(404, 'token_not_found', 'El enlace no es válido');
+  return state === 'used'
+    ? new ApiError(410, 'token_used', 'Este enlace ya se ha usado')
+    : new ApiError(410, 'token_expired', 'Este enlace ha caducado');
+}
+
+const TokenParams = z.object({ token: z.string().min(1).max(200) });
 
 export const authRoutes: FastifyPluginAsyncZod = async (app) => {
+  const c = app.db.collections;
+
   app.post(
     '/auth/login',
     {
@@ -20,44 +56,105 @@ export const authRoutes: FastifyPluginAsyncZod = async (app) => {
     },
     async (request, reply) => {
       const { username, password } = request.body;
-      const user = await app.db.collections.users.findOne({ username });
+      const now = new Date();
+      // Usernames ignore case (older ones are kept as typed): the unique index guarantees one match.
+      const user = await c.users.findOne({ username }, { collation: USERNAME_COLLATION });
+
+      // A locked account answers like a wrong password, without checking it (a filler hash keeps
+      // the timing the same), so guessing cannot go on and the lock is not revealed.
+      if (user && isLocked(user, now)) {
+        await verifyPassword(password, DUMMY_HASH);
+        await recordAudit(
+          c,
+          {
+            action: 'login.failed',
+            target: auditParty(user),
+            details: { reason: 'locked' },
+          },
+          request,
+        );
+        throw invalidCredentials();
+      }
 
       // Always verify (against a filler hash if the user does not exist) and answer the same way,
       // so neither the message nor the timing reveals whether the user exists.
       const valid = await verifyPassword(password, user?.passwordHash ?? DUMMY_HASH);
       if (!user || !valid) {
-        throw new ApiError(401, 'invalid_credentials', 'Usuario o contraseña incorrectos');
+        // An unknown username is not stored: people type their password in that field by mistake.
+        if (user) await registerFailedPassword(c, user, request, 'login', now);
+        else
+          await recordAudit(
+            c,
+            { action: 'login.failed', details: { reason: 'unknown_user' } },
+            request,
+          );
+        throw invalidCredentials();
       }
 
-      const { token, expiresAt } = await createSession(
-        app.db.collections,
-        user._id,
-        request.headers['user-agent'],
-      );
+      // Only someone who knows the password learns that the account is disabled.
+      if (user.status === 'disabled') {
+        await recordAudit(
+          c,
+          {
+            action: 'login.failed',
+            target: auditParty(user),
+            details: { reason: 'disabled' },
+          },
+          request,
+        );
+        throw accountDisabled();
+      }
+
+      const [, { token, expiresAt }] = await Promise.all([
+        c.users.updateOne(
+          { _id: user._id },
+          { $set: { lastLoginAt: now }, $unset: { failedLogins: '', lockedUntil: '' } },
+        ),
+        createSession(c, user._id, request.headers['user-agent'], now),
+      ]);
       setSessionCookie(reply, token, expiresAt, request.protocol === 'https');
+      const self = auditParty(user);
+      await recordAudit(c, { action: 'login.success', actor: self, target: self }, request);
       return toUser(user);
     },
   );
 
-  app.post('/auth/logout', { schema: { response: { 204: z.null() } } }, async (request, reply) => {
-    const token = request.cookies[SESSION_COOKIE];
-    if (token) await deleteSession(app.db.collections, token);
-    reply.clearCookie(SESSION_COOKIE, { path: '/' });
-    return reply.status(204).send(null);
-  });
+  app.post(
+    '/auth/logout',
+    {
+      config: { allowedWhilePasswordChangeRequired: true },
+      schema: { response: { 204: z.null() } },
+    },
+    async (request, reply) => {
+      const token = request.cookies[SESSION_COOKIE];
+      if (token) await deleteSession(c, token);
+      reply.clearCookie(SESSION_COOKIE, { path: '/' });
+      const user = request.user!;
+      await recordAudit(c, { action: 'logout', target: user }, request);
+      return reply.status(204).send(null);
+    },
+  );
 
-  app.get('/auth/me', { schema: { response: { 200: UserSchema } } }, async (request) => {
-    return publicUser(request.user!);
-  });
+  app.get(
+    '/auth/me',
+    {
+      config: { allowedWhilePasswordChangeRequired: true },
+      schema: { response: { 200: UserSchema } },
+    },
+    async (request) => publicUser(request.user!),
+  );
 
   /**
    * The user's own preferences: the theme and high contrast. Only the fields sent change, and the
    * answer is the user as stored after the change, so a quick second change sent before the first
-   * one answered is not undone by it.
+   * one answered is not undone by it. Allowed during a forced password change: it is cosmetic.
    */
   app.patch(
     '/auth/me',
-    { schema: { body: UpdateUserSchema, response: { 200: UserSchema } } },
+    {
+      config: { allowedWhilePasswordChangeRequired: true },
+      schema: { body: UpdateUserSchema, response: { 200: UserSchema } },
+    },
     async (request) => {
       const user = request.user!;
       const { theme, contrast } = request.body;
@@ -65,13 +162,126 @@ export const authRoutes: FastifyPluginAsyncZod = async (app) => {
         ...(theme !== undefined && { theme }),
         ...(contrast !== undefined && { contrast }),
       };
-      const doc = await app.db.collections.users.findOneAndUpdate(
+      const doc = await c.users.findOneAndUpdate(
         { _id: new ObjectId(user.id) },
         { $set: changes },
         { returnDocument: 'after' },
       );
       if (!doc) throw new ApiError(401, 'unauthorized', 'Sesión no válida o caducada');
       return toUser(doc);
+    },
+  );
+
+  /**
+   * «¿Has olvidado la contraseña?» on the login: marks the account so an admin sees the request and
+   * sends a reset link. Public, and the answer is always the same 204, so it never tells whether the
+   * user exists or is disabled; a disabled account stores nothing.
+   */
+  app.post(
+    '/auth/password-reset-request',
+    {
+      config: { public: true, rateLimit: RESET_REQUEST_RATE_LIMIT },
+      schema: { body: PasswordResetRequestSchema, response: { 204: z.null() } },
+    },
+    async (request, reply) => {
+      const now = new Date();
+      const user = await c.users.findOne(
+        { username: request.body.username },
+        { collation: USERNAME_COLLATION },
+      );
+      // Answered before anything is written, so the timing is the same whether the user exists.
+      await reply.status(204).send(null);
+      if (!user || user.status === 'disabled') return reply;
+      try {
+        await c.users.updateOne({ _id: user._id }, { $set: { passwordResetRequestedAt: now } });
+        const previous = user.passwordResetRequestedAt;
+        if (!previous || now.getTime() - previous.getTime() >= RESET_REQUEST_AUDIT_GAP_MS) {
+          // No actor: anyone can type a username, so the request does not prove who sent it.
+          await recordAudit(
+            c,
+            { action: 'password.reset_requested', target: auditParty(user) },
+            request,
+          );
+        }
+      } catch (error) {
+        request.log.error({ err: error }, 'Could not store the password reset request');
+      }
+      return reply;
+    },
+  );
+
+  /** What the page of a one-time link shows before asking for the new password. Public. */
+  app.get(
+    '/auth/password-token/:token',
+    {
+      config: { public: true, rateLimit: PASSWORD_TOKEN_RATE_LIMIT },
+      schema: { params: TokenParams, response: { 200: PasswordTokenInfoSchema } },
+    },
+    async (request) => {
+      const found = await lookUpPasswordToken(c, request.params.token);
+      if (found.state !== 'valid') throw tokenError(found.state);
+      const user = await c.users.findOne({ _id: found.doc.userId });
+      if (!user) throw tokenError('missing');
+      if (user.status === 'disabled') throw accountDisabled();
+      return {
+        purpose: found.doc.purpose,
+        username: user.username,
+        ...(user.displayName !== undefined && { displayName: user.displayName }),
+        expiresAt: found.doc.expiresAt.toISOString(),
+      };
+    },
+  );
+
+  /**
+   * Sets the password from a one-time link. It does not sign in: every session is closed and the
+   * user logs in with the new password, which proves it was typed as meant.
+   */
+  app.post(
+    '/auth/password-token/:token',
+    {
+      config: { public: true, rateLimit: PASSWORD_TOKEN_RATE_LIMIT },
+      schema: {
+        params: TokenParams,
+        body: SetPasswordWithTokenSchema,
+        response: { 204: z.null() },
+      },
+    },
+    async (request, reply) => {
+      const now = new Date();
+      const found = await lookUpPasswordToken(c, request.params.token, now);
+      if (found.state !== 'valid') throw tokenError(found.state);
+      const user = await c.users.findOne({ _id: found.doc.userId });
+      if (!user) throw tokenError('missing');
+      // A disabled account could not sign in with it: the link waits until it is enabled again.
+      if (user.status === 'disabled') throw accountDisabled();
+      assertPasswordAcceptable(request.body.password, { username: user.username });
+
+      // Claimed atomically: two requests with the same link cannot both set a password.
+      const claimed = await c.passwordTokens.findOneAndUpdate(
+        { _id: found.doc._id, usedAt: { $exists: false }, expiresAt: { $gt: now } },
+        { $set: { usedAt: now } },
+      );
+      if (!claimed) throw tokenError('used');
+
+      await storePassword(
+        c,
+        user._id,
+        request.body.password,
+        { mustChangePassword: false, closeSessions: 'all' },
+        now,
+      );
+      const self = auditParty(user);
+      await recordAudit(
+        c,
+        {
+          action: 'password.link_used',
+          actor: self,
+          target: self,
+          details: { purpose: found.doc.purpose },
+        },
+        request,
+      );
+      return reply.status(204).send(null);
     },
   );
 };

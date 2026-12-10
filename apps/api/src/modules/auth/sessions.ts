@@ -59,3 +59,12 @@ export async function resolveSession(
 export function deleteSession(c: Collections, token: string) {
   return c.sessions.deleteOne({ _id: hashToken(token) });
 }
+
+/**
+ * The id a session is shown with in the user's list of sessions. Derived one way from the stored id
+ * (itself the token hash), so it can be shown and sent back without exposing anything that leads
+ * to the token, and sessions made before this existed have one too.
+ */
+export function sessionPublicId(sessionId: string): string {
+  return createHash('sha256').update(`session-public-id:${sessionId}`).digest('hex').slice(0, 32);
+}

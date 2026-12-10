@@ -8,6 +8,9 @@ const EnvSchema = z.object({
   MONGO_DB: z.string().min(1).optional(),
   // Extra origins accepted on state-changing requests (comma-separated). Usually empty.
   ALLOWED_ORIGINS: z.string().default(''),
+  // Which peers may set X-Forwarded-For: `true`, `false` or comma-separated addresses/CIDRs.
+  // Empty means the loopback and private networks (see DEFAULT_TRUSTED_PROXIES).
+  TRUST_PROXY: z.string().default(''),
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
 });
 
@@ -19,6 +22,37 @@ export interface Config {
   mongoDb: string;
   logLevel: string;
   allowedOrigins: string[];
+  trustProxy: TrustProxy;
+}
+
+/** `true` trusts every peer, `false` none, a list only those addresses or CIDR ranges. */
+export type TrustProxy = boolean | string[];
+
+/**
+ * The proxies trusted by default: loopback and private networks. In production the request goes
+ * cloudflared -> nginx -> API over a Docker network, and nginx overwrites X-Forwarded-For with the
+ * real client; a peer outside these ranges is the client itself and its header is ignored. Trusting
+ * every peer (`true`) would let anyone reaching the API write their own address and dodge the
+ * per-IP rate limits.
+ */
+export const DEFAULT_TRUSTED_PROXIES: readonly string[] = [
+  '127.0.0.0/8',
+  '::1',
+  '10.0.0.0/8',
+  '172.16.0.0/12',
+  '192.168.0.0/16',
+  'fc00::/7',
+];
+
+export function parseTrustProxy(raw: string): TrustProxy {
+  const value = raw.trim();
+  if (value === '') return [...DEFAULT_TRUSTED_PROXIES];
+  if (value === 'true') return true;
+  if (value === 'false') return false;
+  return value
+    .split(',')
+    .map((entry) => entry.trim())
+    .filter(Boolean);
 }
 
 /** Validates the environment. In production the Mongo connection has no defaults and is required. */
@@ -42,5 +76,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     allowedOrigins: parsed.ALLOWED_ORIGINS.split(',')
       .map((origin) => origin.trim())
       .filter(Boolean),
+    trustProxy: parseTrustProxy(parsed.TRUST_PROXY),
   };
 }

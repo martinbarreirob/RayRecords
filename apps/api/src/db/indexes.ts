@@ -1,6 +1,9 @@
 import { MongoServerError } from 'mongodb';
 import type { Collections } from './client';
 
+/** Audit events are kept for a year. */
+export const AUDIT_RETENTION_SECONDS = 365 * 24 * 60 * 60;
+
 /**
  * Indexes for every collection. Idempotent: runs on each start and only creates what is missing.
  * With a single user a migration system is not worth it.
@@ -114,12 +117,22 @@ export async function ensureIndexes(c: Collections): Promise<void> {
       { key: { createdAt: -1 }, name: 'created' },
     ]),
 
-    c.users.createIndexes([{ key: { username: 1 }, unique: true, name: 'username_unique' }]),
+    userIndexes(c),
 
-    c.sessions.createIndexes([
-      // TTL: Mongo removes the session once `expiresAt` has passed (up to about a minute late).
+    sessionIndexes(c),
+
+    c.passwordTokens.createIndexes([
+      // TTL: an expired link disappears by itself (the API also checks `expiresAt`, as Mongo lags).
       { key: { expiresAt: 1 }, expireAfterSeconds: 0, name: 'expires_ttl' },
-      { key: { userId: 1 }, name: 'user' }, // revoke all sessions of a user
+      { key: { userId: 1 }, name: 'user' }, // a new link voids the earlier ones of the user
+    ]),
+
+    c.auditEvents.createIndexes([
+      // TTL: an event disappears a year after `at`.
+      { key: { at: -1 }, expireAfterSeconds: AUDIT_RETENTION_SECONDS, name: 'at_ttl' },
+      // The activity of one user, newest first: pages go by `_id`, which grows with time.
+      { key: { targetId: 1, _id: -1 }, name: 'target_id' },
+      { key: { actorId: 1, _id: -1 }, name: 'actor_id' },
     ]),
 
     c.credentials.createIndexes([
@@ -160,3 +173,74 @@ async function ticketIndexes(c: Collections): Promise<void> {
 
 /** The unique index on the ticket number alone, from before rectifying invoices had a series. */
 export const LEGACY_TICKET_NUMBER_INDEX = 'number_unique';
+
+/** Case-insensitive comparison of usernames: `Ana` and `ana` are the same login. */
+export const USERNAME_COLLATION = { locale: 'en', strength: 2 } as const;
+
+/**
+ * The users' indexes. Usernames are unique ignoring case (collation index), so an older account
+ * kept as typed (`Legado`) blocks a lowercase twin and one login never matches two accounts.
+ * Databases made before that have a plain unique index, dropped once the new one exists. A database
+ * holding two usernames that differ only in case cannot build it: the startup fails and says so,
+ * and one of them has to be renamed first.
+ */
+async function userIndexes(c: Collections): Promise<void> {
+  await c.users.createIndexes([
+    {
+      key: { username: 1 },
+      unique: true,
+      collation: USERNAME_COLLATION,
+      name: 'username_ci_unique',
+    },
+    // Partial: most accounts have no email, and the first one has no data prefix (its data are
+    // the unprefixed collections), so only the values that exist must be unique.
+    {
+      key: { email: 1 },
+      unique: true,
+      partialFilterExpression: { email: { $type: 'string' } },
+      name: 'email_unique',
+    },
+    {
+      key: { dataPrefix: 1 },
+      unique: true,
+      partialFilterExpression: { dataPrefix: { $type: 'string' } },
+      name: 'dataPrefix_unique',
+    },
+    // The admin's notice of pending «forgot password» requests reads only the accounts that asked.
+    {
+      key: { passwordResetRequestedAt: -1 },
+      partialFilterExpression: { passwordResetRequestedAt: { $exists: true } },
+      name: 'passwordResetRequested',
+    },
+    // The «there must be an active admin» checks count the admins, a handful among the users.
+    { key: { role: 1 }, partialFilterExpression: { role: 'admin' }, name: 'admins' },
+  ]);
+  if (await c.users.indexExists(LEGACY_USERNAME_INDEX)) {
+    await c.users.dropIndex(LEGACY_USERNAME_INDEX).catch((error: unknown) => {
+      if (!(error instanceof MongoServerError && error.codeName === 'IndexNotFound')) throw error;
+    });
+  }
+}
+
+/**
+ * The sessions' indexes. `userId` with `expiresAt` serves both closing every session of a user and
+ * counting the active ones; it replaces an index on `userId` alone, dropped once it exists.
+ */
+async function sessionIndexes(c: Collections): Promise<void> {
+  await c.sessions.createIndexes([
+    // TTL: Mongo removes the session once `expiresAt` has passed (up to about a minute late).
+    { key: { expiresAt: 1 }, expireAfterSeconds: 0, name: 'expires_ttl' },
+    { key: { userId: 1, expiresAt: 1 }, name: 'user_expires' },
+  ]);
+  if (await c.sessions.indexExists(LEGACY_SESSION_USER_INDEX)) {
+    await c.sessions.dropIndex(LEGACY_SESSION_USER_INDEX).catch((error: unknown) => {
+      if (!(error instanceof MongoServerError && error.codeName === 'IndexNotFound')) throw error;
+    });
+  }
+}
+
+/** The index on the sessions' `userId` alone, replaced by `user_expires`. */
+export const LEGACY_SESSION_USER_INDEX = 'user';
+
+/** The case-sensitive unique index on the username, from before usernames ignored case. */
+export const LEGACY_USERNAME_INDEX = 'username_unique';

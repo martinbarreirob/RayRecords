@@ -4,6 +4,7 @@ import { syncCatalog } from '../modules/expenses/catalog-sync';
 import { ensureIndexes } from './indexes';
 import type {
   AccountDoc,
+  AuditEventDoc,
   CashCloseDoc,
   CashMovementDoc,
   CategoryDoc,
@@ -17,6 +18,7 @@ import type {
   ManufacturerDoc,
   NoteCardDoc,
   NoteGroupDoc,
+  PasswordTokenDoc,
   ProductDoc,
   PurchaseDoc,
   VoucherDoc,
@@ -55,6 +57,8 @@ export function getCollections(db: Db, prefix = '') {
     users: db.collection<UserDoc>('users'),
     sessions: db.collection<SessionDoc>('sessions'),
     credentials: db.collection<CredentialDoc>('credentials'),
+    passwordTokens: db.collection<PasswordTokenDoc>('password_tokens'),
+    auditEvents: db.collection<AuditEventDoc>('audit_events'),
   };
 }
 
@@ -71,6 +75,11 @@ export interface Database {
    * the default catalog.
    */
   forUser(dataPrefix?: string): Promise<Collections>;
+  /**
+   * Forgets that a prefix was opened, after its collections were dropped: if it is ever used again
+   * it gets its indexes and catalog anew.
+   */
+  forgetUser(dataPrefix: string): void;
   close(): Promise<void>;
 }
 
@@ -112,6 +121,9 @@ export async function connectDatabase(
         opened.set(dataPrefix, ready);
       }
       return ready;
+    },
+    forgetUser: (dataPrefix) => {
+      opened.delete(dataPrefix);
     },
     close: () => client.close(),
   };

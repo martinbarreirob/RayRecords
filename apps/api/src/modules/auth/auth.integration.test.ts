@@ -186,7 +186,7 @@ describe.skipIf(!database)('authentication (integration)', () => {
   // Last on purpose: it changes the password, and the earlier tests need the original.
   it('user setup: short passwords, several users, data prefixes and a password change closing sessions', async () => {
     const c = database!.collections;
-    await expect(upsertUser(c, 'martin', 'short')).rejects.toThrow(/at least/);
+    await expect(upsertUser(c, 'martin', 'short')).rejects.toThrow(/no cumple las reglas/);
 
     // A second user is allowed; an existing username only gets a new password.
     expect(await upsertUser(c, 'other', PASSWORD)).toBe('created');
@@ -200,7 +200,7 @@ describe.skipIf(!database)('authentication (integration)', () => {
     expect(await upsertUser(c, 'third', PASSWORD, { dataPrefix: 'demo_' })).toBe('created');
     expect((await c.users.findOne({ username: 'third' }))!.dataPrefix).toBe('demo_');
 
-    await expect(upsertUser(c, 'weak', 'demo')).rejects.toThrow(/at least/);
+    await expect(upsertUser(c, 'weak', 'demo')).rejects.toThrow(/no cumple las reglas/);
     expect(await upsertUser(c, 'weak', 'demo', { allowWeakPassword: true })).toBe('created');
 
     await c.sessions.insertOne({

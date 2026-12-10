@@ -2,10 +2,11 @@ import cookie from '@fastify/cookie';
 import rateLimit from '@fastify/rate-limit';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { serializerCompiler, validatorCompiler } from 'fastify-type-provider-zod';
-import type { Config } from './config';
+import { DEFAULT_TRUSTED_PROXIES, type Config } from './config';
 import type { Collections, Database } from './db/client';
 import { scopedCollections } from './db/scope';
 import { registerErrorHandling } from './http/errors';
+import { registerRouteAccess, type ClassifiedRoute } from './modules/auth/access';
 import { authRoutes } from './modules/auth/routes';
 import { businessRoutes } from './modules/business/routes';
 import { registerAuthGuard } from './modules/auth/guard';
@@ -37,15 +38,17 @@ declare module 'fastify' {
 }
 
 export interface AppOptions {
-  config: Pick<Config, 'nodeEnv' | 'logLevel'> & { allowedOrigins?: string[] };
+  config: Pick<Config, 'nodeEnv' | 'logLevel'> &
+    Partial<Pick<Config, 'allowedOrigins' | 'trustProxy'>>;
   database: Database;
 }
 
 export async function buildApp({ config, database }: AppOptions): Promise<FastifyInstance> {
   const app = Fastify({
-    // Runs behind a reverse proxy: trust X-Forwarded-* for client IP and protocol. The API port must
-    // not be reachable directly, or clients could spoof their IP and dodge the login rate limit.
-    trustProxy: true,
+    // Runs behind a reverse proxy: X-Forwarded-* gives the client IP and protocol, but only when the
+    // peer is a trusted proxy (by default loopback and private networks). The client address is
+    // the rightmost untrusted entry, so a header written by the client cannot dodge the rate limits.
+    trustProxy: config.trustProxy ?? [...DEFAULT_TRUSTED_PROXIES],
     logger:
       config.nodeEnv === 'development'
         ? { level: config.logLevel, transport: { target: 'pino-pretty' } }
@@ -59,6 +62,8 @@ export async function buildApp({ config, database }: AppOptions): Promise<Fastif
 
   app.decorate('db', database);
   app.decorate('data', scopedCollections());
+  const routeAccess: ClassifiedRoute[] = [];
+  app.decorate('routeAccess', routeAccess);
   await app.register(cookie);
 
   // Responses are tied to the session, so they must never be cached. The other security headers
@@ -77,6 +82,8 @@ export async function buildApp({ config, database }: AppOptions): Promise<Fastif
       // Registered first so its hooks cover every route added after it. All of /api requires a
       // session except routes marked `config.public`.
       registerAuthGuard(api, { allowedOrigins: config.allowedOrigins ?? [] });
+      // Every route gets the service it belongs to from one table (see `modules/auth/access.ts`).
+      registerRouteAccess(api, routeAccess);
 
       await api.register(healthRoutes);
       await api.register(authRoutes);

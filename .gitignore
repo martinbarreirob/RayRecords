@@ -23,3 +23,6 @@ apps/web/src/app/core/theme/primeng-license.generated.ts
 .DS_Store
 Thumbs.db
 *.log
+
+# Test-run output
+.vitest/

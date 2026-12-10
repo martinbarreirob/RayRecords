@@ -1,6 +1,12 @@
 import type { Binary, ObjectId } from 'mongodb';
 import type {
   Account,
+  Address,
+  AuditAction,
+  AuditDetails,
+  PasswordTokenPurpose,
+  ServiceId,
+  UserStatus,
   CalendarEvent,
   CashClose,
   CashCloseRevision,
@@ -276,8 +282,33 @@ export interface UserDoc {
   theme?: ThemePreference;
   /** High contrast; missing means off. */
   contrast?: boolean;
-  /** Missing means `user`; only the `set-role` CLI and the seeder grant `admin`. */
+  /** Missing means `user`. Granted from the administration area, the `set-role` CLI or the seeder. */
   role?: UserRole;
+  /**
+   * The services the user may use. Missing means every one, so accounts made before services existed
+   * keep everything; an admin has every one whatever is stored (see `effectiveServices` in shared).
+   */
+  services?: string[];
+  /** Missing means `active`. A disabled account cannot sign in and has no sessions. */
+  status?: UserStatus;
+  /** Set by a temporary password from an admin: the API refuses almost everything until it changes. */
+  mustChangePassword?: boolean;
+  /** Consecutive failed logins; reset on success and when the account gets locked. */
+  failedLogins?: number;
+  /** Login refused (without checking the password) until this instant. */
+  lockedUntil?: Date;
+  /**
+   * When the user last asked for a password reset from the login. Cleared when it is resolved: a
+   * reset link or a temporary password from an admin, or a new password set by the user.
+   */
+  passwordResetRequestedAt?: Date;
+  displayName?: string;
+  /** Lowercased; unique among the users that have one (partial unique index). */
+  email?: string;
+  phone?: string;
+  address?: Address;
+  /** The admin's internal note: never returned to the user themself. */
+  notes?: string;
   /**
    * The business that heads the receipts and brands the app. The logo is kept as the PNG bytes
    * (a third smaller than its base64) and sent back as a data URL; missing until it is set.
@@ -299,6 +330,11 @@ export interface UserDoc {
   /** Arrangement of the management dashboard; missing or empty until the user arranges it. */
   dashboardLayout?: DashboardTile[];
   createdAt: Date;
+  updatedAt?: Date;
+  lastLoginAt?: Date;
+  passwordChangedAt?: Date;
+  /** The admin who created the account from the administration area. */
+  createdBy?: ObjectId;
 }
 
 /** `_id` is the sha256 of the cookie token: the raw token is never stored. */
@@ -310,6 +346,35 @@ export interface SessionDoc {
   /** TTL index: Mongo deletes the session once this date has passed. */
   expiresAt: Date;
   userAgent?: string;
+}
+
+/**
+ * One-time link to choose a password (shared, unprefixed). `_id` is the sha256 of the token in the
+ * link: the raw token is only ever shown to the admin who created it.
+ */
+export interface PasswordTokenDoc {
+  _id: string;
+  userId: ObjectId;
+  purpose: PasswordTokenPurpose;
+  /** TTL index: Mongo deletes the token once this date has passed. */
+  expiresAt: Date;
+  createdBy?: ObjectId;
+  createdAt: Date;
+  usedAt?: Date;
+}
+
+/** What happened to the accounts (shared, unprefixed, kept a year). Never holds secrets. */
+export interface AuditEventDoc {
+  _id: ObjectId;
+  at: Date;
+  actorId?: ObjectId;
+  actorUsername?: string;
+  action: AuditAction;
+  targetId?: ObjectId;
+  targetUsername?: string;
+  ip?: string;
+  userAgent?: string;
+  details?: AuditDetails;
 }
 
 /** Passkeys (WebAuthn). Collection reserved for later; not used yet. */

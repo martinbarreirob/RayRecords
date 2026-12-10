@@ -1,13 +1,17 @@
 import { loadConfig } from '../config';
 import { connectDatabase } from '../db/client';
 import { ensureIndexes } from '../db/indexes';
+import { ApiError } from '../http/errors';
 import { upsertUser } from '../modules/auth/users';
+import { takeOption } from './args';
+import { parseServices } from './services-arg';
 
 /**
- * Creates the single user or changes its password.
- *   pnpm --filter @rayrecords/api create-user <username> [--prefix <dataPrefix>]
- *   docker compose exec api node dist/cli/create-user.js <username> [--prefix <dataPrefix>]
+ * Creates a user or changes its password.
+ *   pnpm --filter @rayrecords/api create-user <username> [--prefix <dataPrefix>] [--services a,b]
+ *   docker compose exec api node dist/cli/create-user.js <username> [--prefix <dataPrefix>] [--services a,b]
  * With --prefix (like `ana_`) a new user keeps its data in its own `ana_*` collections.
+ * With --services (like `personal,management`) the user only gets those; without it, every service.
  * A new user is a plain `user`; `set-role` makes it an admin.
  * The password is read from the terminal without echo; without a terminal it comes from RR_PASSWORD.
  */
@@ -42,15 +46,11 @@ async function readPassword(): Promise<string> {
 }
 
 async function main() {
-  const usage = 'Usage: create-user <username> [--prefix <dataPrefix>]';
+  const usage = 'Usage: create-user <username> [--prefix <dataPrefix>] [--services a,b]';
   const args = process.argv.slice(2);
-  const prefixAt = args.indexOf('--prefix');
-  let dataPrefix: string | undefined;
-  if (prefixAt !== -1) {
-    dataPrefix = args[prefixAt + 1]?.trim();
-    if (!dataPrefix) throw new Error(usage);
-    args.splice(prefixAt, 2);
-  }
+  const dataPrefix = takeOption(args, '--prefix', usage);
+  const rawServices = takeOption(args, '--services', usage);
+  const services = rawServices !== undefined ? parseServices(rawServices) : undefined;
   const username = args[0]?.trim();
   if (!username) throw new Error(usage);
   const password = await readPassword();
@@ -60,6 +60,7 @@ async function main() {
     await ensureIndexes(database.collections);
     const result = await upsertUser(database.collections, username, password, {
       ...(dataPrefix !== undefined && { dataPrefix }),
+      ...(services !== undefined && { services }),
     });
     console.log(
       result === 'created'
@@ -73,5 +74,8 @@ async function main() {
 
 main().catch((error: unknown) => {
   console.error(error instanceof Error ? error.message : error);
+  // A weak password lists the rules it breaks.
+  if (error instanceof ApiError)
+    for (const detail of error.details ?? []) console.error(`- ${detail.message}`);
   process.exit(1);
 });

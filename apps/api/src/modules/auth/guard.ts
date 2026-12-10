@@ -1,8 +1,10 @@
 import type { User } from '@rayrecords/shared';
 import type { FastifyInstance, FastifyReply } from 'fastify';
+import type { UserDoc } from '../../db/documents';
 import { ApiError } from '../../http/errors';
 import { isOriginAllowed } from '../../http/origin';
 import { runWithData } from '../../db/scope';
+import { assertAccess } from './access';
 import { SESSION_COOKIE, resolveSession } from './sessions';
 import { toUser } from './users';
 
@@ -12,12 +14,30 @@ export interface SessionUser extends User {
   dataPrefix?: string;
 }
 
+/**
+ * The signed-in user's document as the guard read it, without the password hash and the heavy
+ * fields no account route needs (the business with its logo, the screen layouts).
+ */
+export type SessionUserDoc = Omit<
+  UserDoc,
+  'passwordHash' | 'business' | 'listsLayout' | 'dashboardLayout'
+>;
+
+const SESSION_USER_PROJECTION = {
+  passwordHash: 0,
+  business: 0,
+  listsLayout: 0,
+  dashboardLayout: 0,
+} as const;
+
 declare module 'fastify' {
   interface FastifyRequest {
     user: SessionUser | null;
+    /** The document `user` was built from, read at the start of this request. */
+    userDoc: SessionUserDoc | null;
   }
   interface FastifyContextConfig {
-    /** Route reachable without a session (only `health` and `login`). */
+    /** Route reachable without a session (`health`, `login` and the one-time password links). */
     public?: boolean;
   }
 }
@@ -49,6 +69,7 @@ export function registerAuthGuard(
   options: { allowedOrigins: readonly string[] },
 ): void {
   api.decorateRequest('user', null);
+  api.decorateRequest('userDoc', null);
 
   api.addHook('onRequest', async (request) => {
     if (
@@ -63,13 +84,19 @@ export function registerAuthGuard(
 
     const token = request.cookies[SESSION_COOKIE];
     const resolved = token ? await resolveSession(api.db.collections, token) : null;
-    const user = resolved
-      ? await api.db.collections.users.findOne({ _id: resolved.session.userId })
+    const user: SessionUserDoc | null = resolved
+      ? await api.db.collections.users.findOne(
+          { _id: resolved.session.userId },
+          { projection: SESSION_USER_PROJECTION },
+        )
       : null;
-    if (!resolved || !user || !token) {
+    // Disabling an account closes its sessions; checking the status too covers a session that
+    // raced with it.
+    if (!resolved || !user || !token || user.status === 'disabled') {
       throw new ApiError(401, 'unauthorized', 'Sesión no válida o caducada');
     }
 
+    request.userDoc = user;
     request.user = {
       ...toUser(user),
       sessionId: resolved.session._id,
@@ -79,6 +106,22 @@ export function registerAuthGuard(
     if (resolved.renewedUntil) {
       setSessionCookie(reply, token, resolved.renewedUntil, request.protocol === 'https');
     }
+  });
+
+  // What the user may reach. The user is loaded on every request, so a change of role, services or
+  // password state applies at once. Routes that are not found have no `access` and go on to 404.
+  api.addHook('onRequest', async (request) => {
+    const user = request.user;
+    if (!user) return;
+    const config = request.routeOptions.config;
+    if (user.mustChangePassword && !config.allowedWhilePasswordChangeRequired) {
+      throw new ApiError(
+        403,
+        'password_change_required',
+        'Tienes que cambiar la contraseña antes de seguir',
+      );
+    }
+    if (config.access !== undefined) assertAccess(user, config.access);
   });
 
   // Everything after this point works on the data of the user who made the request, and only on it:

@@ -39,8 +39,8 @@ export const calendarRoutes: FastifyPluginAsyncZod = async (app) => {
   const c = app.data;
 
   /**
-   * Items with a `dueDate` between `from` and `to` (both inclusive) from non-archived lists, plus
-   * the calendar's own events. Sorted by date and time; entries without a time come first.
+   * Items with a `dueDate` between `from` and `to` (both inclusive) from non-archived lists (only
+   * for users with the lists service), plus the calendar's own events. Sorted by date and time; entries without a time come first.
    */
   app.get(
     '/calendar',
@@ -58,6 +58,7 @@ export const calendarRoutes: FastifyPluginAsyncZod = async (app) => {
         throw new ApiError(400, 'validation_error', `El rango máximo es de ${MAX_RANGE_DAYS} días`);
       }
 
+      // Lists and the calendar are both part of the personal service: dated items always show.
       const [lists, events] = await Promise.all([
         c.lists.find({ archived: false }).toArray(),
         c.events
