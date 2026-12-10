@@ -81,9 +81,31 @@ import type {
   ReopenCashClose,
   UpdateUser,
   User,
+  AccountProfile,
+  AdminCreateUser,
+  AdminCreateUserResponse,
+  AdminResetLinkResponse,
+  AdminUpdateUser,
+  AdminUserDetail,
+  AdminUserSummary,
+  AdminUsersQuery,
+  AuditPage,
+  ChangePasswordInput,
+  PasswordResetRequestInfo,
+  PasswordTokenInfo,
+  SessionInfo,
+  SessionsClosed,
+  AdminSessionsClosed,
+  UpdateProfile,
 } from '@rayrecords/shared';
 import { map, type Observable } from 'rxjs';
-import { ApiClient, type ItemFilters, type PurchasesQuery, type TicketsQuery } from './api-client';
+import {
+  ApiClient,
+  type AuditFilters,
+  type ItemFilters,
+  type PurchasesQuery,
+  type TicketsQuery,
+} from './api-client';
 
 /** A query as URL parameters: every field that has a value, as text; empty ones are left out. */
 function toParams(query: object): HttpParams {
@@ -526,5 +548,95 @@ export class HttpApiClient extends ApiClient {
 
   override topProducts(): Observable<ProductSales[]> {
     return this.http.get<ProductSales[]>('/api/sales/top-products');
+  }
+
+  override profile(): Observable<AccountProfile> {
+    return this.http.get<AccountProfile>('/api/account');
+  }
+
+  override updateProfile(input: UpdateProfile): Observable<AccountProfile> {
+    return this.http.patch<AccountProfile>('/api/account', input);
+  }
+
+  override changePassword(input: ChangePasswordInput): Observable<void> {
+    return this.http.post<null>('/api/account/password', input).pipe(map(() => undefined));
+  }
+
+  override sessions(): Observable<SessionInfo[]> {
+    return this.http.get<SessionInfo[]>('/api/account/sessions');
+  }
+
+  override revokeSession(id: string): Observable<void> {
+    return this.http
+      .delete<null>(`/api/account/sessions/${encodeURIComponent(id)}`)
+      .pipe(map(() => undefined));
+  }
+
+  override revokeOtherSessions(): Observable<SessionsClosed> {
+    return this.http.post<SessionsClosed>('/api/account/sessions/revoke-others', {});
+  }
+
+  override passwordTokenInfo(token: string): Observable<PasswordTokenInfo> {
+    return this.http.get<PasswordTokenInfo>(
+      `/api/auth/password-token/${encodeURIComponent(token)}`,
+    );
+  }
+
+  override setPasswordWithToken(token: string, password: string): Observable<void> {
+    return this.http
+      .post<null>(`/api/auth/password-token/${encodeURIComponent(token)}`, { password })
+      .pipe(map(() => undefined));
+  }
+
+  override requestPasswordReset(username: string): Observable<void> {
+    return this.http
+      .post<null>('/api/auth/password-reset-request', { username })
+      .pipe(map(() => undefined));
+  }
+
+  override adminUsers(query: AdminUsersQuery = {}): Observable<AdminUserSummary[]> {
+    return this.http.get<AdminUserSummary[]>('/api/admin/users', { params: toParams(query) });
+  }
+
+  override adminUser(id: string): Observable<AdminUserDetail> {
+    return this.http.get<AdminUserDetail>(`/api/admin/users/${id}`);
+  }
+
+  override passwordResetRequests(): Observable<PasswordResetRequestInfo[]> {
+    return this.http.get<PasswordResetRequestInfo[]>('/api/admin/password-reset-requests');
+  }
+
+  override createUser(input: AdminCreateUser): Observable<AdminCreateUserResponse> {
+    return this.http.post<AdminCreateUserResponse>('/api/admin/users', input);
+  }
+
+  override updateUser(id: string, input: AdminUpdateUser): Observable<AdminUserDetail> {
+    return this.http.patch<AdminUserDetail>(`/api/admin/users/${id}`, input);
+  }
+
+  override deleteUser(id: string, confirmUsername: string): Observable<void> {
+    return this.http
+      .delete<null>(`/api/admin/users/${id}`, { body: { confirmUsername } })
+      .pipe(map(() => undefined));
+  }
+
+  override unlockUser(id: string): Observable<AdminUserDetail> {
+    return this.http.post<AdminUserDetail>(`/api/admin/users/${id}/unlock`, {});
+  }
+
+  override resetLink(id: string): Observable<AdminResetLinkResponse> {
+    return this.http.post<AdminResetLinkResponse>(`/api/admin/users/${id}/reset-link`, {});
+  }
+
+  override setTemporaryPassword(id: string, password: string): Observable<AdminUserDetail> {
+    return this.http.post<AdminUserDetail>(`/api/admin/users/${id}/password`, { password });
+  }
+
+  override revokeUserSessions(id: string): Observable<AdminSessionsClosed> {
+    return this.http.post<AdminSessionsClosed>(`/api/admin/users/${id}/sessions/revoke`, {});
+  }
+
+  override audit(query: AuditFilters = {}): Observable<AuditPage> {
+    return this.http.get<AuditPage>('/api/admin/audit', { params: toParams(query) });
   }
 }

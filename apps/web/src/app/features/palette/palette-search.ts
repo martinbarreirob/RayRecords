@@ -25,11 +25,13 @@ export const EMPTY_REMOTE: RemoteState = { query: '', items: [], transactions: [
 /**
  * Searches the server for what is not already loaded: cards (one request per list) and expense
  * movements. A single failure does not take down the rest: `failed` is set and what arrived is used.
+ * Without `withExpenses` (a user without that service) the movements are not asked for.
  */
 export function searchRemote(
   api: ApiClient,
   query: string,
   lists: List[],
+  withExpenses = true,
 ): Observable<RemoteState> {
   if (query.length < MIN_REMOTE_CHARS) return of({ ...EMPTY_REMOTE, query });
   const text = query.slice(0, 100);
@@ -54,9 +56,11 @@ export function searchRemote(
         ),
       )
     : of([]);
-  const transactions$ = orEmpty(
-    api.transactions({ q: text, limit: REMOTE_TRANSACTIONS }).pipe(map((page) => page.items)),
-  );
+  const transactions$: Observable<Transaction[]> = withExpenses
+    ? orEmpty(
+        api.transactions({ q: text, limit: REMOTE_TRANSACTIONS }).pipe(map((page) => page.items)),
+      )
+    : of([]);
 
   return forkJoin({ items: items$, transactions: transactions$ }).pipe(
     map(({ items, transactions }) => ({

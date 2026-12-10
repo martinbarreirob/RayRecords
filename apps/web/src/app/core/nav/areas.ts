@@ -1,21 +1,35 @@
+import type { ServiceId, User } from '@rayrecords/shared';
+
 /**
- * The app has two areas: the personal one (notes, lists, calendar, expenses) and the management one
- * (dashboard, stock, sales, tickets). The top bar shows the area and the second bar its sections.
+ * The app has three areas: the personal one (notes, lists, calendar, expenses; the personal
+ * service), the management one (dashboard, stock, sales, tickets...; the management service) and
+ * the administration (users and activity, admins only).
+ * The top bar shows the areas the user may use and the second bar the sections of the current one.
  * Pure data and functions, with no Angular and no Zod, so the shell can use them without cost.
  */
 
-export type AreaId = 'personal' | 'gestion';
+export type AreaId = 'personal' | 'gestion' | 'admin';
+
+/** What opens a section: one of the user's services, or being an admin. */
+export type SectionAccess = ServiceId | 'admin';
 
 export interface Section {
   readonly label: string;
   readonly url: string;
 }
 
+/** The parts of a user the navigation looks at. */
+export type NavUser = Pick<User, 'role' | 'services'>;
+
 export interface Area {
   readonly id: AreaId;
   readonly label: string;
+  /** Shorter tab text for a phone, where the areas must fit next to the search and the avatar. */
+  readonly shortLabel?: string;
   /** Where the area tab goes the first time (afterwards, to the last section visited there). */
   readonly home: string;
+  /** What opens the area and every address under it. */
+  readonly access: SectionAccess;
   readonly sections: readonly Section[];
 }
 
@@ -24,6 +38,7 @@ export const AREAS: readonly Area[] = [
     id: 'personal',
     label: 'Personal',
     home: '/notas',
+    access: 'personal',
     sections: [
       { label: 'Notas', url: '/notas' },
       { label: 'Listas', url: '/listas' },
@@ -35,6 +50,7 @@ export const AREAS: readonly Area[] = [
     id: 'gestion',
     label: 'Gestión',
     home: '/gestion/dashboard',
+    access: 'management',
     sections: [
       { label: 'Dashboard', url: '/gestion/dashboard' },
       { label: 'Stock', url: '/gestion/stock' },
@@ -45,12 +61,75 @@ export const AREAS: readonly Area[] = [
       { label: 'Proveedores', url: '/gestion/proveedores' },
     ],
   },
+  {
+    id: 'admin',
+    label: 'Administración',
+    shortLabel: 'Admin',
+    home: '/admin/usuarios',
+    access: 'admin',
+    sections: [
+      { label: 'Usuarios', url: '/admin/usuarios' },
+      { label: 'Actividad', url: '/admin/actividad' },
+    ],
+  },
 ];
 
-/** Area an address belongs to: everything under `/gestion` is management, the rest is personal. */
+/** The first segment of an address's path: `gestion` for `/gestion/caja?x=1`. */
+function firstSegment(url: string): string {
+  return url.split(/[?#]/)[0]?.split('/')[1] ?? '';
+}
+
+/** The area whose sections live under the first segment of `url`, if any. */
+function areaAt(url: string): Area | undefined {
+  const first = firstSegment(url);
+  return AREAS.find((area) => area.sections.some((section) => firstSegment(section.url) === first));
+}
+
+/**
+ * Area an address belongs to: everything under `/gestion` is management, under `/admin` the
+ * administration, and the rest personal (the own account included).
+ */
 export function areaOf(url: string): AreaId {
-  const first = url.split(/[?#]/)[0]?.split('/')[1] ?? '';
-  return first === 'gestion' ? 'gestion' : 'personal';
+  return areaAt(url)?.id ?? 'personal';
+}
+
+/** Whether `user` may open what `access` asks for. */
+export function hasAccess(user: NavUser, access: SectionAccess): boolean {
+  return access === 'admin' ? user.role === 'admin' : user.services.includes(access);
+}
+
+/**
+ * The areas `user` sees: admins see everything; a user only the areas of their services and never
+ * the administration.
+ */
+export function visibleAreas(user: NavUser | null): Area[] {
+  if (!user) return [];
+  return AREAS.filter((area) => hasAccess(user, area.access));
+}
+
+/** Where the own account lives: reachable by everyone, and the landing for a user with no service. */
+export const ACCOUNT_URL = '/cuenta';
+
+/** The first section `user` may open, in bar order; `/cuenta` when there is none. */
+export function firstAllowedUrl(user: NavUser | null): string {
+  return visibleAreas(user)[0]?.home ?? ACCOUNT_URL;
+}
+
+/**
+ * What opens the address: the access of the area it lies in, or `null` for free addresses (the
+ * root, the own account, the reset page).
+ */
+export function accessOf(url: string): SectionAccess | null {
+  return areaAt(url)?.access ?? null;
+}
+
+/**
+ * Whether `user` may be at `url`. Addresses outside the sections (the root, the own account, the
+ * reset page) are open to everyone; `/gestion/...` needs management and `/admin/...` an admin.
+ */
+export function canVisit(user: NavUser, url: string): boolean {
+  const access = accessOf(url);
+  return access === null || hasAccess(user, access);
 }
 
 /** Section an address is inside of (`/listas/compras` is `Listas`), if any. */

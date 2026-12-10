@@ -1,5 +1,7 @@
 import {
   DEFAULT_TIME_ZONE,
+  SERVICE_IDS,
+  type ServiceId,
   type Item,
   type List,
   type NoteCard,
@@ -8,7 +10,7 @@ import {
   type Transaction,
 } from '@rayrecords/shared';
 import { formatCents } from '../format';
-import { MANAGEMENT_SECTIONS } from '../nav/areas';
+import { MANAGEMENT_SECTIONS, canVisit, type NavUser } from '../nav/areas';
 import { GO_TARGETS, shortcutLabel, type GoKey } from './go-shortcuts';
 
 /**
@@ -20,17 +22,32 @@ import { GO_TARGETS, shortcutLabel, type GoKey } from './go-shortcuts';
 export type PaletteKind =
   'list' | 'item' | 'note' | 'expense' | 'product' | 'ticket' | 'command' | 'capture';
 
-/** Type filter chips (Tab and Shift+Tab cycle through them). */
+/** Type filter chips (Tab and Shift+Tab cycle through the ones the user sees). */
 export type PaletteFilter = 'all' | 'lists' | 'notes' | 'expenses' | 'management' | 'commands';
 
-export const PALETTE_FILTERS: readonly { id: PaletteFilter; label: string }[] = [
+export interface PaletteFilterOption {
+  id: PaletteFilter;
+  label: string;
+  /** Shown only with this service; the others are always there. */
+  needs?: ServiceId;
+}
+
+export const PALETTE_FILTERS: readonly PaletteFilterOption[] = [
   { id: 'all', label: 'Todo' },
-  { id: 'lists', label: 'Listas' },
-  { id: 'notes', label: 'Notas' },
-  { id: 'expenses', label: 'Gastos' },
-  { id: 'management', label: 'Gestión' },
+  { id: 'lists', label: 'Listas', needs: 'personal' },
+  { id: 'notes', label: 'Notas', needs: 'personal' },
+  { id: 'expenses', label: 'Gastos', needs: 'personal' },
+  { id: 'management', label: 'Gestión', needs: 'management' },
   { id: 'commands', label: 'Comandos' },
 ];
+
+/** The chips a user with `services` sees, in their fixed order. */
+export function paletteFilters(services: readonly ServiceId[]): PaletteFilterOption[] {
+  return PALETTE_FILTERS.filter((option) => !option.needs || services.includes(option.needs));
+}
+
+/** The area a result belongs to: the "Gestión" chip keeps its own. */
+export type PaletteArea = 'management';
 
 /** What a result does when chosen. Just data: the component runs it. */
 export type PaletteAction =
@@ -53,8 +70,8 @@ export interface PaletteResult {
   shortcut?: readonly string[];
   score: number;
   action: PaletteAction;
-  /** Set on the results that belong to the management area (the "Gestión" filter keeps them). */
-  area?: 'management';
+  /** Set on the results of the management area (the "Gestión" chip keeps them). */
+  area?: PaletteArea;
 }
 
 export type PaletteGroupId = 'lists' | 'cards' | 'notes' | 'products' | 'tickets' | 'commands';
@@ -196,6 +213,10 @@ export interface CommandContext {
   /** Label of the current theme ("Claro" or "Oscuro"). */
   themeLabel: string;
   username: string;
+  /** The user's services: commands of the others are not offered. Every one when missing. */
+  services?: readonly ServiceId[];
+  /** Admins also get the administration commands. */
+  admin?: boolean;
 }
 
 interface CommandDef {
@@ -204,8 +225,13 @@ interface CommandDef {
   keywords: string;
   shortcut?: readonly string[];
   action: PaletteAction;
-  area?: 'management';
+  area?: PaletteArea;
   hint?: (context: CommandContext) => string;
+  /**
+   * The address whose access the command needs, when it is not a «go» (writing a note needs the
+   * notes): offered only to who may visit it. A «go» command needs the address it opens.
+   */
+  requires?: string;
 }
 
 const COMMANDS: readonly CommandDef[] = [
@@ -216,6 +242,7 @@ const COMMANDS: readonly CommandDef[] = [
     shortcut: ['/'],
     action: { type: 'start-capture' },
     hint: () => 'p. ej. compra: leche',
+    requires: '/notas',
   },
   {
     id: 'new-note',
@@ -223,6 +250,7 @@ const COMMANDS: readonly CommandDef[] = [
     keywords: 'crear nota nueva apuntar tarjeta lienzo anadir en blanco',
     action: { type: 'new-note' },
     hint: () => 'en el lienzo de Notas',
+    requires: '/notas',
   },
   ...(Object.entries(GO_TARGETS) as [GoKey, (typeof GO_TARGETS)[GoKey]][]).map(
     ([key, target]): CommandDef => ({
@@ -249,6 +277,7 @@ const COMMANDS: readonly CommandDef[] = [
     action: { type: 'stock-search' },
     area: 'management',
     hint: () => 'gestión',
+    requires: '/gestion/stock',
   },
   {
     id: 'new-product',
@@ -257,6 +286,26 @@ const COMMANDS: readonly CommandDef[] = [
     action: { type: 'go', url: '/gestion/stock?nuevo=1' },
     area: 'management',
     hint: () => 'en el stock',
+  },
+  {
+    id: 'account',
+    label: 'Mi cuenta',
+    keywords: 'perfil cuenta contrasena seguridad sesiones datos correo telefono',
+    action: { type: 'go', url: '/cuenta' },
+  },
+  {
+    id: 'admin-users',
+    label: 'Ir a Usuarios',
+    keywords: 'administracion usuarios cuentas roles servicios permisos alta nuevo',
+    action: { type: 'go', url: '/admin/usuarios' },
+    hint: () => 'administración',
+  },
+  {
+    id: 'admin-audit',
+    label: 'Ir a Actividad',
+    keywords: 'administracion actividad registro auditoria accesos historial',
+    action: { type: 'go', url: '/admin/actividad' },
+    hint: () => 'administración',
   },
   {
     id: 'toggle-theme',
@@ -277,7 +326,13 @@ const COMMANDS: readonly CommandDef[] = [
 /** Commands matching the query; with no query, all of them in their natural order. */
 export function searchCommands(query: string, context: CommandContext): PaletteResult[] {
   const results: PaletteResult[] = [];
+  const user: NavUser = {
+    role: context.admin ? 'admin' : 'user',
+    services: [...(context.services ?? SERVICE_IDS)],
+  };
   for (const command of COMMANDS) {
+    const url = command.requires ?? (command.action.type === 'go' ? command.action.url : null);
+    if (url !== null && !canVisit(user, url)) continue;
     const score = scoreAny(query, [command.label, command.keywords]);
     if (score === 0) continue;
     results.push({
@@ -501,9 +556,12 @@ export function matchesFilter(kind: PaletteKind, filter: PaletteFilter): boolean
   return kinds === null || kinds.includes(kind);
 }
 
-/** Like `matchesFilter`, but "Gestión" also keeps the management commands (they are commands). */
+/**
+ * Like `matchesFilter`, but an area chip ("Gestión") keeps every result of its area, its commands
+ * included, and nothing else.
+ */
 function keeps(result: PaletteResult, filter: PaletteFilter): boolean {
-  if (filter === 'management') return result.area === 'management';
+  if (filter === 'management') return result.area === filter;
   return matchesFilter(result.kind, filter);
 }
 
@@ -605,8 +663,18 @@ export function moveSelection(current: number, delta: number, count: number): nu
   return (((current + delta) % count) + count) % count;
 }
 
-/** Next (or previous, with `delta` -1) filter in the chip list, in a circle. */
-export function cycleFilter(current: PaletteFilter, delta: 1 | -1): PaletteFilter {
-  const index = PALETTE_FILTERS.findIndex((filter) => filter.id === current);
-  return PALETTE_FILTERS[moveSelection(index, delta, PALETTE_FILTERS.length)]!.id;
+/**
+ * Next (or previous, with `delta` -1) filter in the chips shown (`options`, every one by default), in
+ * a circle. A current filter that is not shown starts from "Todo".
+ */
+export function cycleFilter(
+  current: PaletteFilter,
+  delta: 1 | -1,
+  options: readonly PaletteFilterOption[] = PALETTE_FILTERS,
+): PaletteFilter {
+  const index = Math.max(
+    0,
+    options.findIndex((filter) => filter.id === current),
+  );
+  return options[moveSelection(index, delta, options.length)]?.id ?? 'all';
 }

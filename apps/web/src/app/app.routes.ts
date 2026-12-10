@@ -1,9 +1,12 @@
 import type { Routes } from '@angular/router';
-import { authGuard } from './core/auth/auth.guard';
+import { authChildGuard, authGuard, homeGuard } from './core/auth/auth.guard';
 
 /**
  * One lazy-loaded section per feature module: the initial bundle only holds the shell and each
- * module is downloaded on first visit. Everything except `/login` requires a session.
+ * module is downloaded on first visit. Everything except `/login` requires a session;
+ * `authChildGuard` also checks every address against the areas (`canVisit`): each section requires
+ * its service (the administration, an admin). The root goes to the first section the user may
+ * open.
  */
 export const routes: Routes = [
   {
@@ -14,8 +17,9 @@ export const routes: Routes = [
   {
     path: '',
     canActivate: [authGuard],
+    canActivateChild: [authChildGuard],
     children: [
-      { path: '', pathMatch: 'full', redirectTo: 'notas' },
+      { path: '', pathMatch: 'full', canActivate: [homeGuard], children: [] },
       {
         path: 'notas',
         title: 'Notas · RayRecords',

@@ -12,3 +12,18 @@ export function apiErrorMessage(error: unknown, fallback = 'Ha ocurrido un error
   }
   return fallback;
 }
+
+/** The `code` of an API error (`{ error: { code } }`), or `null`. */
+export function apiErrorCode(error: unknown): string | null {
+  if (!(error instanceof HttpErrorResponse)) return null;
+  const code = (error.error as { error?: { code?: unknown } } | null)?.error?.code;
+  return typeof code === 'string' ? code : null;
+}
+
+/** The field a 409 «already in use» is about: the username or the email; `null` for other errors. */
+export function takenField(error: unknown): 'username' | 'email' | null {
+  const code = apiErrorCode(error);
+  if (code === 'username_taken') return 'username';
+  if (code === 'email_taken') return 'email';
+  return null;
+}

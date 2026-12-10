@@ -3,37 +3,37 @@
  * (always loaded) uses them, while the palette itself is downloaded the first time it opens.
  */
 
-import { areaById, sectionOf } from '../nav/areas';
+import { areaById, areaOf, canVisit, sectionOf, type NavUser } from '../nav/areas';
 
 export const GO_TARGETS = {
   n: { url: '/notas', label: 'Notas', keywords: 'tablero lienzo apuntes' },
   l: { url: '/listas', label: 'Listas', keywords: 'kanban tableros' },
-  c: { url: '/calendario', label: 'Calendario', keywords: 'agenda fechas mes' },
-  g: { url: '/gastos', label: 'Gastos', keywords: 'dinero movimientos extractos categorias' },
+  c: {
+    url: '/calendario',
+    label: 'Calendario',
+    keywords: 'agenda fechas mes',
+  },
+  g: {
+    url: '/gastos',
+    label: 'Gastos',
+    keywords: 'dinero movimientos extractos categorias',
+  },
 } as const;
 
 export type GoKey = keyof typeof GO_TARGETS;
 
-/** Section order, same as the top bar. Alt+Right moves forward and Alt+Left back through this list. */
-export const SECTION_ORDER = ['/notas', '/listas', '/calendario', '/gastos'] as const;
-
 /**
- * Neighbor section of the one containing `url` (`/listas/compras` counts as `/listas`), or `null`
- * if the address is not a section (login, root) or is already at the end. It does not wrap around,
- * so the same shortcut always goes the same way.
+ * Neighbor section of the one containing `url` (`/listas/compras` counts as `/listas`) in the
+ * order of the bar, or `null` if the address is not a section (login, root, the own account) or is
+ * already at the end. It does not wrap around, so the same shortcut always goes the same way, and it
+ * never leaves the area. With a `user`, the sections they cannot open are skipped.
  */
-export function adjacentSection(url: string, direction: 1 | -1): string | null {
-  const first = url.split(/[?#]/)[0]?.split('/')[1] ?? '';
-  // Management has its own sections; the walk stays inside the area it starts in.
-  if (first === 'gestion') {
-    const management = areaById('gestion').sections.map((section) => section.url);
-    const here = sectionOf(url)?.url;
-    const at = here === undefined ? -1 : management.indexOf(here);
-    return at < 0 ? null : (management[at + direction] ?? null);
-  }
-  const index = SECTION_ORDER.findIndex((section) => section === `/${first}`);
-  if (index < 0) return null;
-  return SECTION_ORDER[index + direction] ?? null;
+export function adjacentSection(url: string, direction: 1 | -1, user?: NavUser): string | null {
+  const here = sectionOf(url)?.url;
+  if (here === undefined) return null;
+  const order = areaById(areaOf(here)).sections.map((section) => section.url);
+  const open = order.filter((section) => section === here || !user || canVisit(user, section));
+  return open[open.indexOf(here) + direction] ?? null;
 }
 
 /** How a section shortcut is shown: "⇧N". */
@@ -52,13 +52,16 @@ export interface ShortcutKeyEvent {
 
 /**
  * Destination of a "Shift + letter" shortcut, or `null` if the key press is not one. Requires Shift
- * and rejects Ctrl, Alt and Meta (Ctrl+Shift+N, for example, belongs to the browser).
+ * and rejects Ctrl, Alt and Meta (Ctrl+Shift+N, for example, belongs to the browser). With a
+ * `user`, the sections they may not open do not answer.
  */
-export function goShortcutTarget(event: ShortcutKeyEvent): string | null {
+export function goShortcutTarget(event: ShortcutKeyEvent, user?: NavUser): string | null {
   if (!event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) return null;
   if (event.key.length !== 1) return null;
   const key = event.key.toLowerCase();
-  return key in GO_TARGETS ? GO_TARGETS[key as GoKey].url : null;
+  if (!(key in GO_TARGETS)) return null;
+  const { url } = GO_TARGETS[key as GoKey];
+  return !user || canVisit(user, url) ? url : null;
 }
 
 /**

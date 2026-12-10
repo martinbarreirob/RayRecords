@@ -1,3 +1,5 @@
+import { DEFAULT_TIME_ZONE } from '@rayrecords/shared';
+
 const euros = new Intl.NumberFormat('es-ES', {
   style: 'currency',
   currency: 'EUR',
@@ -39,4 +41,34 @@ export function formatSignedCents(cents: number): string {
 /** "50 €", "0,50 €": a note or coin by its value, with the decimals only when it has them. */
 export function denominationLabel(cents: number): string {
   return cents % 100 === 0 ? `${cents / 100} €` : `${centsToField(cents)} €`;
+}
+
+const dateTime = new Intl.DateTimeFormat('es-ES', {
+  timeZone: DEFAULT_TIME_ZONE,
+  day: 'numeric',
+  month: 'short',
+  year: 'numeric',
+  hour: '2-digit',
+  minute: '2-digit',
+});
+
+const dateOnly = new Intl.DateTimeFormat('es-ES', {
+  timeZone: DEFAULT_TIME_ZONE,
+  day: 'numeric',
+  month: 'short',
+  year: 'numeric',
+});
+
+/** An instant as "9 dic 2026, 18:05" in the app's time zone; `—` when missing or unreadable. */
+export function formatDateTime(iso: string | undefined | null): string {
+  if (!iso) return '—';
+  const date = new Date(iso);
+  return Number.isNaN(date.getTime()) ? '—' : dateTime.format(date);
+}
+
+/** An instant as "9 dic 2026" in the app's time zone; `—` when missing or unreadable. */
+export function formatDate(iso: string | undefined | null): string {
+  if (!iso) return '—';
+  const date = new Date(iso);
+  return Number.isNaN(date.getTime()) ? '—' : dateOnly.format(date);
 }

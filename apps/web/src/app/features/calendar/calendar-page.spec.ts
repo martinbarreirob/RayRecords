@@ -5,6 +5,7 @@ import { Subject, of, throwError } from 'rxjs';
 import { ApiClient } from '../../core/api/api-client';
 import { RefreshBus } from '../../core/refresh';
 import { CalendarPage } from './calendar-page';
+import { signIn } from '../../core/auth/sign-in.testing';
 
 const today = todayIn(DEFAULT_TIME_ZONE);
 const entry = {
@@ -30,6 +31,7 @@ describe('CalendarPage: adding events', () => {
     TestBed.configureTestingModule({
       providers: [provideRouter([]), { provide: ApiClient, useValue: api }],
     });
+    signIn();
     const fixture = TestBed.createComponent(CalendarPage);
     fixture.detectChanges();
     await fixture.whenStable();
@@ -80,6 +82,7 @@ describe('CalendarPage: form date and editing', () => {
     TestBed.configureTestingModule({
       providers: [provideRouter([]), { provide: ApiClient, useValue: api }],
     });
+    signIn();
     const fixture = TestBed.createComponent(CalendarPage);
     fixture.detectChanges();
     return fixture;
@@ -173,6 +176,7 @@ describe('CalendarPage: loading', () => {
     TestBed.configureTestingModule({
       providers: [provideRouter([]), { provide: ApiClient, useValue: api }],
     });
+    signIn();
     const fixture = TestBed.createComponent(CalendarPage);
     fixture.detectChanges();
     return fixture;
@@ -278,6 +282,7 @@ describe('CalendarPage: loading', () => {
     TestBed.configureTestingModule({
       providers: [provideRouter([]), { provide: ApiClient, useValue: api }],
     });
+    signIn();
     const fixture = TestBed.createComponent(CalendarPage);
     await settle(fixture);
 
@@ -307,6 +312,7 @@ describe('CalendarPage: overdue events with a long title', () => {
         { provide: ApiClient, useValue: { lists: () => of([]), calendar: () => of([overdue]) } },
       ],
     });
+    signIn();
     const fixture = TestBed.createComponent(CalendarPage);
     const page = fixture.componentInstance as unknown as {
       month: { set(value: string): void };
@@ -371,6 +377,7 @@ describe('CalendarPage: editing a list item', () => {
     TestBed.configureTestingModule({
       providers: [provideRouter([]), { provide: ApiClient, useValue: api }],
     });
+    signIn();
     const fixture = TestBed.createComponent(CalendarPage);
     fixture.detectChanges();
     await fixture.whenStable();
@@ -401,6 +408,7 @@ describe('CalendarPage: view switch and month selector', () => {
         { provide: ApiClient, useValue: { lists: () => of([]), calendar: () => of([entry]) } },
       ],
     });
+    signIn();
     const fixture = TestBed.createComponent(CalendarPage);
     fixture.detectChanges();
     await fixture.whenStable();

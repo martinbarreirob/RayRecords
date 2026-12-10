@@ -1,4 +1,5 @@
 import { HttpErrorResponse, HttpRequest, HttpResponse } from '@angular/common/http';
+import { SERVICE_IDS } from '@rayrecords/shared';
 import { TestBed } from '@angular/core/testing';
 import {
   Router,
@@ -19,6 +20,8 @@ const USER = {
   theme: 'system' as const,
   contrast: false,
   role: 'user' as const,
+  services: [...SERVICE_IDS],
+  mustChangePassword: false,
 };
 
 function setup(api: Partial<ApiClient>) {

@@ -3,6 +3,7 @@ import type { List, ListsLayout, UpdateList } from '@rayrecords/shared';
 import { of } from 'rxjs';
 import { ApiClient } from '../../core/api/api-client';
 import { ListsStore } from './lists.store';
+import { signIn } from '../../core/auth/sign-in.testing';
 
 const id = (n: number) => n.toString(16).padStart(24, '0');
 
@@ -59,6 +60,7 @@ describe('ListsStore', () => {
     TestBed.configureTestingModule({
       providers: [ListsStore, { provide: ApiClient, useValue: api }],
     });
+    signIn();
     const store = TestBed.inject(ListsStore);
     store.load();
     return store;

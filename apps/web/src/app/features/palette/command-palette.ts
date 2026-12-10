@@ -1,6 +1,7 @@
 import { Component, inject } from '@angular/core';
 import { Router } from '@angular/router';
 import { canUseGlobalShortcut, goShortcutTarget } from '../../core/palette/go-shortcuts';
+import { AuthStore } from '../../core/auth/auth.store';
 import { PaletteService } from '../../core/palette/palette.service';
 import { StockSearchService } from '../../core/stock-search/stock-search.service';
 import { StockSearchDialog } from '../stock-search/stock-search-dialog';
@@ -30,6 +31,7 @@ export class CommandPalette {
   protected readonly palette = inject(PaletteService);
   protected readonly stockSearch = inject(StockSearchService);
   private readonly router = inject(Router);
+  private readonly auth = inject(AuthStore);
 
   /**
    * With Ctrl/Alt/Meta, a modal, an overlay or a focused field nothing happens: these are single-key
@@ -41,13 +43,15 @@ export class CommandPalette {
     if (event.ctrlKey || event.metaKey || event.altKey) return;
 
     // "/" (Shift+7 on the Spanish keyboard, so Shift is not checked) opens the palette already in write mode.
-    if (event.key === '/') {
+    const user = this.auth.user();
+    // Writing a note or task needs the personal service; without it "/" is just a key.
+    if (event.key === '/' && this.auth.can('personal')) {
       event.preventDefault();
       this.palette.show({ capture: true });
       return;
     }
 
-    const url = goShortcutTarget(event);
+    const url = goShortcutTarget(event, user ?? undefined);
     if (url) {
       event.preventDefault();
       void this.router.navigateByUrl(url);

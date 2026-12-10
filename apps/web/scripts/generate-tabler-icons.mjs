@@ -61,6 +61,15 @@ const UI_ICONS = [
   'upload',
   'user',
   'x',
+  // User administration and the own account.
+  'users',
+  'user-plus',
+  'key',
+  'link',
+  'refresh',
+  'shield-lock',
+  'device-desktop',
+  'history',
 ];
 
 const here = dirname(fileURLToPath(import.meta.url));

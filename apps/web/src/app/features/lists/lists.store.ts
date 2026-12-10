@@ -11,6 +11,7 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import type { Observable } from 'rxjs';
 import { EMPTY, Subject, catchError, concatMap, forkJoin, map, of, tap } from 'rxjs';
 import { ApiClient } from '../../core/api/api-client';
+import { AuthStore } from '../../core/auth/auth.store';
 import { RefreshBus } from '../../core/refresh';
 import { sortByRecent } from './lists-logic';
 
@@ -22,6 +23,14 @@ import { sortByRecent } from './lists-logic';
 export class ListsStore {
   private readonly api = inject(ApiClient);
   private readonly bus = inject(RefreshBus);
+  private readonly auth = inject(AuthStore);
+
+  /**
+   * Whether the user has the personal service (which holds the lists). Without it the API answers
+   * 403 to every lists request, so the store asks nothing and holds no lists (the calendar and the
+   * palette create it anyway).
+   */
+  readonly allowed = computed(() => this.auth.can('personal'));
 
   /** `null` while loading or if the API failed. */
   readonly lists = signal<List[] | null>(null);
@@ -70,14 +79,21 @@ export class ListsStore {
       )
       .subscribe();
     // Initial load and reload each time something changes data (e.g. a capture).
+    // A change of services (read again on focus) loads or drops the lists too.
     effect(() => {
       this.bus.version();
+      this.allowed();
       this.load();
     });
   }
 
   load(): void {
     this.failed.set(false);
+    if (!this.allowed()) {
+      this.lists.set([]);
+      this.items.set({});
+      return;
+    }
     this.api.lists().subscribe({
       next: (lists) => this.lists.set(sortByRecent(lists)),
       error: () => this.failed.set(true),
@@ -88,6 +104,7 @@ export class ListsStore {
 
   /** Fetches the arrangement of the lists screen; without it the automatic one is used. */
   loadLayout(): void {
+    if (!this.allowed()) return;
     this.api.listsLayout().subscribe({
       next: (layout) => this.layout.set(layout.tiles),
       error: () => this.layout.update((current) => current ?? []),
@@ -102,6 +119,7 @@ export class ListsStore {
 
   /** Fetches the archived lists (the lists screen's archived view). */
   loadArchived(): void {
+    if (!this.allowed()) return;
     this.api.archivedLists().subscribe({
       next: (lists) => this.archived.set(sortByRecent(lists)),
       error: () => this.failed.set(true),
@@ -114,6 +132,7 @@ export class ListsStore {
    * a refresh that touched one list costs one request, not one per list.
    */
   loadCounts(): void {
+    if (!this.allowed()) return;
     const lists = [...(this.lists() ?? []), ...(this.archived() ?? [])];
     const known = new Set(lists.map((list) => list.id));
     for (const id of this.fetched.keys()) if (!known.has(id)) this.fetched.delete(id);

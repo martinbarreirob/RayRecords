@@ -8,26 +8,41 @@
             <img class="logo" src="logo.svg" alt="" width="28" height="28" />
             <span class="brand-name">RayRecords</span>
           </a>
-          <div class="areas" role="group" aria-label="Espacio">
-            @for (area of areas; track area.id) {
-              <a
-                [routerLink]="areaTarget(area.id)"
-                [class.active]="currentArea() === area.id"
-                [attr.aria-current]="currentArea() === area.id ? 'true' : null"
-                ><span class="tab-text" [attr.data-text]="area.label">{{ area.label }}</span></a
-              >
-            }
-          </div>
+          @if (!locked()) {
+            <div class="areas" role="group" aria-label="Espacio">
+              @for (area of areas(); track area.id) {
+                <a
+                  [routerLink]="areaTarget(area.id)"
+                  [class.active]="currentArea() === area.id"
+                  [attr.aria-current]="currentArea() === area.id ? 'true' : null"
+                  [attr.aria-label]="area.shortLabel ? area.label : null"
+                  ><span
+                    class="tab-text"
+                    [class.long]="area.shortLabel"
+                    [attr.data-text]="area.label"
+                    >{{ area.label }}</span
+                  >
+                  @if (area.shortLabel; as short) {
+                    <span class="tab-text short" aria-hidden="true" [attr.data-text]="short">{{
+                      short
+                    }}</span>
+                  }
+                </a>
+              }
+            </div>
+          }
         </div>
 
         <!-- Right: the search and, at the far end, the user with their menu. -->
         <div class="end">
-          <button type="button" class="palette-trigger" (click)="palette.show()">
-            <app-icon name="search" />
-            <span class="palette-label">Buscar o ejecutar…</span>
-            <span class="kbd">Ctrl K</span>
-            <span class="sr-only">Abrir la paleta de comandos</span>
-          </button>
+          @if (!locked()) {
+            <button type="button" class="palette-trigger" (click)="palette.show()">
+              <app-icon name="search" />
+              <span class="palette-label">Buscar o ejecutar…</span>
+              <span class="kbd">Ctrl K</span>
+              <span class="sr-only">Abrir la paleta de comandos</span>
+            </button>
+          }
 
           <div class="user-menu">
             <button
@@ -36,23 +51,42 @@
               aria-haspopup="true"
               aria-controls="user-menu-list"
               [attr.aria-expanded]="menuOpen()"
-              [attr.aria-label]="'Menú de ' + user.username"
-              [title]="user.username"
+              [attr.aria-label]="'Menú de ' + shownName(user)"
+              [title]="shownName(user)"
               (click)="menuOpen.set(!menuOpen())"
             >
-              <span class="avatar" aria-hidden="true">{{ initial(user.username) }}</span>
+              <span class="avatar" aria-hidden="true">{{ initial(shownName(user)) }}</span>
             </button>
             <div class="actions" id="user-menu-list" [class.open]="menuOpen()">
               <div class="account">
-                <span class="avatar lg" aria-hidden="true">{{ initial(user.username) }}</span>
+                <span class="avatar lg" aria-hidden="true">{{ initial(shownName(user)) }}</span>
                 <span class="account-text">
-                  <span class="who">{{ user.username }}</span>
-                  <span class="app-name">RayRecords</span>
+                  <span class="who">{{ shownName(user) }}</span>
+                  <span class="app-name">{{ user.email || '@' + user.username }}</span>
                 </span>
               </div>
               @if (business().logo; as logo) {
                 <!-- The account's business logo lives here; the bar always shows the app's brand. -->
                 <img class="business-logo" [src]="logo" [alt]="business().name || 'Logo'" />
+              }
+
+              @if (!locked()) {
+                <div class="menu-section">
+                  <button type="button" class="menu-item account-link" (click)="go('/cuenta')">
+                    <app-icon name="user" />
+                    <span class="label">Mi cuenta</span>
+                  </button>
+                  @if (user.role === 'admin') {
+                    <button
+                      type="button"
+                      class="menu-item admin-link"
+                      (click)="go('/admin/usuarios')"
+                    >
+                      <app-icon name="users" />
+                      <span class="label">Administración</span>
+                    </button>
+                  }
+                </div>
               }
 
               <div class="menu-section">
@@ -84,7 +118,7 @@
               </div>
 
               <div class="menu-section">
-                @if (user.role === 'admin') {
+                @if (user.role === 'admin' && !locked()) {
                   <button type="button" class="menu-item inspect" (click)="inspect()">
                     <app-icon name="pointer" />
                     <span class="label">Seleccionar un elemento</span>
@@ -107,7 +141,7 @@
     </div>
 
     <!-- Second level: the sections of the current area. -->
-    <div class="secondary">
+    <div class="secondary" [hidden]="locked()">
       <nav class="secondary-inner" aria-label="Secciones">
         @for (section of sections(); track section.url) {
           <a [routerLink]="section.url" routerLinkActive="active"
@@ -118,14 +152,36 @@
     </div>
   </header>
 
-  <app-command-palette />
+  @if (!locked()) {
+    <app-command-palette />
+  }
 
-  @if (user.role === 'admin') {
-    <!-- Admin development tool, loaded apart so it adds nothing to what everyone downloads. -->
+  @if (user.role === 'admin' && !locked()) {
+    <!-- Admin development tool, loaded apart so it adds nothing to what everyone downloads; not during a forced password change. -->
     @defer {
       <app-element-inspector />
     }
   }
+}
+
+<!-- Notices raised outside the screens (a refused service, a saved profile); loaded with the first one. -->
+@defer (when notices.current()) {
+  <app-toast
+    [notice]="notices.current()"
+    [icon]="notices.current()?.icon ?? 'info-circle'"
+    (closed)="notices.clear()"
+  >
+    <span>{{ notices.current()?.text }}</span>
+    @if (notices.current()?.action; as action) {
+      <a
+        class="notice-action"
+        [routerLink]="action.url"
+        [queryParams]="action.queryParams"
+        (click)="notices.clear()"
+        >{{ action.label }}</a
+      >
+    }
+  </app-toast>
 }
 
 <!-- The only part that scrolls: the two header rows above stay put. -->

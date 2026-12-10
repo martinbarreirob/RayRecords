@@ -81,7 +81,7 @@
         />
       } @else {
         <div class="filters" role="group" aria-label="Filtrar por tipo">
-          @for (option of filters; track option.id) {
+          @for (option of filters(); track option.id) {
             <button
               type="button"
               class="chip"
@@ -150,11 +150,15 @@
           <span>↑↓ navegar</span>
           <span>Enter abrir</span>
           <span>Tab filtrar por tipo</span>
-          <span>/ escribir una nota o tarea</span>
-          @if (trimmedQuery()) {
-            <span>Ctrl Enter guardar</span>
+          @if (canCapture()) {
+            <span>/ escribir una nota o tarea</span>
+            @if (trimmedQuery()) {
+              <span>Ctrl Enter guardar</span>
+            }
           }
-          <span class="goto">Ir a: {{ goHint }}</span>
+          @if (goHint()) {
+            <span class="goto">Ir a: {{ goHint() }}</span>
+          }
         }
       </div>
     </div>

@@ -1,6 +1,7 @@
 import type { Item, List, NoteCard, Product, Ticket, Transaction } from '@rayrecords/shared';
 import {
   captureResult,
+  PALETTE_FILTERS,
   cycleFilter,
   expenseResults,
   flattenGroups,
@@ -12,6 +13,7 @@ import {
   moveSelection,
   noteLine,
   normalize,
+  paletteFilters,
   scoreMatch,
   searchCommands,
   searchLists,
@@ -169,6 +171,42 @@ describe('searchCommands', () => {
 
   it('a query with no matches returns nothing', () => {
     expect(searchCommands('xyzzy', context)).toEqual([]);
+  });
+
+  it('only offers what the services allow: no capture without the personal service', () => {
+    const labels = searchCommands('', { ...context, services: ['management'] }).map((r) => r.label);
+    expect(labels).toContain('Buscar en el stock');
+    expect(labels).toContain('Mi cuenta');
+    expect(labels).not.toContain('Escribir una nota o tarea');
+    expect(labels).not.toContain('Nueva tarjeta vacía');
+    expect(labels).not.toContain('Ir a Notas');
+    expect(labels).not.toContain('Ir a Calendario');
+  });
+
+  it('the personal service offers capture, the empty card and every personal section', () => {
+    const labels = searchCommands('', { ...context, services: ['personal'] }).map((r) => r.label);
+    for (const label of [
+      'Escribir una nota o tarea',
+      'Nueva tarjeta vacía',
+      'Ir a Notas',
+      'Ir a Listas',
+      'Ir a Calendario',
+      'Ir a Gastos',
+    ]) {
+      expect(labels).toContain(label);
+    }
+    expect(labels).not.toContain('Buscar en el stock');
+  });
+
+  it('the administration commands are for admins only', () => {
+    expect(searchCommands('usuarios', context).map((r) => r.label)).toEqual([]);
+    expect(searchCommands('usuarios', { ...context, admin: true }).map((r) => r.label)).toEqual([
+      'Ir a Usuarios',
+    ]);
+    expect(searchCommands('actividad', { ...context, admin: true })[0]?.action).toEqual({
+      type: 'go',
+      url: '/admin/actividad',
+    });
   });
 });
 
@@ -457,13 +495,46 @@ describe('keyboard navigation', () => {
     expect(moveSelection(0, 1, 0)).toBe(0);
   });
 
-  it('cycleFilter walks Todo, Listas, Notas, Gastos, Gestión, Comandos in both directions', () => {
+  it('cycleFilter walks Todo, Listas, Notas, Gastos, Gestión, Comandos both ways', () => {
     expect(cycleFilter('all', 1)).toBe('lists');
     expect(cycleFilter('lists', 1)).toBe('notes');
     expect(cycleFilter('expenses', 1)).toBe('management');
     expect(cycleFilter('management', 1)).toBe('commands');
     expect(cycleFilter('commands', 1)).toBe('all');
     expect(cycleFilter('all', -1)).toBe('commands');
+  });
+
+  it('cycleFilter only walks the chips shown', () => {
+    const managementOnly = paletteFilters(['management']);
+    expect(cycleFilter('all', 1, managementOnly)).toBe('management');
+    expect(cycleFilter('management', 1, managementOnly)).toBe('commands');
+    expect(cycleFilter('commands', 1, managementOnly)).toBe('all');
+    expect(cycleFilter('all', -1, managementOnly)).toBe('commands');
+    // A filter that is not shown starts from "Todo".
+    expect(cycleFilter('lists', 1, managementOnly)).toBe('management');
+  });
+});
+
+describe('paletteFilters', () => {
+  const ids = (services: Parameters<typeof paletteFilters>[0]) =>
+    paletteFilters(services).map((option) => option.id);
+
+  it('shows every chip with every service, in the fixed order', () => {
+    expect(paletteFilters(['personal', 'management'])).toEqual(PALETTE_FILTERS);
+    expect(PALETTE_FILTERS.map((option) => option.label)).toEqual([
+      'Todo',
+      'Listas',
+      'Notas',
+      'Gastos',
+      'Gestión',
+      'Comandos',
+    ]);
+  });
+
+  it('follows the services: personal chips and «Gestión» each need theirs', () => {
+    expect(ids(['personal'])).toEqual(['all', 'lists', 'notes', 'expenses', 'commands']);
+    expect(ids(['management'])).toEqual(['all', 'management', 'commands']);
+    expect(ids([])).toEqual(['all', 'commands']);
   });
 });
 

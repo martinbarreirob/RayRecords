@@ -1,12 +1,14 @@
 import { DeferBlockState, TestBed } from '@angular/core/testing';
+import { SERVICE_IDS } from '@rayrecords/shared';
 import { Router, provideRouter } from '@angular/router';
-import type { UpdateUser } from '@rayrecords/shared';
+import type { PasswordResetRequestInfo, UpdateUser } from '@rayrecords/shared';
 import { of } from 'rxjs';
 import { vi } from 'vitest';
 import { ApiClient } from './core/api/api-client';
 import { AuthStore } from './core/auth/auth.store';
 import { InspectorService } from './core/inspector/inspector.service';
-import { App } from './app';
+import { NoticeService } from './core/ui/notice.service';
+import { App, resetRequestsNotice } from './app';
 
 describe('App', () => {
   /** Saving the theme answers with the user as the server would return it. */
@@ -15,13 +17,21 @@ describe('App', () => {
       id: 'a'.repeat(24),
       username: 'martin',
       role: 'user' as const,
+      services: [...SERVICE_IDS],
+      mustChangePassword: false,
       theme: 'light' as const,
       contrast: false,
       ...input,
     }),
   );
 
+  /** The pending «forgot password» requests an admin is told about on entering. */
+  let resetRequests: PasswordResetRequestInfo[] = [];
+  const passwordResetRequests = vi.fn(() => of(resetRequests));
+
   beforeEach(async () => {
+    resetRequests = [];
+    passwordResetRequests.mockClear();
     // The theme leaves a copy in the browser: each test starts without one.
     localStorage.clear();
     document.documentElement.removeAttribute('data-contrast');
@@ -35,6 +45,7 @@ describe('App', () => {
           useValue: {
             lists: () => of([]),
             updateMe,
+            passwordResetRequests,
             business: () =>
               of({
                 logo: '',
@@ -61,6 +72,8 @@ describe('App', () => {
         theme: 'system',
         contrast: false,
         role: 'user',
+        services: ['personal', 'management'],
+        mustChangePassword: false,
       });
     const fixture = TestBed.createComponent(App);
     return fixture.whenStable().then(() => fixture.nativeElement as HTMLElement);
@@ -74,11 +87,14 @@ describe('App', () => {
     expect(links).toEqual(['Notas', 'Listas', 'Calendario', 'Gastos']);
   });
 
-  it('the first level offers the two areas and marks the personal one', async () => {
+  it('the first level offers the areas and marks the personal one', async () => {
     const el = await render(true);
     const tabs = [...el.querySelectorAll('header .areas a')];
 
-    expect(tabs.map((a) => a.textContent?.trim())).toEqual(['Personal', 'Gestión']);
+    expect(tabs.map((a) => a.querySelector('.tab-text:not(.short)')?.textContent?.trim())).toEqual([
+      'Personal',
+      'Gestión',
+    ]);
     expect(tabs[0]?.getAttribute('aria-current')).toBe('true');
     expect(tabs[1]?.getAttribute('aria-current')).toBeNull();
   });
@@ -90,6 +106,8 @@ describe('App', () => {
       theme: 'system',
       contrast: false,
       role: 'user',
+      services: ['personal', 'management'],
+      mustChangePassword: false,
     });
     const router = TestBed.inject(Router);
     router.resetConfig([{ path: '**', children: [] }]);
@@ -120,6 +138,8 @@ describe('App', () => {
       theme: 'system',
       contrast: false,
       role: 'user',
+      services: ['personal', 'management'],
+      mustChangePassword: false,
     });
     const router = TestBed.inject(Router);
     router.resetConfig([{ path: '**', children: [] }]);
@@ -181,6 +201,8 @@ describe('App', () => {
       theme: 'light',
       contrast: false,
       role: 'user',
+      services: ['personal', 'management'],
+      mustChangePassword: false,
     });
     const fixture = TestBed.createComponent(App);
     await fixture.whenStable();
@@ -217,6 +239,8 @@ describe('App', () => {
       theme: 'dark',
       contrast: true,
       role: 'user',
+      services: ['personal', 'management'],
+      mustChangePassword: false,
     });
     await render(false);
     TestBed.flushEffects();
@@ -233,6 +257,8 @@ describe('App', () => {
       theme: 'dark',
       contrast: false,
       role: 'user',
+      services: ['personal', 'management'],
+      mustChangePassword: false,
     });
     await render(false);
     TestBed.flushEffects();
@@ -273,6 +299,8 @@ describe('App', () => {
       theme: 'system',
       contrast: false,
       role: 'user',
+      services: ['personal', 'management'],
+      mustChangePassword: false,
     });
     const fixture = TestBed.createComponent(App);
     await fixture.whenStable();
@@ -318,12 +346,14 @@ describe('App', () => {
       theme: 'system',
       contrast: false,
       role: 'admin',
+      services: ['personal', 'management'],
+      mustChangePassword: false,
     });
     const fixture = TestBed.createComponent(App);
     await fixture.whenStable();
     // The tool is deferred until the browser is idle: the test asks for it right away. It is the
-    // last deferred block of the shell (the palette has its own before it).
-    const deferred = (await fixture.getDeferBlocks()).at(-1)!;
+    // deferred block before the last one (the palette has its own before it, the toast after).
+    const deferred = (await fixture.getDeferBlocks()).at(-2)!;
     await deferred.render(DeferBlockState.Complete);
     const el = fixture.nativeElement as HTMLElement;
 
@@ -338,5 +368,186 @@ describe('App', () => {
     expect(el.querySelector('.actions')!.classList.contains('open')).toBe(false);
     expect(fab()?.getAttribute('aria-pressed')).toBe('true');
     TestBed.inject(InspectorService).picking.set(false);
+  });
+
+  describe('services and roles', () => {
+    function renderAs(overrides: Record<string, unknown>) {
+      TestBed.inject(AuthStore).user.set({
+        id: 'b'.repeat(24),
+        username: 'ana',
+        theme: 'light',
+        contrast: false,
+        role: 'user',
+        services: ['personal'],
+        mustChangePassword: false,
+        ...overrides,
+      });
+      // The shell sends a user to the screen they may be on; here the router has no routes.
+      vi.spyOn(TestBed.inject(Router), 'navigateByUrl').mockResolvedValue(true);
+      const fixture = TestBed.createComponent(App);
+      return fixture.whenStable().then(() => {
+        fixture.detectChanges();
+        return fixture.nativeElement as HTMLElement;
+      });
+    }
+
+    it('a user only sees the sections of their services, and no area without any', async () => {
+      const el = await renderAs({});
+      const tabs = [...el.querySelectorAll('header .areas a')].map((a) => a.textContent?.trim());
+      expect(tabs).toEqual(['Personal']);
+      const links = [...el.querySelectorAll('header nav a')].map((a) => a.textContent?.trim());
+      expect(links).toEqual(['Notas', 'Listas', 'Calendario', 'Gastos']);
+    });
+
+    it('management is an area of its own service', async () => {
+      const el = await renderAs({ services: ['management'] });
+      const tabs = [...el.querySelectorAll('header .areas a .tab-text:not(.short)')].map((a) =>
+        a.textContent?.trim(),
+      );
+      expect(tabs).toEqual(['Gestión']);
+    });
+
+    it('an admin also gets the administration area', async () => {
+      const el = await renderAs({ role: 'admin', services: [...SERVICE_IDS] });
+      // The full label; a phone shows the short one («Admin») instead.
+      const tabs = [...el.querySelectorAll('header .areas a .tab-text:not(.short)')].map((a) =>
+        a.textContent?.trim(),
+      );
+      expect(tabs).toEqual(['Personal', 'Gestión', 'Administración']);
+    });
+
+    it('the user menu shows the name and email, «Mi cuenta» and, for admins, «Administración»', async () => {
+      const el = await renderAs({ displayName: 'Ana García', email: 'ana@ejemplo.es' });
+      expect(el.querySelector('.account .who')?.textContent).toContain('Ana García');
+      expect(el.querySelector('.account .app-name')?.textContent).toContain('ana@ejemplo.es');
+      expect(el.querySelector('.account-link')?.textContent).toContain('Mi cuenta');
+      expect(el.querySelector('.admin-link')).toBeNull();
+    });
+
+    it('for an admin the menu leads to the administration', async () => {
+      const el = await renderAs({ role: 'admin', services: [...SERVICE_IDS] });
+      expect(el.querySelector('.admin-link')?.textContent).toContain('Administración');
+      // On a phone the tab reads «Admin»; the full name stays for screen readers.
+      const tab = el.querySelector('header .areas a[aria-label="Administración"]');
+      expect(tab?.querySelector('.tab-text.short')?.textContent?.trim()).toBe('Admin');
+    });
+
+    it('a user who loses the service of the screen on view is moved, with one notice', async () => {
+      vi.spyOn(TestBed.inject(Router), 'url', 'get').mockReturnValue('/notas');
+      await renderAs({});
+      const navigate = TestBed.inject(Router).navigateByUrl;
+      expect(navigate).not.toHaveBeenCalled();
+      // An admin took personal away: the interceptor reads the user again, the shell follows.
+      TestBed.inject(AuthStore).user.update(
+        (user) => user && { ...user, services: ['management'] },
+      );
+      TestBed.tick();
+      expect(navigate).toHaveBeenCalledWith('/gestion/dashboard');
+      expect(TestBed.inject(NoticeService).current()?.text).toBe(
+        'Ya no tienes acceso a esa sección.',
+      );
+    });
+
+    it('while a password change is pending there is no navigation nor palette', async () => {
+      const el = await renderAs({ mustChangePassword: true, role: 'admin' });
+      expect(TestBed.inject(Router).navigateByUrl).toHaveBeenCalledWith('/cuenta/contrasena');
+      expect(el.querySelector('header .areas')).toBeNull();
+      expect(el.querySelector('.palette-trigger')).toBeNull();
+      expect(el.querySelector('app-command-palette')).toBeNull();
+      expect(el.querySelector('.account-link')).toBeNull();
+      expect(el.querySelector('app-element-inspector')).toBeNull();
+      // Logging out stays available.
+      expect(el.querySelector('.logout')).not.toBeNull();
+    });
+  });
+
+  describe('pending password requests', () => {
+    const ANA: PasswordResetRequestInfo = {
+      id: 'c'.repeat(24),
+      username: 'ana',
+      displayName: 'Ana Martínez',
+      requestedAt: '2026-12-10T09:00:00.000Z',
+    };
+
+    function enterAs(overrides: Record<string, unknown>) {
+      TestBed.inject(AuthStore).user.set({
+        id: 'a'.repeat(24),
+        username: 'martin',
+        theme: 'light',
+        contrast: false,
+        role: 'admin',
+        services: [...SERVICE_IDS],
+        mustChangePassword: false,
+        ...overrides,
+      });
+      vi.spyOn(TestBed.inject(Router), 'navigateByUrl').mockResolvedValue(true);
+      const fixture = TestBed.createComponent(App);
+      return fixture.whenStable().then(() => fixture);
+    }
+
+    it('one request names the person and opens their Seguridad tab', () => {
+      expect(resetRequestsNotice([ANA])).toEqual({
+        text: 'Ana Martínez ha solicitado restablecer su contraseña.',
+        action: {
+          label: 'Ver usuario',
+          url: '/admin/usuarios/' + ANA.id,
+          queryParams: { tab: 'seguridad' },
+        },
+      });
+      const { displayName: _, ...plain } = ANA;
+      expect(resetRequestsNotice([plain])?.text).toBe(
+        'ana ha solicitado restablecer su contraseña.',
+      );
+    });
+
+    it('several are counted and open the users list filtered by them', () => {
+      expect(resetRequestsNotice([ANA, { ...ANA, id: 'd'.repeat(24) }])).toEqual({
+        text: '2 usuarios han solicitado restablecer la contraseña.',
+        action: {
+          label: 'Ver usuarios',
+          url: '/admin/usuarios',
+          queryParams: { estado: 'reset-requested' },
+        },
+      });
+      expect(resetRequestsNotice([])).toBeNull();
+    });
+
+    it('an admin entering the app gets the notice with its link, once', async () => {
+      resetRequests = [ANA];
+      const fixture = await enterAs({});
+      expect(passwordResetRequests).toHaveBeenCalledTimes(1);
+      const notices = TestBed.inject(NoticeService);
+      expect(notices.current()).toMatchObject({
+        text: 'Ana Martínez ha solicitado restablecer su contraseña.',
+        icon: 'key',
+      });
+
+      await (await fixture.getDeferBlocks()).at(-1)!.render(DeferBlockState.Complete);
+      fixture.detectChanges();
+      const el = fixture.nativeElement as HTMLElement;
+      const link = el.querySelector<HTMLAnchorElement>('app-toast .notice-action')!;
+      expect(link.textContent?.trim()).toBe('Ver usuario');
+      expect(link.getAttribute('href')).toBe('/admin/usuarios/' + ANA.id + '?tab=seguridad');
+
+      // Reading the same user again (focus, an edit) does not ask again.
+      TestBed.inject(AuthStore).user.update((user) => user && { ...user, theme: 'dark' });
+      await fixture.whenStable();
+      expect(passwordResetRequests).toHaveBeenCalledTimes(1);
+    });
+
+    it('nothing pending shows nothing', async () => {
+      await enterAs({});
+      expect(passwordResetRequests).toHaveBeenCalledTimes(1);
+      expect(TestBed.inject(NoticeService).current()).toBeNull();
+    });
+
+    it('a plain user, or an admin who must change the password, is not asked', async () => {
+      resetRequests = [ANA];
+      await enterAs({ role: 'user', services: ['personal'] });
+      expect(passwordResetRequests).not.toHaveBeenCalled();
+      TestBed.inject(AuthStore).clear();
+      await enterAs({ mustChangePassword: true });
+      expect(passwordResetRequests).not.toHaveBeenCalled();
+    });
   });
 });

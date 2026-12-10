@@ -40,6 +40,7 @@ import {
   PALETTE_FILTERS,
   captureResult,
   cycleFilter,
+  paletteFilters,
   expenseResults,
   flattenGroups,
   groupResults,
@@ -56,6 +57,7 @@ import {
   type PaletteResult,
   type PaletteRow,
 } from '../../core/palette/palette-logic';
+import { canVisit, type NavUser } from '../../core/nav/areas';
 import { GO_TARGETS, shortcutLabel } from '../../core/palette/go-shortcuts';
 import { PaletteService } from '../../core/palette/palette.service';
 import { RefreshBus } from '../../core/refresh';
@@ -96,10 +98,14 @@ const NO_MANAGEMENT: ManagementData = { products: [], tickets: [] };
 /** "Buscar y ejecutar" (Ctrl+K) or "escribir una nota o tarea" (with "/"). */
 type PaletteMode = 'search' | 'capture';
 
-/** Footer help with the section shortcuts: "⇧N · ⇧L · ⇧C · ⇧G · ⇧U". */
-const GO_HINT = (Object.keys(GO_TARGETS) as (keyof typeof GO_TARGETS)[])
-  .map(shortcutLabel)
-  .join(' · ');
+/** Footer help with the section shortcuts the user may follow: "⇧N · ⇧L · ⇧C · ⇧G". */
+function goHint(user: NavUser | null): string {
+  if (!user) return '';
+  return (Object.keys(GO_TARGETS) as (keyof typeof GO_TARGETS)[])
+    .filter((key) => canVisit(user, GO_TARGETS[key].url))
+    .map(shortcutLabel)
+    .join(' · ');
+}
 
 /**
  * Body of the command palette (Ctrl+K): search lists, cards, notes and expenses, run commands and,
@@ -129,7 +135,8 @@ export class PaletteDialog {
   private readonly field = viewChild<ElementRef<HTMLInputElement>>('field');
   private readonly listEl = viewChild<ElementRef<HTMLElement>>('list');
 
-  protected readonly filters = PALETTE_FILTERS;
+  /** The chips of the services the user has (Todo and Comandos always). */
+  protected readonly filters = computed(() => paletteFilters(this.auth.user()?.services ?? []));
   protected readonly query = signal('');
   protected readonly filter = signal<PaletteFilter>('all');
   private readonly selected = signal(0);
@@ -147,7 +154,12 @@ export class PaletteDialog {
   private undoLast: Observable<unknown> | null = null;
   /** Error of an action (create note, save...); shown in the results footer or above the preview. */
   protected readonly statusError = signal('');
-  protected readonly goHint = GO_HINT;
+  protected readonly goHint = computed(() => goHint(this.auth.user()));
+
+  /** Writing a note or task needs somewhere to put it: the personal service (lists and notes). */
+  protected canCapture(): boolean {
+    return this.auth.can('personal');
+  }
 
   /** What is typed to search. In capture mode it is what will be saved, not a search: it stays empty. */
   protected readonly trimmedQuery = computed(() =>
@@ -218,10 +230,12 @@ export class PaletteDialog {
       ...searchCommands(query, {
         themeLabel: this.theme.label(),
         username: this.auth.user()?.username ?? '',
+        services: this.auth.user()?.services ?? [],
+        admin: this.auth.user()?.role === 'admin',
       }),
     );
-    // What was typed matches nothing: offer to save it as a capture.
-    if (query && results.length === 0 && !this.searching()) {
+    // What was typed matches nothing: offer to save it as a capture (only with somewhere to put it).
+    if (query && results.length === 0 && !this.searching() && this.canCapture()) {
       const parsed = parseQuickCapture(query, { aliases: this.aliases() });
       results.push(captureResult(query, describeCapture(parsed, this.captureLists() ?? lists)));
     }
@@ -251,7 +265,9 @@ export class PaletteDialog {
       const label = PALETTE_FILTERS.find((option) => option.id === this.filter())?.label;
       return `Escribe para buscar en ${label?.toLowerCase()}`;
     }
-    return `Sin resultados para «${query}». Ctrl Enter lo guarda como nota o tarea.`;
+    return this.canCapture()
+      ? `Sin resultados para «${query}». Ctrl Enter lo guarda como nota o tarea.`
+      : `Sin resultados para «${query}».`;
   });
 
   constructor() {
@@ -296,7 +312,9 @@ export class PaletteDialog {
         filter((input) => input.lists !== null),
         debounceTime(SEARCH_DEBOUNCE_MS),
         distinctUntilChanged((a, b) => a.query === b.query && a.lists === b.lists),
-        switchMap(({ query, lists }) => searchRemote(this.api, query, lists!)),
+        switchMap(({ query, lists }) =>
+          searchRemote(this.api, query, lists!, this.auth.can('personal')),
+        ),
         takeUntilDestroyed(),
       )
       .subscribe((remote) => this.remote.set(remote));
@@ -321,34 +339,47 @@ export class PaletteDialog {
     this.saving.set(false);
     this.undoLast = null;
     // Opened with "/" it enters write-a-note-or-task mode directly.
-    this.mode.set(this.palette.takeCaptureRequest() ? 'capture' : 'search');
+    const wantsCapture = this.palette.takeCaptureRequest();
+    this.mode.set(wantsCapture && this.canCapture() ? 'capture' : 'search');
     this.data.set(null);
     this.management.set(NO_MANAGEMENT);
 
     // An earlier opening's answers are dropped, not just ignored when they arrive.
+    // Only what the user may use is asked for: the rest would answer 403.
     this.loads?.unsubscribe();
     this.loads = forkJoin({
-      lists: this.api.lists().pipe(catchError(() => of([] as List[]))),
-      cards: this.api.noteBoard().pipe(
-        map((board) => board.cards),
-        catchError(() => of([] as NoteCard[])),
-      ),
+      lists: this.auth.can('personal')
+        ? this.api.lists().pipe(catchError(() => of([] as List[])))
+        : of([] as List[]),
+      cards: this.auth.can('personal')
+        ? this.api.noteBoard().pipe(
+            map((board) => board.cards),
+            catchError(() => of([] as NoteCard[])),
+          )
+        : of([] as NoteCard[]),
     }).subscribe((data) => this.data.set(data));
-    this.loads.add(
-      forkJoin({
-        products: this.api.products().pipe(catchError(() => of([] as Product[]))),
-        tickets: this.api
-          .tickets({ limit: TICKETS_LIMIT })
-          .pipe(catchError(() => of([] as Ticket[]))),
-      }).subscribe((data) => this.management.set(data)),
-    );
+    if (this.auth.can('management')) {
+      this.loads.add(
+        forkJoin({
+          products: this.api.products().pipe(catchError(() => of([] as Product[]))),
+          tickets: this.api
+            .tickets({ limit: TICKETS_LIMIT })
+            .pipe(catchError(() => of([] as Ticket[]))),
+        }).subscribe((data) => this.management.set(data)),
+      );
+    }
   }
 
   // --- Interaction ---------------------------------------------------------------------------
 
   protected onInput(value: string): void {
     // "/" as the first character triggers capture mode: it is consumed and is not part of the text.
-    if (this.mode() === 'search' && this.query() === '' && value.startsWith('/')) {
+    if (
+      this.mode() === 'search' &&
+      this.query() === '' &&
+      value.startsWith('/') &&
+      this.canCapture()
+    ) {
       this.enterCapture(value.slice(1));
       return;
     }
@@ -372,6 +403,7 @@ export class PaletteDialog {
 
   /** Enters "write a note or task", with `text` already typed (empty when coming from "/"). */
   protected enterCapture(text = ''): void {
+    if (!this.canCapture()) return;
     this.mode.set('capture');
     this.filter.set('all');
     this.selected.set(0);
@@ -451,7 +483,7 @@ export class PaletteDialog {
         break;
       case 'Tab':
         event.preventDefault();
-        this.filter.set(cycleFilter(this.filter(), event.shiftKey ? -1 : 1));
+        this.filter.set(cycleFilter(this.filter(), event.shiftKey ? -1 : 1, this.filters()));
         this.selected.set(0);
         break;
       case 'Enter': {
@@ -581,7 +613,7 @@ export class PaletteDialog {
    * the next one are the same. On error the text is kept to retry.
    */
   private save(text: string): void {
-    if (this.saving()) return;
+    if (this.saving() || !this.canCapture()) return;
     const typed = text.trim();
     const parsed = parseQuickCapture(typed, { aliases: this.aliases() });
     if (this.mode() !== 'capture') this.enterCapture(typed);

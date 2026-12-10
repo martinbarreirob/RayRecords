@@ -6,6 +6,7 @@ import { ApiClient } from '../../core/api/api-client';
 import { ListDetailPage } from './list-detail-page';
 import { ListsPage } from './lists-page';
 import { ListsSkeleton, type ListsSkeletonVariant } from './lists-skeleton';
+import { signIn } from '../../core/auth/sign-in.testing';
 
 const stamp = '2026-11-04T09:00:00.000Z';
 
@@ -104,6 +105,7 @@ describe('ListsPage: loading', () => {
     TestBed.configureTestingModule({
       providers: [provideRouter([]), { provide: ApiClient, useValue: api }],
     });
+    signIn();
     const fixture = TestBed.createComponent(ListsPage);
     fixture.detectChanges();
     return { fixture, el: fixture.nativeElement as HTMLElement };
@@ -248,6 +250,7 @@ describe('ListDetailPage: loading', () => {
     TestBed.configureTestingModule({
       providers: [provideRouter([]), { provide: ApiClient, useValue: api }],
     });
+    signIn();
     const fixture = TestBed.createComponent(ListDetailPage);
     fixture.componentRef.setInput('slug', 'peliculas');
     fixture.detectChanges();
@@ -321,6 +324,7 @@ describe('ListsPage: creating', () => {
     TestBed.configureTestingModule({
       providers: [provideRouter([]), { provide: ApiClient, useValue: api }],
     });
+    signIn();
     const fixture = TestBed.createComponent(ListsPage);
     fixture.detectChanges();
     return { fixture, el: fixture.nativeElement as HTMLElement };

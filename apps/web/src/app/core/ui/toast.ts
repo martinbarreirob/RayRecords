@@ -1,5 +1,6 @@
 import { Component, effect, input, output, signal } from '@angular/core';
 import { Icon } from './icon';
+import type { IconName } from './tabler-icons.generated';
 
 /** How long a notice stays on screen. */
 export const TOAST_MS = 10_000;
@@ -120,7 +121,7 @@ export const TOAST_MS = 10_000;
   template: `
     @if (notice()) {
       <div class="toast">
-        <app-icon name="check" class="check" />
+        <app-icon [name]="icon()" class="check" />
         <div class="body"><ng-content /></div>
         <button type="button" class="close" aria-label="Cerrar aviso" (click)="close()">
           <app-icon name="x" />
@@ -133,6 +134,8 @@ export class Toast {
   /** What the notice is about: it shows while set, and a new value starts the count again. */
   readonly notice = input<unknown>(null);
   readonly duration = input(TOAST_MS);
+  /** The icon before the text: a check by default; a refusal shows another. */
+  readonly icon = input<IconName>('check');
   /** The X was pressed (`'button'`: the page may move the focus) or the time ran out. */
   readonly closed = output<'button' | 'time'>();
 

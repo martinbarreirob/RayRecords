@@ -39,6 +39,7 @@ import { TimeField } from '../../core/ui/time-field';
 import { EventDialog } from './event-dialog';
 import { ItemDialog } from '../lists/item-dialog';
 import { ListsStore } from '../lists/lists.store';
+import { AuthStore } from '../../core/auth/auth.store';
 import {
   arrowTarget,
   buildMonthGrid,
@@ -407,12 +408,18 @@ const GRID_KEYS = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'E
               <span class="time">{{ entry.time }}</span>
               <span class="sep" aria-hidden="true">·</span>
             }
-            <a
-              class="list-link"
-              [routerLink]="['/listas', entry.kind === 'item' ? entry.listSlug : eventsSlug]"
-            >
-              {{ entry.kind === 'item' ? entry.listName : eventsName }}
-            </a>
+            @if (canOpenLists()) {
+              <a
+                class="list-link"
+                [routerLink]="['/listas', entry.kind === 'item' ? entry.listSlug : eventsSlug]"
+              >
+                {{ entry.kind === 'item' ? entry.listName : eventsName }}
+              </a>
+            } @else {
+              <span class="list-link">{{
+                entry.kind === 'item' ? entry.listName : eventsName
+              }}</span>
+            }
           </div>
         </div>
         <button
@@ -464,6 +471,12 @@ export class CalendarPage {
   private readonly injector = inject(Injector);
   private readonly confirmation = inject(ConfirmationService);
   private readonly lists = inject(ListsStore);
+  /**
+   * Without the personal service the rows name their list but do not link to it (the screen would
+   * be refused). The calendar itself is personal, so in practice it only matters if it is revoked.
+   */
+  private readonly auth = inject(AuthStore);
+  protected readonly canOpenLists = computed(() => this.auth.can('personal'));
 
   /** An event belongs to the locked «Eventos» list, like an item belongs to its own. */
   protected readonly eventsName = EVENTS_LIST_NAME;

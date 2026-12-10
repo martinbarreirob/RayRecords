@@ -140,6 +140,11 @@
   }
 }
 
+// The short text of a tab («Admin») is for a phone only.
+.areas a .tab-text.short {
+  display: none;
+}
+
 // Right: the search and, at the far end, the user button with its menu.
 .end {
   display: flex;
@@ -539,8 +544,35 @@ main {
     gap: var(--space-2);
   }
 
+  // The search and the avatar never give way: the area tabs take what is left and, if even the
+  // short labels do not fit, scroll sideways inside their own strip (never the page).
   .start {
-    gap: var(--space-3);
+    flex: 1 1 auto;
+    gap: var(--space-2);
+  }
+
+  .end {
+    flex: none;
+    gap: var(--space-1);
+  }
+
+  .brand {
+    flex: none;
+  }
+
+  .areas {
+    min-width: 0;
+    overflow-x: auto;
+    scrollbar-width: none;
+
+    // Same selector depth as the base `.areas a .tab-text` rule, so these win on order.
+    a .tab-text.long {
+      display: none;
+    }
+
+    a .tab-text.short {
+      display: inline-block;
+    }
   }
 
   .brand {
@@ -552,8 +584,9 @@ main {
   }
 
   .areas a {
+    flex: none;
     min-height: var(--touch-target);
-    padding: 0 var(--space-3);
+    padding: 0 var(--space-2);
   }
 
   .palette-trigger {
@@ -599,5 +632,20 @@ main {
       min-height: var(--touch-target);
       padding: 0 var(--space-3);
     }
+  }
+}
+
+/* The link of a notice raised outside the screens (a pending password request opens the user). */
+.notice-action {
+  flex: none;
+  border-radius: var(--radius-sm);
+  color: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+
+  &:focus-visible {
+    outline: 2px solid var(--bg);
+    outline-offset: 2px;
   }
 }

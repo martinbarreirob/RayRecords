@@ -81,6 +81,22 @@ import type {
   ReopenCashClose,
   UpdateUser,
   User,
+  AccountProfile,
+  AdminCreateUser,
+  AdminCreateUserResponse,
+  AdminResetLinkResponse,
+  AdminUpdateUser,
+  AdminUserDetail,
+  AdminUserSummary,
+  AdminUsersQuery,
+  AuditPage,
+  ChangePasswordInput,
+  PasswordResetRequestInfo,
+  PasswordTokenInfo,
+  SessionInfo,
+  SessionsClosed,
+  AdminSessionsClosed,
+  UpdateProfile,
 } from '@rayrecords/shared';
 import type { Observable } from 'rxjs';
 
@@ -107,6 +123,17 @@ export interface TicketsQuery {
   close?: number;
   /** Open (waiting for a close), closed or voided. */
   state?: TicketState;
+}
+
+/** Filters of the audit log; `before` is the `nextCursor` of the page already shown. */
+export interface AuditFilters {
+  userId?: string;
+  action?: string;
+  /** Days (YYYY-MM-DD), both included. */
+  from?: string;
+  to?: string;
+  limit?: number;
+  before?: string;
 }
 
 export interface PurchasesQuery {
@@ -331,4 +358,49 @@ export abstract class ApiClient {
   /** The arrangement of the dashboard; no tiles means the default one. */
   abstract dashboardLayout(): Observable<DashboardLayout>;
   abstract saveDashboardLayout(layout: DashboardLayout): Observable<DashboardLayout>;
+
+  // --- Own account ---------------------------------------------------------------------------
+
+  /** The signed-in user's profile: contact data, role, services and dates. */
+  abstract profile(): Observable<AccountProfile>;
+  /** Changes the contact data; `null` clears a field. 409 `email_taken` if another account has it. */
+  abstract updateProfile(input: UpdateProfile): Observable<AccountProfile>;
+  /** Changes the own password; the other sessions are closed, this one stays. */
+  abstract changePassword(input: ChangePasswordInput): Observable<void>;
+  abstract sessions(): Observable<SessionInfo[]>;
+  /** Closes another session of the user (the current one is closed by logging out). */
+  abstract revokeSession(id: string): Observable<void>;
+  abstract revokeOtherSessions(): Observable<SessionsClosed>;
+
+  // --- One-time password links (public) -------------------------------------------------------
+
+  /** Who the link is for; 404 if unknown, 410 if used or expired. */
+  abstract passwordTokenInfo(token: string): Observable<PasswordTokenInfo>;
+  /** Sets the password with the link; it does not sign in. */
+  abstract setPasswordWithToken(token: string, password: string): Observable<void>;
+  /** «¿Has olvidado la contraseña?»: asks an admin for a link. Same answer whether or not it exists. */
+  abstract requestPasswordReset(username: string): Observable<void>;
+
+  // --- Administration (admins only) ------------------------------------------------------------
+
+  abstract adminUsers(query?: AdminUsersQuery): Observable<AdminUserSummary[]>;
+  abstract adminUser(id: string): Observable<AdminUserDetail>;
+  /** The pending «forgot password» requests of active accounts, newest first. */
+  abstract passwordResetRequests(): Observable<PasswordResetRequestInfo[]>;
+  /** In invite mode the answer carries the link to send, shown only this once. */
+  abstract createUser(input: AdminCreateUser): Observable<AdminCreateUserResponse>;
+  abstract updateUser(id: string, input: AdminUpdateUser): Observable<AdminUserDetail>;
+  /** Deletes the account and its data; `confirmUsername` must repeat its username. */
+  abstract deleteUser(id: string, confirmUsername: string): Observable<void>;
+  abstract unlockUser(id: string): Observable<AdminUserDetail>;
+  /** A new reset link (earlier unused ones stop working), with the account as it is now. */
+  abstract resetLink(id: string): Observable<AdminResetLinkResponse>;
+  /**
+   * A temporary password the user must change when signing in; their sessions are closed. Answers
+   * the account as it is now.
+   */
+  abstract setTemporaryPassword(id: string, password: string): Observable<AdminUserDetail>;
+  abstract revokeUserSessions(id: string): Observable<AdminSessionsClosed>;
+  /** The audit log, newest first, one page at a time. */
+  abstract audit(query?: AuditFilters): Observable<AuditPage>;
 }

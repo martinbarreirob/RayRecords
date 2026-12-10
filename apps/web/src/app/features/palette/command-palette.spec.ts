@@ -30,6 +30,8 @@ describe('CommandPalette (shell)', () => {
       theme: 'system',
       contrast: false,
       role: 'user',
+      services: ['personal', 'management'],
+      mustChangePassword: false,
     });
     router = TestBed.inject(Router);
     vi.spyOn(router, 'navigateByUrl').mockResolvedValue(true);

@@ -166,3 +166,44 @@ describe('adjacentSection (Alt+← / Alt+→)', () => {
     expect(adjacentSection('/gestion', 1)).toBeNull();
   });
 });
+
+describe('service-aware shortcuts', () => {
+  const ana = { role: 'user' as const, services: ['personal'] as const };
+  const luis = { role: 'user' as const, services: ['management' as const] };
+  const shift = (key: string): ShortcutKeyEvent => ({
+    key,
+    shiftKey: true,
+    ctrlKey: false,
+    altKey: false,
+    metaKey: false,
+  });
+
+  it('Shift + letter only answers for the services the user has', () => {
+    const user = { ...ana, services: [...ana.services] };
+    expect(goShortcutTarget(shift('N'), user)).toBe('/notas');
+    expect(goShortcutTarget(shift('L'), user)).toBe('/listas');
+    expect(goShortcutTarget(shift('C'), user)).toBe('/calendario');
+    expect(goShortcutTarget(shift('G'), user)).toBe('/gastos');
+    for (const key of ['N', 'L', 'C', 'G']) expect(goShortcutTarget(shift(key), luis)).toBeNull();
+  });
+
+  it('Alt + arrows walk the personal sections with the personal service', () => {
+    const user = { ...ana, services: [...ana.services] };
+    expect(adjacentSection('/notas', 1, user)).toBe('/listas');
+    expect(adjacentSection('/calendario', -1, user)).toBe('/listas');
+    expect(adjacentSection('/gastos', 1, user)).toBeNull();
+  });
+
+  it('Alt + arrows skip the sections the user cannot open', () => {
+    // Somebody standing on a section they lost: there is nowhere to go in that area.
+    expect(adjacentSection('/notas', 1, luis)).toBeNull();
+    expect(adjacentSection('/gestion/dashboard', 1, luis)).toBe('/gestion/stock');
+  });
+
+  it('the administration has its own walk', () => {
+    const admin = { role: 'admin' as const, services: [] };
+    expect(adjacentSection('/admin/usuarios', 1, admin)).toBe('/admin/actividad');
+    expect(adjacentSection('/admin/actividad', 1, admin)).toBeNull();
+    expect(adjacentSection('/cuenta', 1, admin)).toBeNull();
+  });
+});
