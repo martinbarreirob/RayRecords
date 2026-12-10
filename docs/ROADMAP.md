@@ -15,6 +15,7 @@ Legend: `[x]` done and verified · `[ ]` pending · **(decision)** something to 
 | 4     | Expenses and accounts                                                           | Done                     |
 | 5     | Calendar                                                                        | Done                     |
 | 6     | Aesthetics and token system                                                     | Done (license key unset) |
+| —     | User administration: roles, services, account security                          | Done                     |
 | 7     | Production rollout and operations                                               | To do                    |
 | —     | Optional (passkeys, public demo, etc.)                                          | No date                  |
 
@@ -194,6 +195,25 @@ A second area next to the personal one, under `/gestion`: dashboard, stock, sale
 - [x] Correct the count of the last close without reopening it. «Corregir arqueo» in the detail of the last close (not while reopened) opens the count prefilled with the close's notes and coins, what stayed and its note, shows the new difference as it is typed and asks the same as closing, plus an optional reason (`POST /api/cash-closes/:id/recount`). Its tickets and totals stay; the earlier version goes to its history («Arqueo corregido el …»), the detail says «Rev. N · corregido el …», the Z prints the revision and when it was corrected, and the next float follows what stays now. A close reopened and closed again keeps its original date (`createdAt`) and records `correctedAt` instead.
 - [ ] From the market study, not built (returns and refunds are now rectifying invoices): a ledger of stock movements with a reason (counts, losses), purchase orders before the goods arrive, discounts, and barcode scanning.
 - [ ] Dragging onto the cart uses native drag and drop, which touch screens do not fire: on a phone only the button adds.
+
+## User administration
+
+Roles, services per user, account security and the administration screens. Details and decisions in [ADMIN.md](ADMIN.md).
+
+- [x] Roles `admin` / `user` and two services (`personal`, `management`) on each user; every API route classified by service (`ROUTE_ACCESS`), with a start-up check that no route is left unclassified.
+- [x] Contact data (name to show, email, phone, address) and internal notes; usernames unique case-insensitively, email unique.
+- [x] Password rules shared by the API and the live checklist of the web; temporary passwords with a forced change; one-time invitation (7 days) and reset (24 h) links, copied by the admin.
+- [x] Login lockout (5 wrong passwords, 15 min; wrong current passwords count too), per-IP limits behind a trusted proxy only (`TRUST_PROXY`), disabled accounts.
+- [x] Sessions: list and close one or all the others («Mi cuenta»), close all of a user (admin).
+- [x] Audit log (`audit_events`, a year) with the «Actividad» screen.
+- [x] Web: areas, sections, shortcuts and palette follow the services; guards per section; «Mi cuenta» (Perfil, Seguridad, Sesiones); `/restablecer`; `/admin/usuarios` with filters and the «Nuevo usuario» dialog; the user page (profile, role and services, status, security, notes, activity, deletion); `/admin/actividad`.
+- [x] Seed users `ana` (personal) and `luis` (management); `create-user --services`.
+- [x] More seed users for the administration (`carmen` to edit, `marta` disabled, `jorge` with a temporary password), and two weeks of audit history.
+- [x] **Decided** (2026-12): merge the Personal services (notes, lists, calendar, expenses) into one `personal` service, next to `management`. Nothing in production stored a list before the merge, so no migration is needed; services are chosen with one card per service (see [ADMIN.md](ADMIN.md)).
+- [ ] Email delivery of invitation and reset links (today the admin copies them). The token design does not change; it needs an SMTP or provider setting and templates.
+- [ ] Two-factor authentication or passkeys (the `credentials` collection is already there; passkeys need HTTPS).
+- [ ] Shared business accounts with staff roles: several people working on the same stock, tickets and cash (a cashier who sells but does not close the till, a manager who sees the dashboard). Needs data shared between accounts instead of one prefix per user, so it is a data-model change, not only roles.
+- [ ] Self-service «¿Has olvidado la contraseña?» (it needs email delivery first; today the login says to ask an admin).
 
 ## Phase 7 — Production rollout and operations
 

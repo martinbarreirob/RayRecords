@@ -1,0 +1,275 @@
+# User administration, roles, services and account security
+
+How accounts work: who may use what, how an admin manages users from the web, and how passwords,
+sessions and the audit log protect them. The endpoints are listed in [API.md](API.md); the
+collections and indexes in [ARCHITECTURE.md](ARCHITECTURE.md).
+
+## Model
+
+Every account is a document of `users` (shared by all users; their data lives in their own
+prefixed collections, see "Users and data isolation" in ARCHITECTURE.md).
+
+| Field                                                                     | Meaning                                                                                                     |
+| ------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `username`                                                                | Login id. Lowercase, `[a-z0-9._-]`, 3 to 64 characters, unique **case-insensitively**, immutable            |
+| `role`                                                                    | `admin` or `user` (missing means `user`)                                                                    |
+| `services`                                                                | What a `user` may use (see below). Missing means every service, so accounts older than services keep it all |
+| `status`                                                                  | `active` or `disabled` (missing means active)                                                               |
+| `mustChangePassword`                                                      | Set by a temporary password: until it is changed only the forced-change screen works                        |
+| `failedLogins`, `lockedUntil`                                             | The login lockout                                                                                           |
+| `passwordResetRequestedAt`                                                | A pending «forgot password» request from the login (see "Forgotten passwords")                              |
+| `displayName`, `email`, `phone`, `address`                                | Contact data; the user edits them in «Mi cuenta», an admin on the user page. `email` is unique when present |
+| `notes`                                                                   | The admin's internal note about the user; never shown to the user                                           |
+| `createdAt`, `createdBy`, `updatedAt`, `lastLoginAt`, `passwordChangedAt` | Dates shown in the administration                                                                           |
+
+`User` (what `/auth/login` and `/auth/me` return) carries the **effective** services, the role,
+`mustChangePassword`, `displayName` and `email`, so the web never has to work them out.
+
+## Roles
+
+- **admin**: every service, the administration area (`/admin/*` in the web and the API) and the
+  element inspector. Its stored `services` are ignored.
+- **user**: only the services granted to it. It never sees the administration.
+
+The first admin is made with the command line (`create-user` then `set-role <name> admin`); from then
+on admins manage users from the web. `set-role <name> user [--services a,b]` demotes with the same
+rule as the API: a `user` needs at least one service, so it refuses when the stored list grants none
+(an empty list, or only unknown ids) unless `--services` sets them in the same step. Without a
+stored list the user keeps every service. Both the API and the command compute the change with one
+helper (`accessChange` in `apps/api/src/modules/auth/users.ts`), which writes the list only when it
+really changes.
+
+## Services and route map
+
+| Service      | Label in the UI | Description in the UI                  | Web routes                                    | API prefixes                                                                                                                                                                |
+| ------------ | --------------- | -------------------------------------- | --------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `personal`   | Personal        | Notas, listas, calendario y gastos     | `/notas`, `/listas`, `/calendario`, `/gastos` | `notes`, `note-cards`, `note-groups`, `lists`, `items`, `calendar`, `events`, `accounts`, `transactions`, `imports`, `rules`, `categories`, `expenses`, `review`, `capture` |
+| `management` | Gestión         | Ventas, caja, stock, tickets y compras | `/gestion/*`                                  | `stock`, `tickets`, `sales`, `vouchers`, `cash`, `cash-closes`, `cash-movements`, `manufacturers`, `purchases`, `dashboard`, writes of `business`                           |
+| (admin)      | Administración  |                                        | `/admin/usuarios`, `/admin/actividad`         | `admin`                                                                                                                                                                     |
+| (everyone)   |                 |                                        | `/cuenta`, `/cuenta/contrasena`               | `health`, `auth`, `account`, reads of `business` (the shell shows the name and logo)                                                                                        |
+
+The ids, labels and descriptions live in `packages/shared/src/services.ts` (no Zod, so the web can
+import them), with the pure rules: `normalizeServices` (known ids only, canonical order, no
+repeats: how a list is stored), `effectiveServices` (an admin or a missing list means every service)
+and `servicesProblem` (a `user` needs at least one).
+
+Special cases:
+
+- `capture` needs `personal` (a capture lands in a list or a note card, both personal). A user
+  without it does not see the capture mode of the palette.
+
+New users start with `personal` (`DEFAULT_NEW_USER_SERVICES`); a `user` needs at least one service.
+
+**Enforcement.** The API is the authority. `ROUTE_ACCESS` (`apps/api/src/modules/auth/access.ts`)
+classifies every route by its first path segment; at start-up a hook refuses to boot if a route is
+not classified, so a new module cannot be left open by mistake. The auth guard answers 403
+`service_forbidden` (or `admin_only`) before the handler runs. The web only mirrors the rules for
+comfort:
+
+- `core/nav/areas.ts` is the one place that says what opens what: each area carries its
+  `access` (a service, or `admin`), and `accessOf`, `canVisit`, `visibleAreas` and
+  `firstAllowedUrl` derive from it (an address belongs to the area whose sections share its first
+  path segment; anything else, such as `/cuenta`, is open to everyone). `AuthStore.can(access)`
+  answers the same question for the signed-in user.
+- Guards: `authChildGuard` on the app's parent route checks every address with `canVisit` (nested
+  and unknown sub-pages included); an address the user may not open sends them to the first
+  allowed section with a notice. `homeGuard` on the root (first allowed section, or `/cuenta` for
+  a user with none). The four guards share one helper that makes sure the session is known.
+- The palette only offers the commands, the «Ir a» shortcuts in its footer and the searches of the
+  user's services (admins also get «Ir a Usuarios» and «Ir a Actividad»), and offers capture only
+  with `personal`: each «go» command is filtered with `canVisit` on the address it opens, the
+  others on the address they need. Shift+N/L/C/G and Alt+arrows skip the sections the user lacks.
+- `ListsStore` (shared by the lists screen, the calendar and the palette) asks for nothing without
+  the personal service. With these, navigating the app never requests an endpoint the user may not
+  use; a 403 only comes when an admin changes the user's services while they work.
+- The HTTP interceptor only updates the user: 403 `password_change_required` marks the change as
+  pending; `service_forbidden` / `admin_only` read the user again (an admin may have changed them).
+  The shell follows the user: a pending change opens `/cuenta/contrasena`, and a screen that is no
+  longer theirs goes to the first one that is with the one notice «Ya no tienes acceso a esa
+  sección.».
+- The shell reads the user again when the window regains focus (at most every 30 s) and after an
+  admin edits their own account, so a change of services, role or status shows without reloading.
+
+## Account security
+
+### Passwords
+
+Rules (`packages/shared/src/password-rules.ts`, shared by the API and the live checklist of the
+web): 12 to 256 characters, not containing the username, not one of a list of common passwords,
+and different from the current one when changing it. The API answers 400 `weak_password` with the
+broken rules as `details`. Hashing is scrypt (unchanged).
+
+Ways a password is set:
+
+| How                           | Who                 | Effect                                                                       |
+| ----------------------------- | ------------------- | ---------------------------------------------------------------------------- |
+| «Mi cuenta» › Seguridad       | the user            | Needs the current password; closes the user's other sessions, keeps this one |
+| Temporary password            | an admin            | `mustChangePassword`; closes all the user's sessions                         |
+| Invitation link (on creation) | the new user        | Valid 7 days, once                                                           |
+| Reset link (user page)        | the user, via admin | Valid 24 h, once; creating one voids the earlier unused links of the user    |
+
+### Password links
+
+`/restablecer?token=…` is public. The raw token appears only in the URL the admin copies; Mongo
+keeps its sha256 (`password_tokens`, with a TTL index). Using a link is atomic (two tabs cannot both
+use it), closes every session of the user and does **not** sign in: the user logs in afterwards
+with the new password. Unknown tokens answer 404, used or expired ones 410 with their own code, so
+the page can say which. The link's host comes from the request's `Origin` (or protocol and host).
+
+### Forgotten passwords
+
+There is no mail delivery, so the login's «¿Has olvidado la contraseña?» asks an admin instead:
+the user types their username (prefilled from the login field) and presses «Solicitar
+restablecimiento». `POST /auth/password-reset-request` is public and always answers 204, and the
+page always shows the same neutral message, so it never tells whether the username exists.
+
+- For an existing, **active** account it stores `passwordResetRequestedAt`. A repeat only refreshes
+  the date; the audit log gets `password.reset_requested` («Restablecimiento solicitado») at most
+  once an hour per user, with the account as target and no actor (anyone can type a username). A
+  disabled account stores nothing, and a request stored before disabling is hidden until it is
+  enabled again.
+- The request is **resolved** (the field is cleared) when an admin creates a reset link or sets a
+  temporary password, or when a new password is set by the user («Mi cuenta», a password link, the
+  `create-user` command on an existing name): `storePassword` (the only place that stores a
+  password, also used by `upsertUser`) clears it, and so does `createPasswordToken` for a reset link.
+- The admin sees it in three places: a «Pide contraseña» label next to the state in the users table
+  (and «Pide contraseña» in the state filter, also reachable as `/admin/usuarios?estado=reset-requested`);
+  a callout at the top of the user's Seguridad tab, «Solicitó restablecer la contraseña el …», with
+  «Crear enlace para restablecer» right there; and a notice when an admin enters the app (after the
+  login, or loading it with a session; once per sign-in). The shell asks
+  `GET /admin/password-reset-requests`, which reads only the accounts that asked: one request names
+  the person and links to their Seguridad tab, several say how many and link to the filtered list.
+- Limit: 5 requests per IP in 15 minutes.
+
+### Login lockout and rate limits
+
+- 5 wrong passwords in a row lock the account for 15 minutes (`failedLogins`, `lockedUntil`). A
+  locked account answers the same generic 401 as wrong credentials (no user enumeration) and the
+  attempt is audited. An admin can unlock it earlier.
+- A wrong **current** password in «Mi cuenta» counts too, so a stolen session cannot be used to
+  guess the password; when that locks the account every session of the user is closed (401
+  `account_locked`). A lock reached at the login does not close sessions.
+- A disabled account answers 403 `account_disabled`, but only after a correct password.
+- Per-IP limits: login 10 per 15 min, password change 10 per 15 min, password links 30 per 15 min,
+  reset requests 5 per 15 min.
+- `TRUST_PROXY`: the client IP comes from `X-Forwarded-For` only when the peer is a trusted proxy
+  (loopback and private networks by default, see DEVELOPMENT.md), so a client cannot dodge the
+  per-IP limits by writing a new header on each request.
+
+### Sessions
+
+`sessions` stores the sha256 of the cookie token. The public id of a session (what «Sesiones» and
+the API show) is the sha256 of that stored id: opaque, derived, with no extra field. A user can
+close any other session or all of them; the current one is closed by logging out. An admin can
+close all the sessions of a user; disabling a user or setting a temporary password closes them too.
+
+### Audit log
+
+`audit_events` records sign-ins (successful, failed with the reason, locks), logouts, account
+changes (fields, role, services, status), deletions, unlocks, password changes, links and reset
+requests, and closed sessions, with the actor, the target, the IP and the user agent. It never stores passwords, tokens
+or hashes; failed sign-ins of unknown usernames are stored without the typed name (people type their
+password there by mistake). Events expire after a year (TTL). The «Actividad» screen filters by user,
+action and dates and loads older pages with a cursor. The `_id` of an event carries its time, so the
+log is sorted and paged by `_id` alone (the cursor is the `_id` of the last event of a page); a
+request that records several events writes them in one `insertMany` (`recordAudits`).
+
+## Administration invariants
+
+- An admin cannot disable, demote or delete **their own** account (409 `self_action`).
+- There must always be at least one active admin (409 `last_admin`). The check runs again after the
+  write and rolls back the fields of that request if a concurrent change left no admin.
+- The **primary** account (the first one, with no data prefix) cannot be deleted: its collections
+  are the unprefixed ones and cannot be told apart from shared ones.
+- Deleting asks for the username typed again (`confirmUsername`), disables the account first and
+  then drops exactly the collections with that user's prefix.
+
+The pure rules (`isActiveAdmin`, `accountChangeProblem`) live in
+`packages/shared/src/account-rules.ts` (no Zod); the API turns a problem into the 409 and the web
+(`protectedReason`, `deleteBlockedReason` in `features/admin/users-logic.ts`) into the reason shown
+next to the button. The user
+detail carries `lastActiveAdmin` (this is an active admin and no other one exists), counted by the
+server, so the web explains disabled actions (own account, last admin, primary account) next to the
+button without loading the other admins.
+
+## The user page
+
+`/admin/usuarios/:id` (`features/admin/user-page.ts`) opens with a summary header: the initials
+avatar, the name, `@username`, the role and state badges, email · phone · last login, and the
+reset link as the key action on the right (it opens Seguridad and shows the link there). Under it,
+four tabs kept in the address as `?tab=perfil|acceso|seguridad|actividad` (no parameter is
+Perfil), so a reload, «back» and a shared link open the same tab. The tabs are a `role="tablist"`:
+the arrows move between them (wrapping), Home and End go to the ends, and only the open one is in
+the tab order.
+
+| Tab       | Content                                                                                                                                                                                                   |
+| --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Perfil    | «Datos de contacto» and «Rol y servicios», side by side from a laptop up                                                                                                                                  |
+| Acceso    | «Estado de la cuenta» (the active switch, with its confirmation; whether a password change is forced, which only a temporary password sets) and «Notas internas»                                          |
+| Seguridad | A pending password request as a callout on top; reset link, temporary password, unlock, close sessions; last login, open sessions and password date; the danger zone (delete by typing the username) last |
+| Actividad | The latest 10 events of the user (scrolling inside the card), with a link to the full «Actividad» screen filtered by them                                                                                 |
+
+Cards read as text, each field a small label over its value. The cards with data to change
+(contact, role and services, notes) have «Editar», which turns that card into fields in place with
+«Guardar» and «Cancelar»; cancelling drops what was typed, saving goes back to reading, and a
+refused save keeps the card open with the field marked. Saving one card never wipes what is being
+typed in another. Each tab is laid out for a 1366×768 laptop without page scroll; on a phone
+the cards stack and the tabs scroll sideways.
+
+**Structure.** The page keeps the header, the tabs and the loading; each tab is a component of its
+own (`user-profile-tab.ts`, `user-access-tab.ts`, `user-security-tab.ts`, `user-activity-tab.ts`)
+that receives the user and emits the user the server answers after a change. The editable cards
+are one component, `edit-card.ts`: the host gives the read view and the fields as templates
+(`<ng-template cardRead>`, `<ng-template cardEdit>`), fills the fields on `opened`, saves on `saved`
+and calls `close()` when the save went through; the card owns whether it is editing and the focus.
+Each request runs through `Pending` (`pending.ts`: busy while it runs, the API's message on
+failure). The temporary password (typed or «Generar», with its live rules) is one component,
+`temp-password-field.ts`, shared by Seguridad and «Nuevo usuario». The header's reset shortcut opens
+Seguridad with a request the tab takes once. The Actividad tab reads the latest events each time it
+opens. «Nuevo usuario» is only rendered while open, so each opening starts empty.
+
+**Choosing services.** «Rol y servicios» (in edit mode) and «Nuevo usuario» share one component,
+`features/admin/service-cards.ts`: the role as Usuario / Administrador, then one card per service
+with its icon, name and one-line description. A chosen card has a filled check mark, a 2 px accent
+border and the soft accent background. Each card is the label of a real checkbox (visually hidden),
+so Tab moves between cards, Space toggles and the focus ring is drawn on the card. For an admin
+every card shows checked and disabled, with «Un administrador tiene todos los servicios». Read mode
+shows the services as chips.
+
+## Decisions and rejected alternatives
+
+- **Two roles (admin, user) plus services, no manager/staff roles yet.** Today every installation is
+  one owner plus a few people with their own data; the useful distinction is _what_ someone may use,
+  not a hierarchy. Staff roles only make sense with shared business data (several people working on
+  the same stock and tickets), which needs a different data model (see ROADMAP.md). Adding roles
+  before that would be names without behaviour.
+- **Services as a list on the user, not per-route permissions.** Two coarse services match the
+  areas of the app and are easy to explain; a permission matrix per endpoint would be unreadable in
+  the UI and easy to get wrong.
+- **Two services instead of five (2026-12).** Notes, lists, calendar and expenses were separate
+  services, but nobody was given one without the others and the split only made the selector long;
+  they are one `personal` service now, next to `management`. Rejected: keeping the five ids and
+  grouping them only in the UI (two models to explain). No stored list needed rewriting:
+  the services were never deployed before the merge, and accounts without a list keep every
+  service.
+- **Missing `services` means all.** Existing accounts (the owner, `demo`) keep working with no
+  migration; new users always get an explicit list.
+- **Forgot-password requests go to the admin, not to an email.** Same reason as the links: there is
+  no delivery. The request is a date on the user, not a collection of its own: there is at most one
+  pending request per user and it disappears with the password change that answers it. Rejected: a
+  notification table (more to keep in sync for a handful of accounts) and showing the request to
+  the user (it would reveal that the username exists).
+- **Links instead of email.** The server has no mail delivery configured and the installations are
+  small: the admin copies the link and sends it by whatever channel they already use. The token
+  design (hashed, one use, short expiry, voided by a new one) is the same an email flow would use,
+  so adding delivery later only changes how the link travels.
+- **Temporary password as an alternative.** For someone sitting next to the admin a link is
+  overkill; the forced change keeps the admin from knowing the final password.
+- **Generic 401 for locked accounts.** Saying "locked" would confirm the username exists.
+- **Disabled reported after a correct password only.** Same reason; whoever knows the password
+  deserves to know why they cannot enter.
+- **Case-insensitive usernames via a collation index** rather than lowercasing old data in place:
+  old accounts keep their stored form and `Ana`/`ana` can no longer coexist.
+- **Session public id derived by hashing** rather than a stored random id: no migration, nothing to
+  keep in sync, and the stored hash is never exposed.
+- **No self sign-up.** Accounts are created by an admin or the command line.

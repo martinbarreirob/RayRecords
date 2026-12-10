@@ -50,7 +50,7 @@ The tunnel is an outbound connection from the server to Cloudflare, so no inboun
    docker compose exec -it api node dist/cli/create-user.js <username>
    ```
 
-HTTPS is terminated by Cloudflare. nginx forwards `X-Forwarded-Proto`, which the API needs to set `Secure` cookies.
+HTTPS is terminated by Cloudflare. nginx forwards `X-Forwarded-Proto`, which the API needs to set `Secure` cookies, and overwrites `X-Forwarded-For` with the real client address (from `CF-Connecting-IP`). The API only believes that header from peers on loopback or private networks (`TRUST_PROXY`, see [DEVELOPMENT.md](../docs/DEVELOPMENT.md#api-environment-variables)), which is where nginx is; keep the API port unpublished.
 
 ## Updating
 
