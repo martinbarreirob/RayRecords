@@ -87,6 +87,7 @@ export function publicUser(user: User): User {
     mustChangePassword,
     ...(user.displayName !== undefined && { displayName: user.displayName }),
     ...(user.email !== undefined && { email: user.email }),
+    ...(user.impersonation && { impersonation: user.impersonation }),
   };
 }
 

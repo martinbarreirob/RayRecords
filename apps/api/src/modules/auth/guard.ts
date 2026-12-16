@@ -1,10 +1,19 @@
-import type { User } from '@rayrecords/shared';
+import { SESSION_VIEW_HEADER, sessionView, type User } from '@rayrecords/shared';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import type { UserDoc } from '../../db/documents';
 import { ApiError } from '../../http/errors';
 import { isOriginAllowed } from '../../http/origin';
 import { runWithData } from '../../db/scope';
-import { assertAccess } from './access';
+import { auditParty, recordAudit } from '../audit/audit';
+import { READ_METHODS, assertAccess } from './access';
+import {
+  assertImpersonationAllows,
+  endImpersonation,
+  impersonationEnded,
+  resolveImpersonation,
+  viewedUser,
+  type ActiveImpersonation,
+} from './impersonation';
 import { SESSION_COOKIE, resolveSession } from './sessions';
 import { toUser } from './users';
 
@@ -70,6 +79,7 @@ export function registerAuthGuard(
 ): void {
   api.decorateRequest('user', null);
   api.decorateRequest('userDoc', null);
+  api.decorateRequest('impersonation', null);
 
   api.addHook('onRequest', async (request) => {
     if (
@@ -82,26 +92,68 @@ export function registerAuthGuard(
   api.addHook('onRequest', async (request, reply) => {
     if (request.routeOptions.config.public) return;
 
+    const c = api.db.collections;
     const token = request.cookies[SESSION_COOKIE];
-    const resolved = token ? await resolveSession(api.db.collections, token) : null;
-    const user: SessionUserDoc | null = resolved
-      ? await api.db.collections.users.findOne(
-          { _id: resolved.session.userId },
-          { projection: SESSION_USER_PROJECTION },
-        )
-      : null;
+    const resolved = token ? await resolveSession(c, token) : null;
+    const stored = resolved?.session.impersonation;
+    // The admin and the user they view are read together.
+    const [own, viewed] = resolved
+      ? await Promise.all([
+          c.users.findOne(
+            { _id: resolved.session.userId },
+            { projection: SESSION_USER_PROJECTION },
+          ),
+          stored
+            ? c.users.findOne({ _id: stored.userId }, { projection: SESSION_USER_PROJECTION })
+            : null,
+        ])
+      : [null, null];
     // Disabling an account closes its sessions; checking the status too covers a session that
     // raced with it.
-    if (!resolved || !user || !token || user.status === 'disabled') {
+    if (!resolved || !own || !token || own.status === 'disabled') {
       throw new ApiError(401, 'unauthorized', 'Sesión no válida o caducada');
     }
 
+    // An admin viewing the app as another user: the request runs as that user. If it no longer
+    // holds (expired, or the admin or the target changed), it ends here and the session is the
+    // admin's again; a request meant for the target is refused rather than run on the admin's data.
+    let impersonation: ActiveImpersonation | null = null;
+    if (stored) {
+      const outcome = resolveImpersonation(stored, own, viewed);
+      if (outcome.state === 'active') {
+        impersonation = { admin: own, target: outcome.target, ...stored };
+      } else {
+        if (await endImpersonation(c, resolved.session._id)) {
+          await recordAudit(
+            c,
+            {
+              action: 'impersonation.end',
+              actor: auditParty(own),
+              ...(outcome.target && { target: auditParty(outcome.target) }),
+              details: { reason: outcome.reason },
+            },
+            request,
+          );
+        }
+        if (!request.routeOptions.config.allowedWhileImpersonating) {
+          // The session is the admin's again: the page still showing the user's app sees it.
+          reply.header(SESSION_VIEW_HEADER, sessionView(toUser(own)));
+          throw impersonationEnded();
+        }
+      }
+    }
+
+    const user = impersonation ? impersonation.target : own;
     request.userDoc = user;
+    request.impersonation = impersonation;
     request.user = {
-      ...toUser(user),
+      // A pending password change is the user's to make, not the admin's: it does not lock the view.
+      ...(impersonation ? viewedUser(impersonation) : toUser(user)),
       sessionId: resolved.session._id,
       ...(user.dataPrefix !== undefined && { dataPrefix: user.dataPrefix }),
     };
+    // Whose app this answer belongs to, so a page showing another one opens again (see the header).
+    reply.header(SESSION_VIEW_HEADER, sessionView(request.user));
     // Sliding renewal: when the session was extended, the cookie must reflect it.
     if (resolved.renewedUntil) {
       setSessionCookie(reply, token, resolved.renewedUntil, request.protocol === 'https');
@@ -121,7 +173,38 @@ export function registerAuthGuard(
         'Tienes que cambiar la contraseña antes de seguir',
       );
     }
+    if (request.impersonation && !config.allowedWhileImpersonating) {
+      assertImpersonationAllows(
+        request.method,
+        request.routeOptions.url ?? request.url,
+        request.impersonation,
+      );
+    }
     if (config.access !== undefined) assertAccess(user, config.access);
+  });
+
+  // Every change made while viewing the app as another user is written to the audit log, with the
+  // admin as the actor, once it has succeeded. Before the answer leaves, so a change is never
+  // reported done without its entry.
+  api.addHook('onSend', async (request, reply, payload) => {
+    const active = request.impersonation;
+    if (!active || READ_METHODS.has(request.method) || reply.statusCode >= 400) return payload;
+    if (request.routeOptions.config.allowedWhileImpersonating) return payload;
+    await recordAudit(
+      api.db.collections,
+      {
+        // The actor is the admin (see `recordAudit`).
+        action: 'impersonation.write',
+        target: auditParty(active.target),
+        details: {
+          method: request.method,
+          route: request.routeOptions.url ?? request.url,
+          httpStatus: reply.statusCode,
+        },
+      },
+      request,
+    );
+    return payload;
   });
 
   // Everything after this point works on the data of the user who made the request, and only on it:

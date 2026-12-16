@@ -13,6 +13,7 @@ import { USERNAME_COLLATION } from '../../db/indexes';
 import { ApiError } from '../../http/errors';
 import { auditParty, recordAudit } from '../audit/audit';
 import { setSessionCookie } from './guard';
+import { endImpersonation } from './impersonation';
 import { DUMMY_HASH, verifyPassword } from './password';
 import { registerFailedPassword } from './lockout';
 import { lookUpPasswordToken, type PasswordTokenLookup } from './password-tokens';
@@ -122,14 +123,16 @@ export const authRoutes: FastifyPluginAsyncZod = async (app) => {
   app.post(
     '/auth/logout',
     {
-      config: { allowedWhilePasswordChangeRequired: true },
+      config: { allowedWhilePasswordChangeRequired: true, allowedWhileImpersonating: true },
       schema: { response: { 204: z.null() } },
     },
     async (request, reply) => {
       const token = request.cookies[SESSION_COOKIE];
       if (token) await deleteSession(c, token);
       reply.clearCookie(SESSION_COOKIE, { path: '/' });
-      const user = request.user!;
+      // While viewing the app as another user, the session that closes is the admin's.
+      const viewer = request.impersonation?.admin;
+      const user = viewer ? auditParty(viewer) : request.user!;
       await recordAudit(c, { action: 'logout', target: user }, request);
       return reply.status(204).send(null);
     },
@@ -138,10 +141,38 @@ export const authRoutes: FastifyPluginAsyncZod = async (app) => {
   app.get(
     '/auth/me',
     {
-      config: { allowedWhilePasswordChangeRequired: true },
+      config: { allowedWhilePasswordChangeRequired: true, allowedWhileImpersonating: true },
       schema: { response: { 200: UserSchema } },
     },
     async (request) => publicUser(request.user!),
+  );
+
+  /**
+   * Ends viewing the app as another user: the session is the admin's again, and the answer is the
+   * admin. Without an impersonation (it may have ended on its own) it only answers the user.
+   */
+  app.delete(
+    '/auth/impersonation',
+    {
+      config: { allowedWhileImpersonating: true },
+      schema: { response: { 200: UserSchema } },
+    },
+    async (request) => {
+      const active = request.impersonation;
+      if (!active) return publicUser(request.user!);
+      // Ended meanwhile by another request (its time ran out): that one logged the end.
+      if (!(await endImpersonation(c, request.user!.sessionId))) return toUser(active.admin);
+      await recordAudit(
+        c,
+        {
+          action: 'impersonation.end',
+          target: auditParty(active.target),
+          details: { reason: 'stopped' },
+        },
+        request,
+      );
+      return toUser(active.admin);
+    },
   );
 
   /**

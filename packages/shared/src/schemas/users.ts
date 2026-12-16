@@ -235,6 +235,10 @@ export const AdminUpdateUserSchema = ContactChangesSchema.extend({
 }).refine(notEmpty, { message: 'Nothing to change' });
 export type AdminUpdateUser = z.infer<typeof AdminUpdateUserSchema>;
 
+/** Viewing the app as a user: read-only unless `allowWrites`. */
+export const StartImpersonationSchema = z.object({ allowWrites: z.boolean().default(false) });
+export type StartImpersonation = z.input<typeof StartImpersonationSchema>;
+
 /** A new reset link, with the account as it is after creating it (its pending request resolved). */
 /** Closing a user's sessions from the administration: how many, and the account as it is now. */
 export const AdminSessionsClosedSchema = z.object({

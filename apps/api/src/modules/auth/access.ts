@@ -60,14 +60,20 @@ export const ROUTE_ACCESS: Readonly<Record<string, AccessRule>> = {
   restaurant: ['restaurant'],
 };
 
-const READ_METHODS = new Set(['GET', 'HEAD']);
+/** Methods that only read: what a read-only access (or view) lets through. */
+export const READ_METHODS = new Set(['GET', 'HEAD']);
+
+/** The first segment of a route's path under `/api` (`lists` for `/api/lists/:id`). */
+export function routeSegment(url: string): string {
+  return url.replace(/^\/api(?=\/|$)/, '').split('/')[1] ?? '';
+}
 
 /**
  * The access of a route from its method and full URL (`GET /api/lists/:id`); `undefined` when
  * unclassified.
  */
 export function classifyRoute(url: string, method: string): RouteAccess | undefined {
-  const segment = url.replace(/^\/api(?=\/|$)/, '').split('/')[1] ?? '';
+  const segment = routeSegment(url);
   if (!Object.hasOwn(ROUTE_ACCESS, segment)) return undefined;
   const rule = ROUTE_ACCESS[segment]!;
   if (typeof rule === 'object' && !Array.isArray(rule) && 'read' in rule) {

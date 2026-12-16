@@ -14,7 +14,11 @@ import {
   ObjectIdString,
   PasswordResetRequestInfoSchema,
   AdminSessionsClosedSchema,
+  IMPERSONATION_MINUTES,
+  StartImpersonationSchema,
+  UserSchema,
   accountChangeProblem,
+  impersonationProblem,
   isActiveAdmin,
   normalizeServices,
   servicesProblem,
@@ -30,6 +34,7 @@ import { dayRange, isDuplicateKey } from '../../http/mongo';
 import { rethrowEmailTaken, fieldChanges } from '../account/profile';
 import { auditParty, recordAudit, recordAudits, type AuditEntry } from '../audit/audit';
 import { hashPassword } from '../auth/password';
+import { startImpersonation, viewedUser } from '../auth/impersonation';
 import { createPasswordToken, passwordLinkUrl } from '../auth/password-tokens';
 import {
   accessChange,
@@ -42,6 +47,12 @@ import { SUMMARY_PROJECTION, accountState, toAdminDetail, toAdminSummary } from 
 import { dropUserData, newDataPrefix } from './user-data';
 
 const IdParams = z.object({ id: ObjectIdString });
+
+const IMPERSONATION_REFUSALS = {
+  self: 'Ya estás en tu propia cuenta',
+  admin: 'No se puede ver la app como otro administrador',
+  disabled: 'La cuenta está desactivada',
+} as const;
 
 /**
  * The cursor of a page of the audit log is the `_id` of its last event: ids carry their time (see
@@ -529,6 +540,45 @@ export const adminRoutes: FastifyPluginAsyncZod = async (app) => {
         ),
       ]);
       return { closed: deletedCount, user };
+    },
+  );
+
+  /**
+   * Starts viewing the app as the user: from the next request this session answers as them (their
+   * data, their services) until it is ended or `IMPERSONATION_MINUTES` pass. Read-only unless
+   * `allowWrites`. Never oneself, another admin or a disabled account. The answer is the user as
+   * the app will see them.
+   */
+  app.post(
+    '/admin/users/:id/impersonate',
+    {
+      schema: {
+        params: IdParams,
+        body: StartImpersonationSchema,
+        response: { 200: UserSchema },
+      },
+    },
+    async (request) => {
+      const doc = await loadUser(request.params.id);
+      const problem = impersonationProblem({
+        self: isSelf(request, doc),
+        target: accountState(doc),
+      });
+      if (problem) {
+        throw new ApiError(409, `cannot_impersonate_${problem}`, IMPERSONATION_REFUSALS[problem]);
+      }
+      const { allowWrites } = request.body;
+      const stored = await startImpersonation(c, request.user!.sessionId, doc._id, allowWrites);
+      await recordAudit(
+        c,
+        {
+          action: 'impersonation.start',
+          target: auditParty(doc),
+          details: { allowWrites, minutes: IMPERSONATION_MINUTES },
+        },
+        request,
+      );
+      return viewedUser({ admin: request.userDoc!, target: doc, ...stored });
     },
   );
 

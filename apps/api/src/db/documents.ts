@@ -350,6 +350,17 @@ export interface SessionDoc {
   /** TTL index: Mongo deletes the session once this date has passed. */
   expiresAt: Date;
   userAgent?: string;
+  /**
+   * An admin (the session's own user) viewing the app as `userId`: while it lasts the guard answers
+   * every request as that user. It ends by hand, at its own `expiresAt`, or when the target can no
+   * longer be viewed (disabled, made admin, deleted).
+   */
+  impersonation?: {
+    userId: ObjectId;
+    allowWrites: boolean;
+    startedAt: Date;
+    expiresAt: Date;
+  };
 }
 
 /**

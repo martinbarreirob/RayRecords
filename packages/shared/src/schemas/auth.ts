@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { SERVICE_IDS } from '../services';
-import { ObjectIdString } from './common';
+import { IsoDateTime, ObjectIdString } from './common';
 
 /**
  * Which theme the user wants. `system` (follow the device) is no longer offered, but accounts that
@@ -23,6 +23,22 @@ export const ServiceIdSchema = z.enum(SERVICE_IDS);
 export const UserStatusSchema = z.enum(['active', 'disabled']);
 export type UserStatus = z.infer<typeof UserStatusSchema>;
 
+/**
+ * An admin viewing the app as another user: the session answers as that user until it ends (by
+ * hand or at `expiresAt`). Without `allowWrites` only reading is allowed.
+ */
+export const ImpersonationSchema = z.object({
+  by: z.object({
+    id: ObjectIdString,
+    username: z.string(),
+    displayName: z.string().optional(),
+  }),
+  allowWrites: z.boolean(),
+  startedAt: IsoDateTime,
+  expiresAt: IsoDateTime,
+});
+export type Impersonation = z.infer<typeof ImpersonationSchema>;
+
 export const UserSchema = z.object({
   id: ObjectIdString,
   username: z.string(),
@@ -37,6 +53,8 @@ export const UserSchema = z.object({
   /** For the header of the user menu; missing until it is filled in. */
   displayName: z.string().optional(),
   email: z.string().optional(),
+  /** Present while an admin views the app as this user (the session is the admin's). */
+  impersonation: ImpersonationSchema.optional(),
 });
 export type User = z.infer<typeof UserSchema>;
 
@@ -63,7 +81,7 @@ export const ApiErrorSchema = z.object({
     code: z.string(),
     message: z.string(),
     details: z.array(z.object({ path: z.string(), message: z.string() })).optional(),
+    conflict: z.record(z.string(), z.unknown()).optional(),
   }),
 });
 export type ApiErrorBody = z.infer<typeof ApiErrorSchema>;
-    conflict: z.record(z.string(), z.unknown()).optional(),

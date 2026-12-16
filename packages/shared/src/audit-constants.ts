@@ -22,6 +22,9 @@ export const AUDIT_ACTIONS = [
   'password.link_used',
   'password.reset_requested',
   'session.revoke',
+  'impersonation.start',
+  'impersonation.end',
+  'impersonation.write',
 ] as const;
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
 
@@ -45,6 +48,9 @@ export const AUDIT_ACTION_LABELS: Readonly<Record<AuditAction, string>> = {
   'password.link_used': 'Enlace de contraseña usado',
   'password.reset_requested': 'Restablecimiento solicitado',
   'session.revoke': 'Sesiones cerradas',
+  'impersonation.start': 'Vista como usuario iniciada',
+  'impersonation.end': 'Vista como usuario terminada',
+  'impersonation.write': 'Cambio durante la vista como usuario',
 };
 
 /** Page size of `GET /admin/audit` when none is asked for, and the most it gives at once. */

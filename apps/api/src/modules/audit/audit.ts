@@ -16,7 +16,10 @@ export function auditParty(doc: { _id: ObjectId; username: string }): AuditParty
 
 export interface AuditEntry {
   action: AuditAction;
-  /** Who did it; defaults to the signed-in user of the request. */
+  /**
+   * Who did it; defaults to the signed-in user of the request, or to the admin when they are
+   * viewing the app as that user.
+   */
   actor?: AuditParty;
   /** Whom it was done to, when it is about an account. */
   target?: AuditParty;
@@ -36,7 +39,8 @@ export function auditEvent(
   request?: FastifyRequest,
   now = new Date(),
 ): AuditEventDoc {
-  const actor = entry.actor ?? (request?.user ? request.user : undefined);
+  const viewer = request?.impersonation?.admin;
+  const actor = entry.actor ?? (viewer ? auditParty(viewer) : (request?.user ?? undefined));
   const userAgent = request?.headers['user-agent'];
   return {
     _id: new ObjectId(ObjectId.generate(Math.floor(now.getTime() / 1000))),

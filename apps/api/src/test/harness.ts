@@ -43,7 +43,7 @@ export interface Harness {
     method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
     url: string,
     payload?: unknown,
-  ) => Promise<{ status: number; body: any }>;
+  ) => Promise<{ status: number; body: any; headers: Record<string, unknown> }>;
   /** A product in the stock, at no cost. */
   createProduct: (name: string, quantity: number, priceCents: number) => Promise<Product>;
   /** The units a product has left; `undefined` when it does not exist. */
@@ -127,7 +127,11 @@ export async function createHarness(): Promise<Harness | null> {
           ...(payload !== undefined && { payload: payload as object }),
         });
         const text = response.body;
-        return { status: response.statusCode, body: text ? JSON.parse(text) : null };
+        return {
+          status: response.statusCode,
+          body: text ? JSON.parse(text) : null,
+          headers: response.headers,
+        };
       },
     };
   };
