@@ -22,7 +22,7 @@ Shortcut: `pnpm bootstrap` (install + Mongo + seed) the first time and `pnpm dev
 pnpm install
 pnpm dev:db      # MongoDB in Docker
 pnpm seed        # sample data in rayrecords_dev and a development user (see seed/user.ts)
-pnpm --filter @rayrecords/api create-user <username> [--prefix <prefix_>] [--services personal,management]   # create a user or change its password (prompts); a prefix gives it collections of its own, like demo_; --services limits what it may use: personal, management (default: all)
+pnpm --filter @rayrecords/api create-user <username> [--prefix <prefix_>] [--services personal,restaurant]   # create a user or change its password (prompts); a prefix gives it collections of its own, like demo_; --services limits what it may use: personal, management, restaurant (default: all)
 pnpm --filter @rayrecords/api set-role <username> <admin|user> [--services personal,management]   # change the role of an existing user (password and sessions untouched); --services replaces its services in the same step; demoting to user is refused if it would be left with none
 pnpm --filter @rayrecords/api create-demo             # the public demo user (demo / demo) with sample data in demo_* collections only
 pnpm --filter @rayrecords/api migrate-notes           # old daily notes -> cards (does not repeat if cards already exist; --force skips the check)
@@ -105,6 +105,7 @@ apps/api/src/
     capture/           POST /api/capture
     calendar/          Items with a date in a range
     accounts/ expenses/   Accounts, CSV import, categorization and review queue (pure logic, with tests)
+    restaurant/        Floor plans, settings, reservations and the planner endpoints (/api/restaurant/*)
   seed/                Seeder: catalog, generated transactions, seeded RNG
 
 apps/web/src/app/
@@ -122,6 +123,7 @@ apps/web/src/app/
     capture/           Quick capture bar and preview
     palette/           Command palette
     lists/ notes/ calendar/ expenses/   One folder per screen, each with its own routes
+    restaurant/        «Restauración»: plan editor (SVG canvas, store, pure canvas maths in plan-canvas-logic.ts), reservations, service, settings
 
 packages/shared/src/
   schemas/             Zod schemas, one file per area (list, item, note-card, account, ...)
@@ -129,6 +131,7 @@ packages/shared/src/
   capture/             parse.ts, price.ts, types.ts (+ tests)
   dates.ts · slug.ts   Utilities for calendar dates and slugs
   note-layout.ts       Pure geometry for the notes canvas (no Zod, safe for the web bundle)
+  restaurant/          Plan geometry and checks, combinations, distribution, table assignment, availability, layout suggestion (no Zod)
 ```
 
 ## How to…
@@ -179,17 +182,19 @@ List aliases are not coded: they are each list's `captureAlias` and are passed t
 
 The seeder keeps `credentials` but **replaces the user and closes the sessions**: it creates the development user defined in `apps/api/src/seed/user.ts` (default credentials are there; they can be changed with `SEED_USERNAME` and `SEED_PASSWORD`). For a real DB use `create-user`.
 
-It also creates sample users to try services and the administration, each with collections of its own and contact data. Their password is their username (weak passwords are allowed in the seed only). Their collections get the default catalog on the first sign-in:
+It also creates sample users to try services and the administration, each with collections of its own and contact data. Their password is their username (weak passwords are allowed in the seed only). Their collections get the default catalog on the first sign-in; those with Restauración also get the sample restaurant (room and reservations) right away:
 
-| User     | Password | Role   | Services             | Prefix    | What it is for                                     |
-| -------- | -------- | ------ | -------------------- | --------- | -------------------------------------------------- |
-| `ana`    | `ana`    | `user` | personal             | `ana_`    | Personal only                                      |
-| `luis`   | `luis`   | `user` | management           | `luis_`   | The business services                              |
-| `carmen` | `carmen` | `user` | personal, management | `carmen_` | Full profile and an internal note: the one to edit |
-| `marta`  | `marta`  | `user` | management           | `marta_`  | Disabled account (cannot sign in)                  |
-| `jorge`  | `jorge`  | `user` | management           | `jorge_`  | Temporary password: asks for a new one on sign-in  |
+| User     | Password | Role   | Services               | Prefix    | What it is for                                     |
+| -------- | -------- | ------ | ---------------------- | --------- | -------------------------------------------------- |
+| `ana`    | `ana`    | `user` | personal               | `ana_`    | Personal only                                      |
+| `luis`   | `luis`   | `user` | management, restaurant | `luis_`   | The business services, with the sample restaurant  |
+| `carmen` | `carmen` | `user` | personal, restaurant   | `carmen_` | Full profile and an internal note: the one to edit |
+| `marta`  | `marta`  | `user` | management             | `marta_`  | Disabled account (cannot sign in)                  |
+| `jorge`  | `jorge`  | `user` | restaurant             | `jorge_`  | Temporary password: asks for a new one on sign-in  |
 
 Accounts have a creation date and a last sign-in spread over the last weeks, and the audit log gets two weeks of history about them (`seed/activity.ts`): invitations, sign-ins, a lockout after failed logins and its unlock, a role and services change, the disabled account and the temporary password.
+
+**Sample reservations follow the calendar.** Each one the seeder (or `create-demo`) writes carries `sampleAnchor`, the day it was laid out for. When the API starts it moves every reservation with an anchor, in every user's collections, so that day becomes today (`modules/restaurant/sample-dates.ts`): what was today stays today and tomorrow stays tomorrow, with any status, tables or edits made since. Real reservations have no anchor and are never touched. Restart the API on a new day to see them move (the log says how many moved).
 
 Guards: it refuses to run with `NODE_ENV=production` or if `MONGO_DB` does not end in `_dev` or `_demo`.
 

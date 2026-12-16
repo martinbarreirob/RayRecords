@@ -21,7 +21,7 @@ Each component is imported individually (`import { TableModule } from 'primeng/t
 
 ## Tokens (`apps/web/src/styles/_tokens.scss`)
 
-Colors: `--bg`, `--surface`, `--surface-2`, `--line`, `--line-strong`, `--text`, `--muted`, `--accent`, `--accent-hover`, `--accent-soft`, `--on-accent`, `--danger`, `--danger-soft`, `--success`, `--success-soft`, `--warning`, `--warning-soft`, `--overlay`.
+Colors: `--bg`, `--surface`, `--surface-2`, `--line`, `--line-strong`, `--text`, `--muted`, `--accent`, `--accent-hover`, `--accent-soft`, `--on-accent`, `--danger`, `--danger-soft`, `--success`, `--success-soft`, `--warning`, `--warning-soft`, `--overlay`. The restaurant floor plan adds `--floor` and `--floor-joint` (a quiet parquet, per theme).
 Shape: `--radius-sm|md|lg|xl|pill`, `--shadow-sm|md|lg`, `--space-1…7` (4–48 px), `--text-xs…3xl`, `--control-height` (36 px), `--touch-target` (44 px), `--page-max`, `--page-gutter`, `--nav-height`.
 
 **No loose colors, ever**: no `#fff`, no `rgb(...)` outside `_tokens.scss`. Everything uses `var(--token)`, so the dark theme works on its own. The theme is applied with `data-theme="light|dark"` on `<html>`, and high contrast with `data-contrast="high"` on top of either; `@media (prefers-color-scheme)` is not used in components.

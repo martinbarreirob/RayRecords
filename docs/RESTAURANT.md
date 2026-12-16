@@ -1,12 +1,71 @@
-# Restaurant module: concept
+# Restaurant module
 
-A sketch of a restaurant variant of the business area (`/gestion`), next to the shop one. Nothing here is built; it is the idea, what it is missing and an order to build it in.
+The area «Restauración» (`/restauracion`): the floor plan of the room, the reservation book, the service view with the table planner and the settings of the services. It is shown to users with the `restaurant` service (its own since 2026-12; it used to ride on `management`, see [ADMIN.md](ADMIN.md)) and loads lazily. The second half of this file keeps the original concept: what a full restaurant product would still need.
 
-## The idea in one paragraph
+## What is built
 
-The shop sells **products it buys**. A restaurant sells **dishes it makes** and serves them at **tables over time**. So three things change: the stock holds ingredients instead of what is sold, a sale stays open for an hour instead of closing at once, and the room (tables, reservations) becomes a resource to manage. Everything else (categories, tickets, dashboard) is shared.
+| Screen   | Route                    | What it does                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| -------- | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Reservas | `/restauracion/reservas` | The book of a day as a board of half-hour slots (see «Reservation board» below). The day is picked in the header: a date button («Jue 10 dic») that opens a month calendar, small chevrons and «Hoy». The board zooms in four levels, from the figures of the whole day to full cards. A card opens its status actions (Confirmar, Sentar, Terminar, Cancelar, «No vino», and «Deshacer» only while the last change is from today, as the API allows) and «Editar»; «Añadir» in a slot creates a reservation at that time. Search by name, phone or email (from two letters it searches every day and lists what it finds instead of the board). The dialog creates or edits a reservation and checks the availability live («Hay sitio (mesa 4)» or «No cabe: prueba a las 21:45 y 22:00», the times clickable). The dialog also picks the table by hand (a table alone or a combination, each with its covers and whether it is free at that time); a busy table or a party out of its covers is explained, and the latter can be saved anyway. `?nueva=1` opens it, also while the book is already on screen (palette: «Nueva reserva»). |
+| Servicio | `/restauracion/servicio` | The plan in read mode with the state of each table at the time of a slider (free, reserved from 30 min before, seated, releasing in the last 15 min; a seated party past its end stays until it is marked finished), the party on each table and a timeline of the service with one row per table. «Proponer asignación» shows the planner's proposal as a diff (nueva, cambia, pierde la mesa, igual, fija), who is left without a table (time, name, party, reason and the table applying takes from it), the joins to prepare, and «Aplicar». A table is assigned by hand (it is then locked) with «Asignar mesa» on each reservation of the list, which opens the table picker, with «Asignar aquí» for those without a table once a table is picked on the plan, or by dragging the reservation onto a table or a timeline row. The plan does not take the wheel: the page scrolls, Ctrl+wheel or the buttons zoom, and a drag (also from a table) pans. «Sugerir distribución» shows table moves as ghosts with the figures before and after, and «Guardar como plano» keeps that arrangement as a new plan.                          |
+| Plano    | `/restauracion/plano`    | The floor plan editor (below). On a phone it is read-only with zoom buttons.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| Ajustes  | `/restauracion/ajustes`  | Services (name, start, last seating, end, pacing per slot), table durations by party size and the buffer between reservations, room clearances (aisle, wall, accessible route, join gap, tables per join, area per diner) and the planner weights. Saved explicitly, checked together (services cannot overlap).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 
-## What is reused and what is new
+### Reservation board
+
+The reservations of the day in columns of half an hour of the clock (21:15 goes in 21:00 and shows its own time on the card), each service from the half hour of its start to the one of its last seating, empty slots included: they are where «Añadir» creates a reservation with that time (moved inside the service when the slot starts before it). A reservation forced outside its service gets a column of its own, in order. Cancelled ones are hidden unless «Canceladas» is pressed; no-shows and finished ones stay, muted.
+
+- **Services**: they come from the settings (`services`, at least one, in time order). A reservation goes to the service it was booked in, else the one its time falls in, else the nearest. As a safeguard, with no services at all the board makes up «Comida» and «Cena» split at 17:00 from the day's times.
+- **Zoom**: two floating buttons on the bottom right of the board (− «Alejar», + «Acercar»), or the − and + keys while the board or something in it has the focus. The level is remembered in `rayrecords.reservations.zoom`; the default is 3.
+  1. The whole day: every service side by side, each slot with one figure (reservations) and, small, its covers and tables. No names.
+  2. One service (Comida · Cena) with its slots: reservations, covers and tables in use.
+  3. One service with a compact card per reservation: name, party and table.
+  4. Wider columns, so fewer at once (the rest scrolls sideways and snaps to a slot): full cards with the phone, VIP, accessible and high chair, the notes and the status in words.
+
+  A slot of levels 1 and 2 opens level 3 on it. Figures count the reservations arriving in the slot and their covers without cancelled ones or no-shows; tables in use are those held during the half hour, also by earlier reservations still at the table (from their time and duration).
+
+- **Cards**: a light border and no left stripe; the status is a small circle next to the name (pending amber, confirmed blue, seated green, no-show red, finished a hollow ring, cancelled a dashed ring) with the status as text for screen readers. Pressing a card opens a small panel under it with the status actions and «Editar»; Escape closes it and gives the focus back to the card.
+- **Day picker** (`day-picker.ts`): our own popover like the period picker of Gastos, not PrimeNG. Arrows move a day or a week, Page Up and Page Down a month, Home and End the week, Escape closes.
+- **Phone**: one service and one slot at a time, picked from a strip of times (the slot going on now, or the first with reservations, to begin with), with zoom levels 3 and 4 only; the zoom buttons stay fixed on the corner of the screen.
+- The grouping, the figures, the zoom bounds and the calendar weeks are pure functions in `reservations-logic.ts` with their tests.
+
+### Floor plan editor
+
+Canvas first: the room takes the whole width of the page and the tools float on it; there are no permanent side panels. The canvas is an SVG in metres: the room, its floor, a ruler, zones, obstacles (walls, columns, the bar, doors and others) and tables with their chairs drawn from `chairPositions` (chairs blocked by a table pushed against them are not drawn).
+
+- **Floor**: a quiet parquet of straight planks (0.15 × 0.9 m, each row shifted by half a plank), an SVG `<pattern>` in metres coloured with the tokens `--floor` and `--floor-joint` (light, dark and both high-contrast themes). Zoomed out below 20 px per metre the joints would shimmer, so the floor is drawn plain. A faint 1 m grid lies over it only while editing. Zones are a dashed outline with their name over a light tint of their colour (10 %), never a saturated fill. The Servicio screen uses the same canvas and floor.
+- **View**: wheel zoom at the pointer (the editor's convention; the hint is under the ruler), pan with space or the middle button, zoom buttons and «Ajustar» in the bottom-right corner.
+- **Toolbar** (floating, vertical, top left): select the next table, add a table (one button per shape, round, square and rectangular, each opening a menu of its sizes, 2/4 and 4/6/8 seats), add an obstacle (menu: barra, columna, pared, puerta, otro), add a zone, «Distribuir automáticamente», undo and redo. New elements appear in the middle of what is on screen and are selected.
+- **Popover**: selecting something opens a card next to it. For a table it holds the essentials (shape as a segmented control, label, chairs, zone) and the quick actions in its header (rotate, duplicate, delete, close); «Más opciones» reveals size, turn, minimum and maximum covers, priority, joinable, movable, accessible and VIP, and stays open from one table to the next. An obstacle or a zone shows its fields; a group shows what it can do (rotate, duplicate, delete, «Crear combinación»). The card stands to the right of the selection, or to its left, below or above when it does not fit, always inside the canvas and clear of the toolbar, the pills and an open sheet (`selectionScreenBox` and `popoverPlacement` in `plan-canvas-logic.ts`); it follows pans and zooms, hides while dragging and comes back where the selection lands, and hides when the selection is panned off screen.
+- **Sheets**: three pills in the top-right corner open one sheet at a time. «Sala»: the plan's name, the room size, the chairs in stock, the totals and the keyboard hints. «Juntas»: the combinations from `deriveCombos` (automatic for adjacent joinable tables, or added by hand), each can be turned off or have its covers changed. «Avisos» (tinted when there are warnings or errors): `validatePlan` live. Errors (outside the room, overlaps, repeated labels, impossible covers) block the save; warnings (narrow aisle, chair against a wall, accessible route, capacity) are advice. Clicking one selects its tables; measured clearances are drawn as lines with the distance.
+- **Edit**: select (Shift adds), drag (snapped to 5 cm, Alt moves freely), rotate handle (15° steps, R / Shift+R), resize handle (symmetric about the centre; round stays round, square stays square), Ctrl+D duplicates, Delete removes, arrows nudge 5 cm (Shift 50 cm).
+- **Keyboard**: everything works without the mouse. Tab walks the toolbar, the pills and every element of the plan (focusing an element selects it); Enter on an element moves into its popover; up and down walk an open toolbar menu. Escape closes the innermost piece: a menu, the sheet or popover holding the focus (the focus goes back to its pill or element), the popover, the sheet, and with nothing open it clears the selection.
+- **Undo and redo**: Ctrl+Z, Ctrl+Y or Ctrl+Shift+Z, 100 steps. A drag is one step; consecutive nudges or edits of the same field merge.
+- **Distribuir automáticamente**: places an inventory of tables in the room with `generateLayout` (one undo step).
+- **Plans**: the header keeps the picker with new, duplicate, rename, make default and delete, the save state and «Guardar». Saving is explicit (Ctrl+S); leaving the screen, switching plan or closing the tab with unsaved changes asks first.
+- **Phone**: read-only with the zoom buttons, no toolbar, popover or pills.
+
+The canvas maths (screen and room coordinates, fit, zoom at a point, snapping, hit testing, move, rotate, resize, duplicate, history, the popover's placement and the table cycling) are pure functions in `features/restaurant/plan-canvas-logic.ts` with their own tests.
+
+### Data and logic
+
+- Collections `restaurant_plans`, `restaurant_settings` (one document) and `reservations`, per user like everything else. See [ARCHITECTURE.md](ARCHITECTURE.md).
+- Endpoints `/api/restaurant/*`: see [API.md](API.md).
+- The logic is pure and lives in `packages/shared/src/restaurant`: geometry and chairs, plan checks, combinations, automatic distribution, table assignment, availability and the layout suggestion. The API runs it as the authority; the web runs the same functions in the editor (checks, combinations, distribution) so what the editor shows is what the server accepts.
+- Reservation states: `pending`, `confirmed`, `seated`, `finished`, `cancelled`, `no_show`, with the transitions of `RESERVATION_TRANSITIONS` and an undo of the last change made today. An undo that brings a reservation back when its tables were given to someone else brings it back without them and says so (`warning`).
+- Tables given by hand lock the reservation (`locked`): the planner never moves it. Two active reservations can never hold the same table at overlapping times (409 `table_busy`, not overridable); a party that does not match a table's covers can be forced.
+
+### Open
+
+- Pinch zoom on touch screens: the phone view has zoom buttons, and a drag pans (also one that starts on a table).
+- The unsaved-changes question is the browser's own dialog (`window.confirm`), not a styled one.
+- No live updates between two devices: a second screen sees changes on reload.
+- Several rooms (a terrace on another floor) are one plan each; the service view uses the default plan.
+- No online booking page, reminders or customer history yet (see the concept below).
+
+## Concept: the rest of a restaurant product
+
+The original sketch, kept as the roadmap of what is not built. The shop sells **products it buys**; a restaurant sells **dishes it makes** and serves them at **tables over time**. So the stock holds ingredients instead of what is sold, a sale stays open for an hour instead of closing at once, and the room becomes a resource to manage.
 
 | Today (shop)                           | Restaurant                                                             |
 | -------------------------------------- | ---------------------------------------------------------------------- |
@@ -15,66 +74,24 @@ The shop sells **products it buys**. A restaurant sells **dishes it makes** and 
 | Ticket = instant sale from a cart      | **Order** open on a table; the ticket is issued when it is paid        |
 | Stock drops per unit sold              | Stock drops per recipe (1 burger = 150 g meat, 1 bun...)               |
 | Dashboard: sales, margin, best sellers | Same, plus food cost, table turnover, sales by hour                    |
-| Notes canvas (free drag and position)  | Same interaction for the **floor plan**                                |
 
-## The four pieces asked for
+**Menu** (not built). Menu items with category, price, tax rate and availability ("sold out today"), **modifiers** (no onion, extra cheese, rare) and **combos** (set menu at one price).
 
-**1. Floor plan.** Areas (room, terrace, bar) and tables on a canvas: position, shape, minimum and maximum seats, and which tables **can be joined** with which. Two modes: edit (move furniture) and service (see state: free, reserved, seated, waiting for the bill).
+**Recipe costing (escandallo)** (not built). Ingredient + quantity + unit, with yield and waste, sub-recipes, purchase unit against use unit; cost per portion, food cost %, margin and a suggested price. When an ingredient price changes every dish cost follows.
 
-**2. Menu.** Menu items with category, price, tax rate and availability ("sold out today"). Needs **modifiers** (no onion, extra cheese, rare) and **combos** (set menu: starter + main + dessert at one price). Without these two a real menu cannot be entered.
+**Essentials still missing**, ordered by how much they block a real business:
 
-**3. Recipe costing (escandallo).** A recipe is a list of ingredient + quantity + unit. What makes it useful:
+1. **Business and staff, not one user**: several people, roles (owner, manager, waiter, kitchen), a quick PIN per waiter and a record of who did what.
+2. **Fiscal rules**: already partly covered by the shop (simplified invoices, rectifying invoices); VeriFactu or TicketBAI still open (see [ROADMAP.md](ROADMAP.md)).
+3. **Open orders**: lines added during the meal, courses, send to kitchen, move or merge tables, split the bill, items on the house.
+4. **Payments and cash**: the shop's payment methods and cash close, plus tips.
+5. **Allergens**: the 14 EU allergens, inherited by each dish from its ingredients.
+6. **Several devices at once**: live updates and offline orders.
+7. **Kitchen output**: ESC/POS printers or a kitchen display, routed by station.
+8. **Purchasing**: the shop's purchases, plus stock counts and a waste log.
+9. **Customer data**: privacy rules for names and phones (purpose, retention, deletion), reminders, no-show history per customer.
+10. **Operations**: public access, an online booking page, price lists per area or time.
 
-- **Yield / waste**: 1 kg of fish bought is 600 g served. Cost uses the usable weight.
-- **Sub-recipes**: a sauce is a recipe used inside other recipes.
-- **Purchase unit vs. use unit**: bought by the 5 kg sack, used by the gram.
-- Output: cost per portion, **food cost %**, margin, and a suggested price for a target food cost (usually 28 to 35 %).
-- When an ingredient price changes, every dish cost changes with it. That is the whole value.
+**How it fits**: a business has a type that turns modules on, sharing catalogue, order, ticket, payments and dashboard; a shop sale is an order with no table paid at once; stock moves as a ledger; pure logic in `shared` with tests, as the planner already is.
 
-**4. Reservations and table optimizer.** A reservation: date, time, party size, expected duration, name and phone, notes, state (pending, confirmed, seated, no-show, cancelled). The optimizer has two levels; build the first, think later about the second:
-
-- **Assignment** (build this): given a fixed floor plan and the reservations of a service, decide which table (or joined tables) each one gets. Goals in order: seat everyone, waste the fewest seats, join the fewest tables, keep large tables free for large parties, respect the area asked for. A greedy pass (largest parties first, best-fitting table) plus backtracking is enough: a restaurant has 10 to 40 tables, not thousands.
-- **Layout** (later): propose how to move and join tables for tonight. Same problem with more freedom; it only makes sense once joinable tables exist.
-
-The result is always a **proposal** the user accepts and can correct by hand, and it must explain what it could not seat. It also answers the question that matters on the phone: "is there room for 6 at 21:30?".
-
-## Essentials not yet in the picture
-
-Ordered by how much they block a real business.
-
-1. **Business and staff, not one user.** Today each user owns their data. A business needs an account with several people, roles (owner, manager, waiter, kitchen), a quick PIN per waiter and a record of who did what. This is the largest architectural change and comes first: everything else hangs from it.
-2. **Fiscal rules.** Legal tickets (simplified invoices) with gapless numbering, tax breakdown per rate, **no editing after issue**: a mistake is fixed with a corrective ticket. In Spain, invoicing software must also comply with **VeriFactu** (chained, tamper-evident records; check the dates in force) or TicketBAI in the Basque Country. This is the wall between a personal tool and software that can be sold.
-3. **Open orders.** Add lines during the meal, courses (starters first, mains later), send to kitchen, move or merge tables, **split the bill**, discounts and items on the house. The current cart does none of this.
-4. **Payments and cash.** Payment method per ticket, mixed payments, tips, voids and refunds (already pending in the roadmap) and the **end-of-day cash count** (expected vs. counted).
-5. **Allergens.** Declaring the 14 EU allergens is mandatory. It comes almost free from the recipe: mark them on ingredients and each dish inherits them.
-6. **Several devices at once.** A tablet per waiter and a screen in the kitchen need live updates and conflict handling. And the room cannot stop when the wifi fails: at least take orders offline and sync later.
-7. **Kitchen output.** Ticket printers (ESC/POS) or a kitchen display, routed by station (bar, grill, cold).
-8. **Purchasing.** Suppliers, deliveries that add stock and update the cost (weighted average), periodic stock counts and a waste log. Without real purchase prices the costing is a guess, and without counts the theoretical stock drifts from the real one.
-9. **Customer data.** Reservations hold names and phones: privacy rules apply (purpose, retention, deletion). No-show control: reminders, and a history per customer.
-10. **Operations.** Public access (today it is Tailscale only), tested backups, opening hours and services (lunch, dinner) and price lists per area or time (terrace surcharge).
-
-Nice later, not essential: online booking page, QR menu, delivery integrations, staff shifts.
-
-## How to fit it in the current design
-
-- **A business has a type** (`shop` or `restaurant`) that turns modules on. One codebase, shared core: catalogue, order, ticket, payments, dashboard.
-- **Generalise instead of duplicating**: a shop sale is an order with no table that is paid at once. A shop product is a menu item whose recipe is "one unit of itself". With that, shop and restaurant share the same sale and stock code.
-- **Stock moves as a ledger** (`stock_movements`: sale, delivery, waste, count adjustment) instead of only overwriting `quantity`. Needed for purchases, voids and the theoretical vs. real comparison.
-- **Pure logic in `shared`** with tests, as with the capture parser: recipe cost, table assignment and tax breakdown are functions with no database.
-
-New collections, roughly: `businesses`, `members`, `ingredients`, `recipes`, `menu_items`, `modifier_groups`, `areas`, `tables`, `reservations`, `orders`, `payments`, `stock_movements`, `suppliers`, `deliveries`, `cash_sessions`.
-
-## Suggested order
-
-1. **Foundations**: business + members + roles; stock ledger; ticket voids. The shop benefits too.
-2. **Menu and costing**: ingredients, recipes, menu items, allergens. Useful alone, even without tables: it already tells an owner what each dish earns.
-3. **Floor plan and orders**: tables, open orders, split bill, payments, cash count.
-4. **Reservations and assignment optimizer.**
-5. **Live and kitchen**: several devices, kitchen display or printers, offline orders.
-6. **Fiscal compliance and public access**, before any real customer issues a ticket.
-
-## Open questions
-
-- Who is it for? A tool for one known business can skip a lot; a product sold to strangers cannot skip points 1, 2 and 10.
-- One country first? Fiscal rules differ per country and even per region.
-- Does the personal area (notes, lists, expenses) stay in the same app as the business one, or do they split into two products that share code?
+**Suggested order** from here: menu and costing (with allergens), then open orders on the tables of the plan, then live devices and kitchen output.
