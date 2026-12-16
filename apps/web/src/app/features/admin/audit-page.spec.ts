@@ -41,6 +41,28 @@ describe('audit logic', () => {
     ).toEqual(['Servicios: Personal, Gestión']);
   });
 
+  it('reads a view of the app as another user in Spanish', () => {
+    expect(
+      detailLines(
+        event('6', {
+          action: 'impersonation.start',
+          details: { allowWrites: true, minutes: 60 },
+        }),
+      ),
+    ).toEqual(['Cambios permitidos: sí', 'Minutos: 60']);
+    expect(
+      detailLines(
+        event('7', {
+          action: 'impersonation.write',
+          details: { method: 'DELETE', route: '/api/lists/:id', httpStatus: 204 },
+        }),
+      ),
+    ).toEqual(['Operación: borrar', 'Ruta: /api/lists/:id', 'Respuesta: 204']);
+    expect(
+      detailLines(event('8', { action: 'impersonation.end', details: { reason: 'expired' } })),
+    ).toEqual(['Motivo: se acabó el tiempo']);
+  });
+
   it('a failed sign-in of an unknown user has no actor; acting on oneself has no target', () => {
     const unknown = event('4', {
       action: 'login.failed',

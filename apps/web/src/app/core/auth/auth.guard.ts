@@ -73,3 +73,10 @@ export const forcedPasswordGuard: CanActivateFn = () =>
 /** The root: the first section the user may open, or their account when there is none. */
 export const homeGuard: CanActivateFn = () =>
   withUser((user, router) => router.parseUrl(user ? firstAllowedUrl(user) : '/login'));
+
+/**
+ * The login screen is for whoever has no session: with one (also while an admin views the app as
+ * another user), the app opens instead, with its strip.
+ */
+export const guestGuard: CanActivateFn = () =>
+  withUser((user, router) => (user ? router.parseUrl('/') : true));

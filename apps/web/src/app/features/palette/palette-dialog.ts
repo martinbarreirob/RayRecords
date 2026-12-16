@@ -576,11 +576,8 @@ export class PaletteDialog {
         break;
       case 'logout':
         this.palette.hide(false);
-        // On a network error the UI is left too, like the shell's "Salir" button.
-        this.auth.logout().subscribe({
-          complete: () => void this.router.navigate(['/login']),
-          error: () => void this.router.navigate(['/login']),
-        });
+        // The store opens the login screen from scratch, also on a network error.
+        this.auth.logout().subscribe();
         break;
       case 'capture':
         this.save(action.text);

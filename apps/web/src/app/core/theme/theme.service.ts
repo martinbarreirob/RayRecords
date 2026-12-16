@@ -89,7 +89,9 @@ export class ThemeService {
 
   /** Shown at once; if saving fails the change stays for this visit and the account keeps its own. */
   private save(changes: UpdateUser): void {
-    if (!this.auth.user()) return;
+    // An admin viewing the app as another user tries a theme for this visit only: the preference
+    // belongs to that user, and the API would refuse to change it.
+    if (!this.auth.user() || this.auth.impersonation()) return;
     this.injector
       .get(ApiClient)
       .updateMe(changes)

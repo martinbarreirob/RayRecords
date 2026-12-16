@@ -2,6 +2,7 @@ import {
   MIN_PASSWORD_LENGTH,
   SERVICE_IDS,
   accountChangeProblem,
+  impersonationProblem,
   passwordProblems,
   type AccountChange,
   type AccountState,
@@ -200,6 +201,18 @@ export function deleteBlockedReason(target: Target, selfId: string): string | nu
   if (target.primary)
     return 'Es la cuenta principal: sus datos no se pueden separar de los comunes.';
   return changeReason(target, selfId, 'delete');
+}
+
+const IMPERSONATION_REASONS = {
+  self: 'Es tu propia cuenta.',
+  admin: 'Es un administrador: ya ve lo mismo que tú.',
+  disabled: 'La cuenta está desactivada.',
+} as const;
+
+/** Why the app cannot be viewed as the user on screen, or `null` when it can. The server's rule. */
+export function impersonationReason(target: Target, selfId: string): string | null {
+  const problem = impersonationProblem({ self: target.id === selfId, target });
+  return problem && IMPERSONATION_REASONS[problem];
 }
 
 /** `services` with `service` added or taken out, in the canonical order. */

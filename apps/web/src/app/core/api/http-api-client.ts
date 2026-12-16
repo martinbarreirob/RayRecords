@@ -653,10 +653,17 @@ export class HttpApiClient extends ApiClient {
     return this.http.post<AdminSessionsClosed>(`/api/admin/users/${id}/sessions/revoke`, {});
   }
 
+  override impersonate(id: string, allowWrites: boolean): Observable<User> {
+    return this.http.post<User>(`/api/admin/users/${id}/impersonate`, { allowWrites });
+  }
+
+  override stopImpersonation(): Observable<User> {
+    return this.http.delete<User>('/api/auth/impersonation');
+  }
+
   override audit(query: AuditFilters = {}): Observable<AuditPage> {
     return this.http.get<AuditPage>('/api/admin/audit', { params: toParams(query) });
   }
-}
 
   override restaurantPlans(): Observable<Plan[]> {
     return this.http.get<Plan[]>('/api/restaurant/plans');
@@ -734,3 +741,4 @@ export class HttpApiClient extends ApiClient {
   override layoutSuggestion(input: LayoutSuggestionInput): Observable<LayoutSuggestionDto> {
     return this.http.post<LayoutSuggestionDto>('/api/restaurant/layout-suggestion', input);
   }
+}

@@ -8,6 +8,7 @@ import {
   filterUsers,
   indexUsers,
   generatePassword,
+  impersonationReason,
   protectedReason,
   shownLabel,
   sortUsers,
@@ -98,8 +99,8 @@ describe('filterUsers', () => {
       'martin',
       'luis',
     ]);
-    expect(ids(filterUsers(INDEXED, { ...NO_FILTERS, status: 'locked' }))).toEqual(['luis']);
     expect(ids(filterUsers(INDEXED, { ...NO_FILTERS, service: 'restaurant' }))).toEqual(['martin']);
+    expect(ids(filterUsers(INDEXED, { ...NO_FILTERS, status: 'locked' }))).toEqual(['luis']);
     expect(ids(filterUsers(INDEXED, { ...NO_FILTERS, status: 'must-change' }))).toEqual(['baja']);
     expect(ids(filterUsers(INDEXED, { ...NO_FILTERS, status: 'disabled' }))).toEqual(['baja']);
     expect(filterUsers(INDEXED, { ...NO_FILTERS, status: 'active' })).toHaveLength(3);
@@ -164,6 +165,20 @@ describe('protectedReason', () => {
     expect(protectedReason(ANA, selfId)).toBeNull();
     expect(deleteBlockedReason({ ...ANA, primary: true }, selfId)).toMatch(/cuenta principal/);
     expect(deleteBlockedReason(ANA, selfId)).toBeNull();
+  });
+});
+
+describe('impersonationReason', () => {
+  const selfId = ROOT.id;
+
+  it('a plain active user can be viewed', () => {
+    expect(impersonationReason(ANA, selfId)).toBeNull();
+  });
+
+  it('not oneself, another admin or a disabled account', () => {
+    expect(impersonationReason(ROOT, selfId)).toMatch(/propia cuenta/);
+    expect(impersonationReason({ ...ROOT, id: '9'.repeat(24) }, selfId)).toMatch(/administrador/);
+    expect(impersonationReason({ ...ANA, status: 'disabled' }, selfId)).toMatch(/desactivada/);
   });
 });
 

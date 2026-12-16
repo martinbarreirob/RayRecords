@@ -418,9 +418,15 @@ export abstract class ApiClient {
    */
   abstract setTemporaryPassword(id: string, password: string): Observable<AdminUserDetail>;
   abstract revokeUserSessions(id: string): Observable<AdminSessionsClosed>;
+  /**
+   * Starts viewing the app as the user (read-only unless `allowWrites`): from then on the session
+   * answers as them. Answers the user as the app will see them.
+   */
+  abstract impersonate(id: string, allowWrites: boolean): Observable<User>;
+  /** Ends viewing the app as another user; answers the admin. Harmless when none is going on. */
+  abstract stopImpersonation(): Observable<User>;
   /** The audit log, newest first, one page at a time. */
   abstract audit(query?: AuditFilters): Observable<AuditPage>;
-}
 
   // Restaurant (management service): floor plans, settings, reservations and the planner.
   /** The plans, the default one first. */
@@ -451,3 +457,4 @@ export abstract class ApiClient {
   abstract availability(query: AvailabilityQuery): Observable<Availability>;
   abstract assignTables(input: AssignInput): Observable<AssignResponse>;
   abstract layoutSuggestion(input: LayoutSuggestionInput): Observable<LayoutSuggestionDto>;
+}

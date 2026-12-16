@@ -20,6 +20,7 @@ import { formatDateTime } from '../../core/format';
 import { Icon } from '../../core/ui/icon';
 import { ROLE_LABELS, initialsOf, shownName } from '../../core/user-name';
 import { UserAccessTab } from './user-access-tab';
+import { ImpersonateAction } from './impersonate-action';
 import { UserActivityTab } from './user-activity-tab';
 import { UserProfileTab } from './user-profile-tab';
 import { OWN_ACCOUNT, UserSecurityTab } from './user-security-tab';
@@ -36,7 +37,15 @@ import { USER_TABS, siblingTab, statusBadges, userTabOf, type UserTab } from './
  */
 @Component({
   selector: 'app-user-page',
-  imports: [RouterLink, Icon, UserProfileTab, UserAccessTab, UserSecurityTab, UserActivityTab],
+  imports: [
+    RouterLink,
+    Icon,
+    ImpersonateAction,
+    UserProfileTab,
+    UserAccessTab,
+    UserSecurityTab,
+    UserActivityTab,
+  ],
   host: { class: 'page' },
   styles: `
     @use '../../core/ui/breakpoints' as bp;
@@ -306,6 +315,7 @@ import { USER_TABS, siblingTab, statusBadges, userTabOf, type UserTab } from './
             <app-icon name="link" />
             Crear enlace para restablecer
           </button>
+          <app-impersonate-action [user]="u" />
         </div>
         @if (self()) {
           <p class="hint head-reason">{{ ownAccount }}</p>

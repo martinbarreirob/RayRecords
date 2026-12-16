@@ -11,6 +11,8 @@ import {
 import { filter, map } from 'rxjs';
 import { ApiClient } from './core/api/api-client';
 import { AuthStore } from './core/auth/auth.store';
+import { ImpersonationBar } from './core/auth/impersonation-bar';
+import { SessionSync } from './core/auth/session-sync';
 import { BusinessStore } from './core/business/business.store';
 import { InspectorService } from './core/inspector/inspector.service';
 import {
@@ -84,6 +86,7 @@ export function resetRequestsNotice(
   selector: 'app-root',
   imports: [
     Icon,
+    ImpersonationBar,
     RouterOutlet,
     RouterLink,
     RouterLinkActive,
@@ -128,10 +131,10 @@ export class App {
   private readonly lastSection = signal<Record<AreaId, string>>({
     personal: areaById('personal').home,
     gestion: areaById('gestion').home,
+    restauracion: areaById('restauracion').home,
     admin: areaById('admin').home,
   });
   /** While a password change is pending only that screen is reachable: no areas, no palette. */
-    restauracion: areaById('restauracion').home,
   protected readonly locked = computed(() => this.auth.user()?.mustChangePassword ?? false);
   private lastRefresh = 0;
 
@@ -152,6 +155,14 @@ export class App {
   private readonly path = computed(() => this.url().split(/[?#]/)[0] ?? '');
 
   constructor() {
+    // Another tab changed the session, or the browser restored this page as it was: read it again.
+    inject(SessionSync)
+      .changed.pipe(takeUntilDestroyed())
+      .subscribe((reason) => {
+        if (reason === 'restored') this.auth.pageRestored();
+        this.syncSession();
+      });
+
     // The direction a screen enters from is set before it is created (the routes are recognised
     // first), as a property the stylesheet reads: changing it later restarts no animation.
     this.router.events
@@ -264,12 +275,27 @@ export class App {
    */
   protected onWindowFocus(): void {
     if (!this.auth.user()) return;
-    const now = Date.now();
-    if (now - this.lastRefresh < REFRESH_ON_FOCUS_MS) return;
-    this.lastRefresh = now;
-    this.auth.refresh().subscribe((user) => {
+    if (Date.now() - this.lastRefresh < REFRESH_ON_FOCUS_MS) return;
+    this.syncSession();
+  }
+
+  /**
+   * Reads the user again now. If the session switched to another user's app or back (see
+   * `AuthStore.refresh`), the page opens again from scratch; if it is gone, to login.
+   */
+  private syncSession(): void {
+    if (!this.auth.user()) return;
+    this.lastRefresh = Date.now();
+    this.auth.recheck().subscribe((user) => {
       if (!user) void this.router.navigate(['/login']);
     });
+  }
+
+  /** Back to the admin's own app from viewing it as another user. */
+  protected stopImpersonation(): void {
+    this.menuOpen.set(false);
+    // A failure is told by the store.
+    this.auth.stopImpersonation().subscribe({ error: () => undefined });
   }
 
   /** Starts picking an element (admins): the menu closes and the next press on the page picks. */
@@ -280,11 +306,8 @@ export class App {
 
   protected logout(): void {
     this.menuOpen.set(false);
-    // On a network error the UI is left anyway; the session expires on its own on the server.
-    this.auth.logout().subscribe({
-      complete: () => void this.router.navigate(['/login']),
-      error: () => void this.router.navigate(['/login']),
-    });
+    // The store opens the login screen from scratch, also on a network error.
+    this.auth.logout().subscribe();
   }
 
   /** Ctrl+K (Cmd+K on Mac) toggles the command palette from any screen. */

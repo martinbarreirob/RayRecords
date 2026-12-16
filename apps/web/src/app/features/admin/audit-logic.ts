@@ -35,6 +35,18 @@ const REASON_LABELS: Readonly<Record<string, string>> = {
   bad_current_password: 'contraseña actual incorrecta al cambiarla',
   locked: 'cuenta bloqueada',
   disabled: 'cuenta desactivada',
+  // How a view of the app as another user ended.
+  stopped: 'terminada a mano',
+  expired: 'se acabó el tiempo',
+  invalid: 'la cuenta cambió',
+};
+
+/** What a change made while viewing the app as another user did, by HTTP method. */
+const METHOD_LABELS: Readonly<Record<string, string>> = {
+  POST: 'crear',
+  PUT: 'guardar',
+  PATCH: 'modificar',
+  DELETE: 'borrar',
 };
 
 function valueText(key: string, value: string): string {
@@ -49,6 +61,9 @@ function valueText(key: string, value: string): string {
   if (key === 'status') return value === 'disabled' ? 'desactivado' : 'activo';
   if (key === 'purpose') return value === 'invite' ? 'invitación' : 'restablecimiento';
   if (key === 'reason') return REASON_LABELS[value] ?? value;
+  if (key === 'method') return METHOD_LABELS[value] ?? value;
+  if (key === 'allowWrites') return value === 'true' ? 'sí' : 'no';
+  if (key === 'route' || key === 'httpStatus' || key === 'minutes') return value;
   return FIELD_LABELS[value] ?? value;
 }
 
@@ -66,6 +81,11 @@ const DETAIL_LABELS: Readonly<Record<string, string>> = {
   collections: 'Colecciones borradas',
   until: 'Hasta',
   source: 'Al',
+  allowWrites: 'Cambios permitidos',
+  minutes: 'Minutos',
+  method: 'Operación',
+  route: 'Ruta',
+  httpStatus: 'Respuesta',
 };
 
 /** The extra facts of an event as short "Name: value" lines, in Spanish where known. */
@@ -94,6 +114,7 @@ export function targetLabel(event: AuditEvent): string {
 export function actionTone(action: AuditAction): 'danger' | 'warning' | 'success' | 'neutral' {
   if (action === 'login.failed' || action === 'login.locked') return 'danger';
   if (action === 'user.delete' || action === 'user.disable') return 'warning';
+  if (action === 'impersonation.write') return 'warning';
   if (action === 'user.create' || action === 'login.success') return 'success';
   return 'neutral';
 }

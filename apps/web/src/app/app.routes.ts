@@ -1,5 +1,5 @@
 import type { Routes } from '@angular/router';
-import { authChildGuard, authGuard, homeGuard } from './core/auth/auth.guard';
+import { authChildGuard, authGuard, guestGuard, homeGuard } from './core/auth/auth.guard';
 
 /**
  * One lazy-loaded section per feature module: the initial bundle only holds the shell and each
@@ -12,6 +12,7 @@ export const routes: Routes = [
   {
     path: 'login',
     title: 'Iniciar sesión · RayRecords',
+    canActivate: [guestGuard],
     loadComponent: () => import('./features/auth/login-page').then((m) => m.LoginPage),
   },
   {
@@ -55,11 +56,11 @@ export const routes: Routes = [
           import('./features/management/management.routes').then((m) => m.MANAGEMENT_ROUTES),
       },
       {
-      {
         path: 'restauracion',
         loadChildren: () =>
           import('./features/restaurant/restaurant.routes').then((m) => m.RESTAURANT_ROUTES),
       },
+      {
         path: 'cuenta',
         loadChildren: () =>
           import('./features/account/account.routes').then((m) => m.ACCOUNT_ROUTES),

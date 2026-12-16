@@ -66,6 +66,19 @@ export function formatDateTime(iso: string | undefined | null): string {
   return Number.isNaN(date.getTime()) ? '—' : dateTime.format(date);
 }
 
+const timeOnly = new Intl.DateTimeFormat('es-ES', {
+  timeZone: DEFAULT_TIME_ZONE,
+  hour: '2-digit',
+  minute: '2-digit',
+});
+
+/** An instant as "18:05" in the app's time zone; `—` when missing or unreadable. */
+export function formatClock(iso: string | undefined | null): string {
+  if (!iso) return '—';
+  const date = new Date(iso);
+  return Number.isNaN(date.getTime()) ? '—' : timeOnly.format(date);
+}
+
 /** An instant as "9 dic 2026" in the app's time zone; `—` when missing or unreadable. */
 export function formatDate(iso: string | undefined | null): string {
   if (!iso) return '—';

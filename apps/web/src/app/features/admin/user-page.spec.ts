@@ -5,6 +5,7 @@ import { of } from 'rxjs';
 import { vi } from 'vitest';
 import { ApiClient } from '../../core/api/api-client';
 import { AuthStore } from '../../core/auth/auth.store';
+import { PageReload } from '../../core/auth/page-reload';
 import { providePrimeNgTheme } from '../../core/theme/provide-primeng';
 import { NoticeService } from '../../core/ui/notice.service';
 import { UserPage } from './user-page';
@@ -76,9 +77,16 @@ describe('UserPage', () => {
       revokeUserSessions: vi.fn(() => of({ closed: 2, user: { ...user, activeSessions: 0 } })),
       deleteUser: vi.fn(() => of(undefined)),
       me: vi.fn(() => of(ME)),
+      impersonate: vi.fn(() => of({ ...ME, id: user.id, role: 'user' as const })),
     };
+    const reload = { go: vi.fn() };
     TestBed.configureTestingModule({
-      providers: [provideRouter([]), providePrimeNgTheme(), { provide: ApiClient, useValue: api }],
+      providers: [
+        provideRouter([]),
+        providePrimeNgTheme(),
+        { provide: ApiClient, useValue: api },
+        { provide: PageReload, useValue: reload },
+      ],
     });
     TestBed.inject(AuthStore).user.set(ME);
     const router = TestBed.inject(Router);
@@ -90,7 +98,14 @@ describe('UserPage', () => {
     fixture.detectChanges();
     await fixture.whenStable();
     fixture.detectChanges();
-    return { fixture, api, navigate, navigateTab, notices: TestBed.inject(NoticeService) };
+    return {
+      fixture,
+      api,
+      navigate,
+      navigateTab,
+      reload,
+      notices: TestBed.inject(NoticeService),
+    };
   }
 
   type Fixture = ComponentFixture<UserPage>;
@@ -191,6 +206,7 @@ describe('UserPage', () => {
     expect(readValue(fixture, 'Rol')).toBe('Usuario');
     expect(readValue(fixture, 'Servicios')).toContain('Personal');
     expect(readValue(fixture, 'Servicios')).not.toContain('Gestión');
+    expect(readValue(fixture, 'Servicios')).not.toContain('Restauración');
     expect(panel(fixture).querySelector('input, textarea')).toBeNull();
   });
 
@@ -206,7 +222,6 @@ describe('UserPage', () => {
       expect(panel(fixture).getAttribute('aria-labelledby')).toBe('user-tab-' + tab);
       expect(navigateTab).toHaveBeenLastCalledWith(
         [],
-    expect(readValue(fixture, 'Servicios')).not.toContain('Restauración');
         expect.objectContaining({ queryParams: { tab }, queryParamsHandling: 'merge' }),
       );
     }
@@ -360,8 +375,9 @@ describe('UserPage', () => {
     expect(cards().map((input) => input.id)).toEqual([
       'user-service-personal',
       'user-service-management',
+      'user-service-restaurant',
     ]);
-    expect(cards().map((input) => input.checked)).toEqual([true, false]);
+    expect(cards().map((input) => input.checked)).toEqual([true, false, false]);
 
     // Taking the only service away is refused on saving.
     el(fixture).querySelector<HTMLInputElement>('#user-service-personal')!.click();
@@ -375,7 +391,6 @@ describe('UserPage', () => {
     )!;
     admin.click();
     fixture.detectChanges();
-      'user-service-restaurant',
     expect(cards().every((input) => input.checked && input.disabled)).toBe(true);
     expect(el(fixture).querySelector('app-service-cards')?.textContent).toContain(
       'Un administrador tiene todos los servicios',
@@ -474,6 +489,52 @@ describe('UserPage', () => {
     expect(api.revokeUserSessions).toHaveBeenCalledWith(ANA_ID);
     expect(notices.current()?.text).toBe('Se han cerrado 2 sesiones.');
     expect(el(fixture).querySelector('.sessions-count')?.textContent).toContain('0 sesiones');
+  });
+
+  describe('viewing the app as the user', () => {
+    const confirm = () => document.querySelector<HTMLButtonElement>('.confirm-impersonate')!;
+
+    it('opens it read-only by default, after a dialog that explains it', async () => {
+      const { fixture, api, reload } = await setup();
+      click(fixture, '.impersonate');
+      await fixture.whenStable();
+      const dialog = document.querySelector<HTMLElement>('.impersonate-dialog')!;
+      expect(dialog.textContent).toContain('Ana García');
+      expect(dialog.textContent).toContain('60 minutos');
+      expect(dialog.querySelector<HTMLInputElement>('.allow-writes')!.checked).toBe(false);
+
+      confirm().click();
+      fixture.detectChanges();
+      expect(api.impersonate).toHaveBeenCalledWith(ANA_ID, false);
+      // The app opens again from scratch, as her.
+      expect(reload.go).toHaveBeenCalledWith('/');
+    });
+
+    it('allows changes only when the box is ticked', async () => {
+      const { fixture, api } = await setup();
+      click(fixture, '.impersonate');
+      await fixture.whenStable();
+      const box = document.querySelector<HTMLInputElement>('.impersonate-dialog .allow-writes')!;
+      box.checked = true;
+      box.dispatchEvent(new Event('change'));
+      fixture.detectChanges();
+      confirm().click();
+      expect(api.impersonate).toHaveBeenCalledWith(ANA_ID, true);
+    });
+
+    it('is not offered for oneself, admins or disabled accounts, and says why', async () => {
+      for (const [user, reason] of [
+        [detail({ id: ADMIN_ID, username: 'martin', role: 'admin' }), 'propia cuenta'],
+        [detail({ role: 'admin' }), 'administrador'],
+        [detail({ status: 'disabled' }), 'desactivada'],
+      ] as const) {
+        const { fixture } = await setup(user);
+        const action = button(fixture, '.impersonate');
+        expect(action.disabled).toBe(true);
+        expect(action.title).toContain(reason);
+        TestBed.resetTestingModule();
+      }
+    });
   });
 
   it('deletes only after the username is typed again', async () => {
