@@ -22,6 +22,7 @@ describe.skipIf(!h)('setUserRole (set-role CLI, integration)', () => {
     expect(await setUserRole(database.collections, 'rolf', 'admin')).toEqual([
       'personal',
       'management',
+      'restaurant',
     ]);
     expect((await find('rolf'))?.role).toBe('admin');
 
@@ -29,6 +30,7 @@ describe.skipIf(!h)('setUserRole (set-role CLI, integration)', () => {
     expect(await setUserRole(database.collections, 'rolf', 'user')).toEqual([
       'personal',
       'management',
+      'restaurant',
     ]);
     const after = await find('rolf');
     expect(after).toMatchObject({ role: 'user', passwordHash: before!.passwordHash });
@@ -66,7 +68,7 @@ describe.skipIf(!h)('setUserRole (set-role CLI, integration)', () => {
     );
 
     // Promoting is fine: an admin has every service whatever is stored.
-    await expect(setUserRole(database.collections, 'empty', 'admin')).resolves.toHaveLength(2);
+    await expect(setUserRole(database.collections, 'empty', 'admin')).resolves.toHaveLength(3);
   });
 
   it('sets the services in the same step, stored as the API stores them', async () => {
@@ -75,19 +77,19 @@ describe.skipIf(!h)('setUserRole (set-role CLI, integration)', () => {
 
     expect(
       await setUserRole(database.collections, 'mixed', 'user', {
-        services: ['management', 'personal', 'personal'],
+        services: ['restaurant', 'personal', 'personal'],
       }),
-    ).toEqual(['personal', 'management']);
+    ).toEqual(['personal', 'restaurant']);
     expect(await find('mixed')).toMatchObject({
       role: 'user',
-      services: ['personal', 'management'],
+      services: ['personal', 'restaurant'],
     });
 
     // The user signs in with exactly those.
     const mixed = await h!.signIn('mixed');
     expect((await mixed.call('GET', '/auth/me')).body).toMatchObject({
       role: 'user',
-      services: ['personal', 'management'],
+      services: ['personal', 'restaurant'],
     });
   });
 

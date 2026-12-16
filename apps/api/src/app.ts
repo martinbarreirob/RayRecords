@@ -26,6 +26,7 @@ import { manufacturersRoutes } from './modules/manufacturers/routes';
 import { noteCardsRoutes } from './modules/note-cards/routes';
 import { notesRoutes } from './modules/notes/routes';
 import { purchasesRoutes } from './modules/purchases/routes';
+import { restaurantRoutes } from './modules/restaurant/routes';
 import { salesRoutes } from './modules/sales/routes';
 import { vouchersRoutes } from './modules/vouchers/routes';
 import { cashRoutes } from './modules/cash/routes';
@@ -109,6 +110,7 @@ export async function buildApp({ config, database }: AppOptions): Promise<Fastif
       await api.register(purchasesRoutes);
       await api.register(dashboardRoutes);
       await api.register(businessRoutes);
+      await api.register(restaurantRoutes);
     },
     { prefix: '/api' },
   );

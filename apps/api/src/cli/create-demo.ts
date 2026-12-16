@@ -59,6 +59,9 @@ async function main() {
       c.vouchers,
       c.cashCloses,
       c.cashMovements,
+      c.restaurantPlans,
+      c.restaurantSettings,
+      c.reservations,
     ];
     for (const collection of own) {
       if (!collection.collectionName.startsWith(PREFIX)) {

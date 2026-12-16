@@ -9,7 +9,7 @@ import { parseServices } from './services-arg';
  * Changes the role of an existing user, without touching its password or its sessions.
  *   pnpm --filter @rayrecords/api set-role <username> <admin|user> [--services a,b]
  *   docker compose exec api node dist/cli/set-role.js <username> <admin|user> [--services a,b]
- * With --services (like `personal,management`) the stored list is replaced in the same step. As in
+ * With --services (like `personal,restaurant`) the stored list is replaced in the same step. As in
  * the API, a `user` needs at least one service: demoting an account whose stored list grants none
  * is refused unless --services gives it some.
  */

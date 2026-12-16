@@ -5,7 +5,7 @@ import type { UserDoc } from '../../db/documents';
 import { PASSWORD, createHarness, type Harness, type TestUser } from '../../test/harness';
 
 /*
- * Independent checks of the two services (personal, management). A failing test here
+ * Independent checks of the three services (personal, management, restaurant). A failing test here
  * is a bug report.
  */
 
@@ -33,12 +33,12 @@ describe.skipIf(!h)('services, adversarial checks (integration)', { timeout: 60_
     return fields.status === 'disabled' ? undefined : harness.signIn(username);
   };
 
-  const personalRoutes = () =>
+  const restaurantRoutes = () =>
     harness.app.routeAccess.filter(
       (route) =>
         route.method !== 'HEAD' &&
         Array.isArray(route.access) &&
-        (route.access as ServiceId[]).includes('personal'),
+        (route.access as ServiceId[]).includes('restaurant'),
     );
 
   beforeAll(async () => {
@@ -50,9 +50,9 @@ describe.skipIf(!h)('services, adversarial checks (integration)', { timeout: 60_
   });
 
   describe('route access by stored model', () => {
-    it('refuses every personal route to a current management-only user', async () => {
+    it('refuses every restaurant route to a current management-only user', async () => {
       const user = await harness.createUser('gestora', undefined, { services: ['management'] });
-      const routes = personalRoutes();
+      const routes = restaurantRoutes();
       expect(routes.length).toBeGreaterThan(5);
       for (const route of routes) {
         const response = await user.call(route.method as 'GET', fill(route.url));
@@ -64,6 +64,7 @@ describe.skipIf(!h)('services, adversarial checks (integration)', { timeout: 60_
     it('ignores unknown ids in a stored list', async () => {
       const user = (await insertLike('marcado', { services: ['notes', 'management'] }))!;
       expect((await user.call('GET', '/auth/me')).body.services).toEqual(['management']);
+      expect((await user.call('GET', '/restaurant/plans')).status).toBe(403);
       expect((await user.call('GET', '/lists')).status).toBe(403);
     });
 
@@ -75,7 +76,7 @@ describe.skipIf(!h)('services, adversarial checks (integration)', { timeout: 60_
       expect((await user.call('GET', '/auth/me')).body.services).toEqual([]);
       expect((await user.call('GET', '/account')).body.services).toEqual([]);
       expect((await user.call('GET', '/business')).status).toBe(200);
-      for (const url of ['/lists', '/stock/products']) {
+      for (const url of ['/lists', '/stock/products', '/restaurant/plans']) {
         expect((await user.call('GET', url)).status, url).toBe(403);
       }
     });
@@ -85,7 +86,7 @@ describe.skipIf(!h)('services, adversarial checks (integration)', { timeout: 60_
     it('neither /auth/me nor /account write role or services', async () => {
       const user = await harness.createUser('lista', 'lista_', { services: ['management'] });
       const before = await users().findOne({ username: 'lista' });
-      const sneaky = { role: 'admin', services: ['personal', 'management'] };
+      const sneaky = { role: 'admin', services: ['personal', 'management', 'restaurant'] };
       expect((await user.call('PATCH', '/auth/me', { theme: 'dark', ...sneaky })).status).toBe(200);
       expect(
         (await user.call('PATCH', '/account', { displayName: 'Lista', ...sneaky })).status,
@@ -94,13 +95,13 @@ describe.skipIf(!h)('services, adversarial checks (integration)', { timeout: 60_
       expect(after!.role).toBeUndefined();
       expect(after!.services).toEqual(before!.services);
       expect((await user.call('GET', '/auth/me')).body.services).toEqual(['management']);
-      expect((await user.call('GET', '/lists')).status).toBe(403);
+      expect((await user.call('GET', '/restaurant/plans')).status).toBe(403);
     });
   });
 
   describe('admin edits', () => {
     it('a real change stores the ids in canonical order and audits them once', async () => {
-      await insertLike('recorte', { services: ['management'] });
+      await insertLike('recorte', { services: ['management', 'restaurant'] });
       const id = await idOf('recorte');
       const narrowed = await admin.call('PATCH', `/admin/users/${id}`, {
         services: ['personal', 'management'],
@@ -128,10 +129,10 @@ describe.skipIf(!h)('services, adversarial checks (integration)', { timeout: 60_
       expect((await users().findOne({ username: 'sinservicios' }))!.role).toBe('admin');
       const ok = await admin.call('PATCH', `/admin/users/${id}`, {
         role: 'user',
-        services: ['management'],
+        services: ['restaurant'],
       });
       expect(ok.status).toBe(200);
-      expect(ok.body.services).toEqual(['management']);
+      expect(ok.body.services).toEqual(['restaurant']);
     });
   });
 });

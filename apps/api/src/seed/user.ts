@@ -71,7 +71,8 @@ type SampleUser = Omit<
  * pending password reset request, so the admin gets the notice on entering), luis
  * (business services), carmen (a full profile with an internal note, the one to edit), marta
  * (disabled) and jorge (a temporary password to change). The password of each is the username.
- * Their collections start empty and get the default catalog on the first sign-in.
+ * Their collections start empty and get the default catalog on the first sign-in; the seeder fills
+ * the restaurant of those who have that service.
  */
 export const SAMPLE_USERS: SampleUser[] = [
   {
@@ -99,7 +100,7 @@ export const SAMPLE_USERS: SampleUser[] = [
     createdDaysAgo: 32,
     lastLoginDaysAgo: 0,
     role: 'user',
-    services: ['management'],
+    services: ['management', 'restaurant'],
     displayName: 'Luis Fernández',
     email: 'luis@example.com',
     phone: '+34 600 333 444',
@@ -117,7 +118,7 @@ export const SAMPLE_USERS: SampleUser[] = [
     createdDaysAgo: 21,
     lastLoginDaysAgo: 2,
     role: 'user',
-    services: ['personal', 'management'],
+    services: ['personal', 'restaurant'],
     displayName: 'Carmen López',
     email: 'carmen@example.com',
     phone: '+34 600 555 666',
@@ -147,7 +148,7 @@ export const SAMPLE_USERS: SampleUser[] = [
     dataPrefix: 'jorge_',
     createdDaysAgo: 3,
     role: 'user',
-    services: ['management'],
+    services: ['restaurant'],
     mustChangePassword: true,
     displayName: 'Jorge Varela',
     phone: '+34 600 777 888',

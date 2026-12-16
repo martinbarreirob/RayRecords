@@ -54,7 +54,10 @@ export const LoginInputSchema = z.object({
 });
 export type LoginInput = z.infer<typeof LoginInputSchema>;
 
-/** Error format shared by the whole API. `details` only appears on validation errors. */
+/**
+ * Error format shared by the whole API. `details` only appears on validation errors; `conflict` on
+ * some 409s, with the record in the way (the reservation holding a table, for example).
+ */
 export const ApiErrorSchema = z.object({
   error: z.object({
     code: z.string(),
@@ -63,3 +66,4 @@ export const ApiErrorSchema = z.object({
   }),
 });
 export type ApiErrorBody = z.infer<typeof ApiErrorSchema>;
+    conflict: z.record(z.string(), z.unknown()).optional(),

@@ -1,6 +1,6 @@
 import { SERVICE_IDS, isServiceId, normalizeServices, type ServiceId } from '@rayrecords/shared';
 
-/** `--services personal,management` as service ids; throws on an unknown one or an empty list. */
+/** `--services personal,restaurant` as service ids; throws on an unknown one or an empty list. */
 export function parseServices(raw: string): ServiceId[] {
   const values = raw
     .split(',')

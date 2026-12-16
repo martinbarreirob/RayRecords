@@ -2,12 +2,21 @@ import { buildApp } from './app';
 import { loadConfig } from './config';
 import { connectDatabase } from './db/client';
 import { ensureIndexes } from './db/indexes';
+import { shiftSampleReservations } from './modules/restaurant/sample-dates';
 
 const config = loadConfig();
 const database = await connectDatabase(config);
 await ensureIndexes(database.collections);
 
 const app = await buildApp({ config, database });
+
+// Sample reservations (seeder, demo user) follow the calendar, so there is always a service to see.
+try {
+  const { moved, days } = await shiftSampleReservations(database.db);
+  if (moved > 0) app.log.info(`Moved ${moved} sample reservations by ${days} days to today`);
+} catch (error) {
+  app.log.error({ err: error }, 'Could not move the sample reservations to today');
+}
 
 // `docker stop` sends SIGTERM: shut down cleanly so in-flight requests and Mongo connections finish.
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {

@@ -10,6 +10,7 @@ import type {
   CalendarEvent,
   CashClose,
   CashCloseRevision,
+  DateOnly,
   CashMovement,
   CashTotals,
   CategorizationRule,
@@ -35,6 +36,9 @@ import type {
   TicketReturn,
   TicketSeries,
   Transaction,
+  Plan,
+  Reservation,
+  RestaurantSettings,
 } from '@rayrecords/shared';
 
 /**
@@ -386,3 +390,36 @@ export interface CredentialDoc {
   counter: number;
   createdAt: Date;
 }
+
+/** A floor plan of the restaurant: the shared `PlanData` with Mongo identity and dates. */
+export type RestaurantPlanDoc = Omit<Plan, 'id' | 'updatedAt'> & {
+  _id: ObjectId;
+  createdAt: Date;
+  updatedAt: Date;
+};
+
+/** The restaurant settings: a single document per user. */
+export type RestaurantSettingsDoc = RestaurantSettings & { _id: 'settings'; updatedAt: Date };
+
+/**
+ * A reservation. `date` and `time` stay as `YYYY-MM-DD` and `HH:mm` of the restaurant (they are a
+ * calendar day and a wall-clock time, not instants). `statusChangedAt` dates the last status change,
+ * so "undo" only works on the same day.
+ */
+export type ReservationDoc = Omit<
+  Reservation,
+  'id' | 'createdAt' | 'updatedAt' | 'seatedAt' | 'finishedAt' | 'statusChangedAt'
+> & {
+  _id: ObjectId;
+  createdAt: Date;
+  updatedAt: Date;
+  seatedAt?: Date;
+  finishedAt?: Date;
+  statusChangedAt?: Date;
+  /**
+   * Only on sample reservations (seeder, demo user): the day the sample was laid out for. The API
+   * moves them on start so they keep falling on today and tomorrow (see `shiftSampleReservations`).
+   * Real reservations never have it.
+   */
+  sampleAnchor?: DateOnly;
+};

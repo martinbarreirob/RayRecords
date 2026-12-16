@@ -101,6 +101,7 @@ describe.skipIf(!h)('user administration (integration)', { timeout: 30_000 }, ()
       expect((await ana.call('GET', '/lists')).status).toBe(200);
       expect((await ana.call('GET', '/accounts')).status).toBe(200);
       expect((await ana.call('GET', '/stock/products')).status).toBe(403);
+      expect((await ana.call('GET', '/restaurant/plans')).status).toBe(403);
     });
 
     it('builds the link on the origin the admin uses', async () => {
@@ -171,7 +172,7 @@ describe.skipIf(!h)('user administration (integration)', { timeout: 30_000 }, ()
     it('lets an admin be created without services (an admin has them all)', async () => {
       const created = await create({ username: 'otra-admin', role: 'admin', services: [] });
       expect(created.status).toBe(201);
-      expect(created.body.user.services).toEqual(['personal', 'management']);
+      expect(created.body.user.services).toEqual(['personal', 'management', 'restaurant']);
     });
   });
 
@@ -184,7 +185,7 @@ describe.skipIf(!h)('user administration (integration)', { timeout: 30_000 }, ()
       expect(byName.root.activeSessions).toBeGreaterThanOrEqual(1);
       expect(byName.root).not.toHaveProperty('notes');
       // The primary account keeps every service (it has no list).
-      expect(byName.martin.services).toEqual(['personal', 'management']);
+      expect(byName.martin.services).toEqual(['personal', 'management', 'restaurant']);
 
       const admins = await root.call('GET', '/admin/users?role=admin');
       expect(admins.body.map((u: { username: string }) => u.username).sort()).toEqual([
@@ -196,6 +197,7 @@ describe.skipIf(!h)('user administration (integration)', { timeout: 30_000 }, ()
       const names = plain.body.map((u: { username: string }) => u.username);
       expect(names).toContain('martin');
       expect(names).not.toContain('root');
+      // A new management user does not get the restaurant: it is a service of its own now.
       expect(byName.temporal.services).toEqual(['management']);
       expect((await root.call('GET', '/admin/users?role=nope')).status).toBe(400);
       expect((await root.call('GET', '/admin/users?status=disabled')).body).toEqual([]);
@@ -242,13 +244,13 @@ describe.skipIf(!h)('user administration (integration)', { timeout: 30_000 }, ()
     it('changes services and role, applied at the next request', async () => {
       const user = await harness.createUser('cambiante', undefined, { services: ['personal'] });
       const id = await idOf('cambiante');
-      expect((await user.call('GET', '/stock/products')).status).toBe(403);
+      expect((await user.call('GET', '/restaurant/plans')).status).toBe(403);
 
       const services = await root.call('PATCH', `/admin/users/${id}`, {
-        services: ['management', 'personal', 'management'],
+        services: ['restaurant', 'personal', 'restaurant'],
       });
-      expect(services.body.services).toEqual(['personal', 'management']);
-      expect((await user.call('GET', '/stock/products')).status).toBe(200);
+      expect(services.body.services).toEqual(['personal', 'restaurant']);
+      expect((await user.call('GET', '/restaurant/plans')).status).toBe(200);
       expect((await root.call('PATCH', `/admin/users/${id}`, { services: ['lists'] })).status).toBe(
         400,
       );
@@ -261,7 +263,7 @@ describe.skipIf(!h)('user administration (integration)', { timeout: 30_000 }, ()
       expect(promoted.body.role).toBe('admin');
       expect((await user.call('GET', '/admin/users')).status).toBe(200);
       const demoted = await root.call('PATCH', `/admin/users/${id}`, { role: 'user' });
-      expect(demoted.body.services).toEqual(['personal', 'management']);
+      expect(demoted.body.services).toEqual(['personal', 'restaurant']);
       expect((await user.call('GET', '/admin/users')).status).toBe(403);
     });
 

@@ -55,12 +55,15 @@ describe('user schemas', () => {
   it('accepts only the current service ids on writes, never the legacy ones', () => {
     const base = { username: 'luis', role: 'user', access: { mode: 'invite' } };
     expect(
-      AdminCreateUserSchema.safeParse({ ...base, services: ['personal', 'management'] }).success,
+      AdminCreateUserSchema.safeParse({
+        ...base,
+        services: ['personal', 'management', 'restaurant'],
+      }).success,
     ).toBe(true);
     for (const legacy of ['notes', 'lists', 'calendar', 'expenses']) {
       expect(AdminCreateUserSchema.safeParse({ ...base, services: [legacy] }).success).toBe(false);
       expect(AdminUpdateUserSchema.safeParse({ services: [legacy] }).success).toBe(false);
     }
-    expect(AdminUpdateUserSchema.safeParse({ services: ['management'] }).success).toBe(true);
+    expect(AdminUpdateUserSchema.safeParse({ services: ['restaurant'] }).success).toBe(true);
   });
 });

@@ -12,6 +12,7 @@ import { prepareTransactions } from '../modules/expenses/prepare';
 import { buildCash } from './cash';
 import { buildCatalog } from './catalog';
 import { buildRectifications } from './rectifications';
+import { buildRestaurant } from './restaurant';
 import { createRng } from './rng';
 import { buildStock } from './stock';
 import { generateCheckingTransactions, withRunningBalance } from './transactions';
@@ -36,6 +37,8 @@ export interface SeedCounts {
   cashMovements: number;
   accounts: number;
   transactions: number;
+  restaurantTables: number;
+  reservations: number;
 }
 
 /**
@@ -75,6 +78,9 @@ export async function seedData(c: Collections, now = new Date()): Promise<SeedCo
   await c.tickets.insertMany([...tickets, ...rectifications]);
   if (cash.closes.length) await c.cashCloses.insertMany(cash.closes);
   await c.cashMovements.insertMany(cash.movements);
+
+  // Restaurant: the room, default settings and reservations for today and tomorrow.
+  const restaurant = await seedRestaurant(c, now);
 
   // Accounts and transactions
   const rng = createRng(42);
@@ -141,7 +147,21 @@ export async function seedData(c: Collections, now = new Date()): Promise<SeedCo
     cashMovements: cash.movements.length,
     accounts: 1,
     transactions: checkingDocs.length,
+    restaurantTables: restaurant.plan.tables.length,
+    reservations: restaurant.reservations.length,
   };
+}
+
+/**
+ * The sample restaurant into `c` (its collections must be empty): the room, default settings and
+ * the reservations for today and tomorrow, which the API keeps moving to the current date.
+ */
+export async function seedRestaurant(c: Collections, now = new Date()) {
+  const restaurant = buildRestaurant(now);
+  await c.restaurantPlans.insertOne(restaurant.plan);
+  await c.restaurantSettings.insertOne(restaurant.settings);
+  await c.reservations.insertMany(restaurant.reservations);
+  return restaurant;
 }
 
 export function formatSeedCounts(n: SeedCounts): string {
@@ -159,5 +179,6 @@ export function formatSeedCounts(n: SeedCounts): string {
     `  cash closes:   ${n.cashCloses} (with ${n.cashMovements} cash movements)`,
     `  accounts:      ${n.accounts}`,
     `  transactions:  ${n.transactions}`,
+    `  restaurant:    ${n.restaurantTables} tables, ${n.reservations} reservations (today and tomorrow)`,
   ].join('\n');
 }

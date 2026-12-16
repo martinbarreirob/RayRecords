@@ -21,6 +21,7 @@ describe('classifyRoute', () => {
   it('reads the first segment under /api', () => {
     expect(classifyRoute('/api/lists/:id/items', 'GET')).toEqual(['personal']);
     expect(classifyRoute('/api/cash-closes/export', 'GET')).toEqual(['management']);
+    expect(classifyRoute('/api/restaurant/plans', 'GET')).toEqual(['restaurant']);
     expect(classifyRoute('/api/admin/users', 'POST')).toBe('admin');
     expect(classifyRoute('/api/health', 'GET')).toBe('open');
     expect(classifyRoute('/api/capture', 'POST')).toEqual(['personal']);
@@ -134,6 +135,8 @@ describe.skipIf(!h)('route access (integration)', { timeout: 30_000 }, () => {
       '/api/dashboard': ['management'],
       'GET /api/business': 'open',
       'PUT /api/business': ['management'],
+      '/api/restaurant/plans': ['restaurant'],
+      'POST /api/restaurant/assign': ['restaurant'],
     };
     for (const [url, access] of Object.entries(expected))
       expect(accessOf(url), url).toEqual(access);
@@ -161,10 +164,11 @@ describe.skipIf(!h)('route access (integration)', { timeout: 30_000 }, () => {
     ]);
   });
 
-  /** Several routes of each service: every personal module and some business ones. */
+  /** Several routes of each service: every personal module, a business one and the restaurant. */
   const probes: Record<ServiceId, string[]> = {
     personal: ['/note-cards', '/lists', '/events', '/accounts', '/expenses/summary'],
     management: ['/stock/products', '/tickets', '/cash/current'],
+    restaurant: ['/restaurant/plans', '/restaurant/settings'],
   };
   const probe = Object.entries(probes).flatMap(([service, urls]) =>
     urls.map((url) => [service as ServiceId, url] as const),
@@ -199,17 +203,22 @@ describe.skipIf(!h)('route access (integration)', { timeout: 30_000 }, () => {
     }
   });
 
-  it('keeps a personal-only user out of management, and the reverse', async () => {
-    for (const url of ['/stock/products', '/tickets', '/cash/current']) {
+  it('keeps a personal-only user out of management and restaurant, and the reverse', async () => {
+    for (const url of ['/stock/products', '/tickets', '/restaurant/plans']) {
       const response = await only.personal.call('GET', url);
       expect(response.status, url).toBe(403);
       expect(response.body.error.code).toBe('service_forbidden');
     }
-    for (const url of ['/note-cards', '/lists', '/events', '/accounts']) {
-      const response = await only.management.call('GET', url);
-      expect(response.status, url).toBe(403);
-      expect(response.body.error.code).toBe('service_forbidden');
+    for (const user of [only.management, only.restaurant]) {
+      for (const url of ['/note-cards', '/lists', '/events', '/accounts']) {
+        const response = await user.call('GET', url);
+        expect(response.status, url).toBe(403);
+        expect(response.body.error.code).toBe('service_forbidden');
+      }
     }
+    // Management and restaurant are separate services now.
+    expect((await only.management.call('GET', '/restaurant/plans')).status).toBe(403);
+    expect((await only.restaurant.call('GET', '/stock/products')).status).toBe(403);
   });
 
   it('keeps every service for accounts without a list (backwards compatible)', async () => {
@@ -226,17 +235,18 @@ describe.skipIf(!h)('route access (integration)', { timeout: 30_000 }, () => {
     });
     expect((await admin.call('GET', '/auth/me')).body.services).toEqual([...SERVICE_IDS]);
     expect((await admin.call('GET', '/stock/products')).status).toBe(200);
+    expect((await admin.call('GET', '/restaurant/plans')).status).toBe(200);
   });
 
   it('applies a change of services at the next request', async () => {
     const user = await harness.createUser('switch', undefined, { services: ['personal'] });
-    expect((await user.call('GET', '/stock/products')).status).toBe(403);
+    expect((await user.call('GET', '/restaurant/plans')).status).toBe(403);
     await harness.database.collections.users.updateOne(
       { username: 'switch' },
-      { $set: { services: ['personal', 'management'] } },
+      { $set: { services: ['personal', 'restaurant'] } },
     );
-    expect((await user.call('GET', '/stock/products')).status).toBe(200);
-    expect((await user.call('GET', '/auth/me')).body.services).toEqual(['personal', 'management']);
+    expect((await user.call('GET', '/restaurant/plans')).status).toBe(200);
+    expect((await user.call('GET', '/auth/me')).body.services).toEqual(['personal', 'restaurant']);
   });
 
   it('leaves the open routes to a user with no service at all', async () => {
@@ -250,7 +260,7 @@ describe.skipIf(!h)('route access (integration)', { timeout: 30_000 }, () => {
   it('lets every user read the business settings, but only management change them', async () => {
     expect((await only.personal.call('GET', '/business')).status).toBe(200);
     expect((await none.call('GET', '/business')).status).toBe(200);
-    const put = await only.personal.call('PUT', '/business', {});
+    const put = await only.restaurant.call('PUT', '/business', {});
     expect(put.status).toBe(403);
     expect(put.body.error.code).toBe('service_forbidden');
     expect((await only.management.call('PUT', '/business', {})).status).not.toBe(403);
@@ -302,9 +312,11 @@ describe.skipIf(!h)('route access (integration)', { timeout: 30_000 }, () => {
     });
 
     it('is closed to users without the personal service', async () => {
-      const response = await only.management.call('POST', '/capture', { text: 'algo' });
-      expect(response.status).toBe(403);
-      expect(response.body.error.code).toBe('service_forbidden');
+      for (const user of [only.management, only.restaurant]) {
+        const response = await user.call('POST', '/capture', { text: 'algo' });
+        expect(response.status).toBe(403);
+        expect(response.body.error.code).toBe('service_forbidden');
+      }
     });
   });
 

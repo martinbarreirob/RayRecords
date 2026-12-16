@@ -46,3 +46,5 @@ export * from './schemas/dashboard';
 export * from './capture/types';
 export * from './capture/parse';
 export { extractPrice } from './capture/price';
+export * from './schemas/restaurant';
+export * from './restaurant';

@@ -11,7 +11,7 @@ import { parseServices } from './services-arg';
  *   pnpm --filter @rayrecords/api create-user <username> [--prefix <dataPrefix>] [--services a,b]
  *   docker compose exec api node dist/cli/create-user.js <username> [--prefix <dataPrefix>] [--services a,b]
  * With --prefix (like `ana_`) a new user keeps its data in its own `ana_*` collections.
- * With --services (like `personal,management`) the user only gets those; without it, every service.
+ * With --services (like `personal,restaurant`) the user only gets those; without it, every service.
  * A new user is a plain `user`; `set-role` makes it an admin.
  * The password is read from the terminal without echo; without a terminal it comes from RR_PASSWORD.
  */

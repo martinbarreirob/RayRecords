@@ -23,9 +23,9 @@ describe('effectiveServices', () => {
   });
 
   it('keeps only the stored known ones, in canonical order, without repeats', () => {
-    expect(effectiveServices('user', ['management', 'personal', 'management', 'chess'])).toEqual([
+    expect(effectiveServices('user', ['restaurant', 'personal', 'restaurant', 'chess'])).toEqual([
       'personal',
-      'management',
+      'restaurant',
     ]);
     expect(effectiveServices('user', ['management'])).toEqual(['management']);
     expect(effectiveServices('user', [])).toEqual([]);
@@ -34,9 +34,9 @@ describe('effectiveServices', () => {
 
 describe('normalizeServices', () => {
   it('orders, removes repeats and drops unknown values', () => {
-    expect(normalizeServices(['management', 'chess', 'personal', 'management'])).toEqual([
+    expect(normalizeServices(['restaurant', 'chess', 'personal', 'restaurant'])).toEqual([
       'personal',
-      'management',
+      'restaurant',
     ]);
     expect(normalizeServices(['notes'])).toEqual([]);
     expect(normalizeServices([])).toEqual([]);
@@ -58,14 +58,15 @@ describe('servicesProblem', () => {
 });
 
 describe('services helpers', () => {
-  it('has exactly two services, each with a Spanish label and a description', () => {
-    expect(SERVICE_IDS).toEqual(['personal', 'management']);
+  it('has exactly three services, each with a Spanish label and a description', () => {
+    expect(SERVICE_IDS).toEqual(['personal', 'management', 'restaurant']);
     for (const id of SERVICE_IDS) {
       expect(SERVICE_LABELS[id]).toBeTruthy();
       expect(SERVICE_DESCRIPTIONS[id]).toBeTruthy();
     }
     expect(SERVICE_LABELS.personal).toBe('Personal');
     expect(SERVICE_LABELS.management).toBe('Gestión');
+    expect(SERVICE_LABELS.restaurant).toBe('Restauración');
     expect(SERVICE_DESCRIPTIONS.personal).toBe('Notas, listas, calendario y gastos');
   });
 
@@ -75,7 +76,7 @@ describe('services helpers', () => {
 
   it('tells service ids apart from anything else, old ids included', () => {
     expect(isServiceId('personal')).toBe(true);
-    expect(isServiceId('management')).toBe(true);
+    expect(isServiceId('restaurant')).toBe(true);
     expect(isServiceId('lists')).toBe(false);
     expect(isServiceId('admin')).toBe(false);
     expect(isServiceId(3)).toBe(false);

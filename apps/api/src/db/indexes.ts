@@ -117,6 +117,21 @@ export async function ensureIndexes(c: Collections): Promise<void> {
       { key: { createdAt: -1 }, name: 'created' },
     ]),
 
+    // Only one default plan: the partial unique index makes a second `isDefault: true` fail.
+    c.restaurantPlans.createIndexes([
+      {
+        key: { isDefault: 1 },
+        unique: true,
+        partialFilterExpression: { isDefault: true },
+        name: 'isDefault_unique',
+      },
+    ]),
+
+    // The day's service (the book, the planner, the availability check) and its order by time.
+    c.reservations.createIndexes([
+      { key: { date: 1, serviceId: 1, time: 1 }, name: 'date_service_time' },
+    ]),
+
     userIndexes(c),
 
     sessionIndexes(c),

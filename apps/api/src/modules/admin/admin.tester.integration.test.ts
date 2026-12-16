@@ -58,7 +58,7 @@ describe.skipIf(!h)(
         const response = await user.call('PATCH', '/auth/me', {
           theme: 'dark',
           role: 'admin',
-          services: ['personal', 'management'],
+          services: ['personal', 'management', 'restaurant'],
           status: 'active',
           mustChangePassword: false,
           notes: 'x',
@@ -70,6 +70,7 @@ describe.skipIf(!h)(
         expect(doc!.notes).toBeUndefined();
         expect((await user.call('GET', '/admin/users')).status).toBe(403);
         expect((await user.call('GET', '/stock/products')).status).toBe(403);
+        expect((await user.call('GET', '/restaurant/plans')).status).toBe(403);
       });
 
       it('PATCH /account ignores username, dataPrefix, status, passwordHash and mustChangePassword', async () => {
@@ -167,12 +168,12 @@ describe.skipIf(!h)(
       it('normalizes repeated services on create', async () => {
         const created = await create({
           username: 'repetidos',
-          services: ['management', 'personal', 'management'],
+          services: ['restaurant', 'personal', 'restaurant'],
         });
         expect(created.status).toBe(201);
         expect((await c().users.findOne({ username: 'repetidos' }))!.services).toEqual([
           'personal',
-          'management',
+          'restaurant',
         ]);
       });
     });
@@ -339,7 +340,10 @@ describe.skipIf(!h)(
           captureAlias: 'compra',
         });
         expect(list.status).toBe(201);
-        await c().users.updateOne({ username: 'captura' }, { $set: { services: ['management'] } });
+        await c().users.updateOne(
+          { username: 'captura' },
+          { $set: { services: ['management', 'restaurant'] } },
+        );
         const denied = await both.call('POST', '/capture', { text: 'compra: leche' });
         expect(denied.status).toBe(403);
         expect(denied.body.error.code).toBe('service_forbidden');
@@ -350,8 +354,15 @@ describe.skipIf(!h)(
     describe('backwards compatibility', () => {
       it('an account without services, status or role keeps every service', async () => {
         const me = await harness.call('GET', '/auth/me');
-        expect(me.body.services).toEqual(['personal', 'management']);
-        for (const url of ['/lists', '/note-cards', '/events', '/accounts', '/stock/products']) {
+        expect(me.body.services).toEqual(['personal', 'management', 'restaurant']);
+        for (const url of [
+          '/lists',
+          '/note-cards',
+          '/events',
+          '/accounts',
+          '/stock/products',
+          '/restaurant/plans',
+        ]) {
           expect((await harness.call('GET', url)).status, url).toBe(200);
         }
       });

@@ -3,19 +3,21 @@
  * them, so they live apart from the Zod schemas (the package is `sideEffects: false`).
  */
 
-export const SERVICE_IDS = ['personal', 'management'] as const;
+export const SERVICE_IDS = ['personal', 'management', 'restaurant'] as const;
 export type ServiceId = (typeof SERVICE_IDS)[number];
 
 /** Spanish labels, as the navigation and the administration screens show them. */
 export const SERVICE_LABELS: Readonly<Record<ServiceId, string>> = {
   personal: 'Personal',
   management: 'Gestión',
+  restaurant: 'Restauración',
 };
 
 /** One line per service, for the administration screens that let an admin choose them. */
 export const SERVICE_DESCRIPTIONS: Readonly<Record<ServiceId, string>> = {
   personal: 'Notas, listas, calendario y gastos',
   management: 'Ventas, caja, stock, tickets y compras',
+  restaurant: 'Planos, reservas y servicio de sala',
 };
 
 /** What a user created from the administration area starts with; the admin can change it. */

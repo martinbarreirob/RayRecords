@@ -2,7 +2,7 @@ import { loadConfig } from '../config';
 import { connectDatabase } from '../db/client';
 import { ensureIndexes } from '../db/indexes';
 import { buildActivity } from './activity';
-import { formatSeedCounts, seedData } from './data';
+import { formatSeedCounts, seedData, seedRestaurant } from './data';
 import { SAMPLE_USERS, seedUser } from './user';
 
 /**
@@ -38,6 +38,14 @@ async function main() {
     const now = new Date();
     const counts = await seedData(c, now);
 
+    // The sample users with the restaurant service get the sample room and reservations too.
+    const withRestaurant: string[] = [];
+    for (const sample of SAMPLE_USERS) {
+      if (sample.username === username || !sample.services?.includes('restaurant')) continue;
+      await seedRestaurant(await database.forUser(sample.dataPrefix), now);
+      withRestaurant.push(sample.username);
+    }
+
     // The account history the activity screens show.
     const users = await c.users.find({}, { projection: { username: 1 } }).toArray();
     const admin = users.find((user) => user.username === username)!;
@@ -53,6 +61,7 @@ async function main() {
       [
         formatSeedCounts(counts),
         `  users:         ${username} (admin) + ${sample}; password = username`,
+        `  restaurant of: ${withRestaurant.join(', ') || 'nobody else'}`,
         `  activity:      ${activity.length} audit events`,
       ].join('\n'),
     );

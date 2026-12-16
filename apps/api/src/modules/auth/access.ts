@@ -55,6 +55,9 @@ export const ROUTE_ACCESS: Readonly<Record<string, AccessRule>> = {
   dashboard: ['management'],
   // The shell shows the business name and logo to everyone; changing them is management.
   business: { read: 'open', write: ['management'] },
+
+  // Restaurant: floor plans, reservations, the table planner and the restaurant settings.
+  restaurant: ['restaurant'],
 };
 
 const READ_METHODS = new Set(['GET', 'HEAD']);

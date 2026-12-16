@@ -9,6 +9,8 @@ export class ApiError extends Error {
     readonly code: string,
     message: string,
     readonly details?: { path: string; message: string }[],
+    /** The record in the way of a 409 (for example the reservation holding a table). */
+    readonly conflict?: Record<string, unknown>,
   ) {
     super(message);
   }
@@ -49,6 +51,7 @@ export function registerErrorHandling(app: FastifyInstance): void {
           code: error.code,
           message: error.message,
           ...(error.details && { details: error.details }),
+          ...(error.conflict && { conflict: error.conflict }),
         },
       };
     } else {
