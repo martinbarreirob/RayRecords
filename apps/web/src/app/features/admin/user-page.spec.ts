@@ -18,7 +18,7 @@ const ME: User = {
   theme: 'light',
   contrast: false,
   role: 'admin',
-  services: ['personal', 'management'],
+  services: ['personal', 'management', 'restaurant'],
   mustChangePassword: false,
 };
 
@@ -206,6 +206,7 @@ describe('UserPage', () => {
       expect(panel(fixture).getAttribute('aria-labelledby')).toBe('user-tab-' + tab);
       expect(navigateTab).toHaveBeenLastCalledWith(
         [],
+    expect(readValue(fixture, 'Servicios')).not.toContain('Restauración');
         expect.objectContaining({ queryParams: { tab }, queryParamsHandling: 'merge' }),
       );
     }
@@ -301,12 +302,12 @@ describe('UserPage', () => {
 
     // The same for the role and services, and for the notes.
     click(fixture, '.edit-access');
-    el(fixture).querySelector<HTMLInputElement>('#user-service-management')!.click();
+    el(fixture).querySelector<HTMLInputElement>('#user-service-restaurant')!.click();
     fixture.detectChanges();
     await fixture.whenStable();
     expect(button(fixture, '.save-access').disabled).toBe(false);
     click(fixture, '.cancel-access');
-    expect(readValue(fixture, 'Servicios')).not.toContain('Gestión');
+    expect(readValue(fixture, 'Servicios')).not.toContain('Restauración');
     click(fixture, '.edit-access');
     expect(button(fixture, '.save-access').disabled).toBe(true);
 
@@ -328,12 +329,12 @@ describe('UserPage', () => {
     expect(notices.current()?.text).toBe('Perfil guardado.');
 
     click(fixture, '.edit-access');
-    el(fixture).querySelector<HTMLInputElement>('#user-service-management')!.click();
+    el(fixture).querySelector<HTMLInputElement>('#user-service-restaurant')!.click();
     fixture.detectChanges();
     await fixture.whenStable();
     click(fixture, '.save-access');
     expect(api.updateUser).toHaveBeenLastCalledWith(ANA_ID, {
-      services: ['personal', 'management'],
+      services: ['personal', 'restaurant'],
     });
     expect(el(fixture).querySelector('.save-access')).toBeNull();
   });
@@ -343,10 +344,10 @@ describe('UserPage', () => {
     await edit(fixture, 'profile');
     type(el(fixture), '#user-phone', '600 999 888', fixture);
     await edit(fixture, 'access');
-    el(fixture).querySelector<HTMLInputElement>('#user-service-management')!.click();
+    el(fixture).querySelector<HTMLInputElement>('#user-service-restaurant')!.click();
     fixture.detectChanges();
     click(fixture, '.save-access');
-    expect(api.updateUser).toHaveBeenCalledWith(ANA_ID, { services: ['personal', 'management'] });
+    expect(api.updateUser).toHaveBeenCalledWith(ANA_ID, { services: ['personal', 'restaurant'] });
     expect(el(fixture).querySelector<HTMLInputElement>('#user-phone')?.value).toBe('600 999 888');
   });
 
@@ -374,6 +375,7 @@ describe('UserPage', () => {
     )!;
     admin.click();
     fixture.detectChanges();
+      'user-service-restaurant',
     expect(cards().every((input) => input.checked && input.disabled)).toBe(true);
     expect(el(fixture).querySelector('app-service-cards')?.textContent).toContain(
       'Un administrador tiene todos los servicios',

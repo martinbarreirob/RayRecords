@@ -18,7 +18,7 @@ const ME: User = {
   theme: 'light',
   contrast: false,
   role: 'admin',
-  services: ['personal', 'management'],
+  services: ['personal', 'management', 'restaurant'],
   mustChangePassword: false,
 };
 

@@ -10,7 +10,7 @@ import {
   type Transaction,
 } from '@rayrecords/shared';
 import { formatCents } from '../format';
-import { MANAGEMENT_SECTIONS, canVisit, type NavUser } from '../nav/areas';
+import { MANAGEMENT_SECTIONS, RESTAURANT_SECTIONS, canVisit, type NavUser } from '../nav/areas';
 import { GO_TARGETS, shortcutLabel, type GoKey } from './go-shortcuts';
 
 /**
@@ -23,7 +23,8 @@ export type PaletteKind =
   'list' | 'item' | 'note' | 'expense' | 'product' | 'ticket' | 'command' | 'capture';
 
 /** Type filter chips (Tab and Shift+Tab cycle through the ones the user sees). */
-export type PaletteFilter = 'all' | 'lists' | 'notes' | 'expenses' | 'management' | 'commands';
+export type PaletteFilter =
+  'all' | 'lists' | 'notes' | 'expenses' | 'management' | 'restaurant' | 'commands';
 
 export interface PaletteFilterOption {
   id: PaletteFilter;
@@ -38,6 +39,7 @@ export const PALETTE_FILTERS: readonly PaletteFilterOption[] = [
   { id: 'notes', label: 'Notas', needs: 'personal' },
   { id: 'expenses', label: 'Gastos', needs: 'personal' },
   { id: 'management', label: 'Gestión', needs: 'management' },
+  { id: 'restaurant', label: 'Restauración', needs: 'restaurant' },
   { id: 'commands', label: 'Comandos' },
 ];
 
@@ -46,8 +48,8 @@ export function paletteFilters(services: readonly ServiceId[]): PaletteFilterOpt
   return PALETTE_FILTERS.filter((option) => !option.needs || services.includes(option.needs));
 }
 
-/** The area a result belongs to: the "Gestión" chip keeps its own. */
-export type PaletteArea = 'management';
+/** The area a result belongs to: the "Gestión" and "Restauración" chips keep theirs. */
+export type PaletteArea = 'management' | 'restaurant';
 
 /** What a result does when chosen. Just data: the component runs it. */
 export type PaletteAction =
@@ -70,7 +72,7 @@ export interface PaletteResult {
   shortcut?: readonly string[];
   score: number;
   action: PaletteAction;
-  /** Set on the results of the management area (the "Gestión" chip keeps them). */
+  /** Set on the results of the management or restaurant area (that area's chip keeps them). */
   area?: PaletteArea;
 }
 
@@ -286,6 +288,23 @@ const COMMANDS: readonly CommandDef[] = [
     action: { type: 'go', url: '/gestion/stock?nuevo=1' },
     area: 'management',
     hint: () => 'en el stock',
+  },
+  // Restaurant (its own service and chip): its sections and a new reservation.
+  ...RESTAURANT_SECTIONS.map((section): CommandDef => ({
+    id: `go-restauracion-${section.url.split('/').pop()}`,
+    label: section.label === 'Ajustes' ? 'Ir a Ajustes de restauración' : `Ir a ${section.label}`,
+    keywords: `restauracion restaurante sala mesas comensales ${section.label} abrir ir`,
+    hint: () => 'restauración',
+    area: 'restaurant',
+    action: { type: 'go', url: section.url },
+  })),
+  {
+    id: 'new-reservation',
+    label: 'Nueva reserva',
+    keywords: 'restauracion restaurante reservar mesa comensales anadir crear',
+    action: { type: 'go', url: '/restauracion/reservas?nueva=1' },
+    area: 'restaurant',
+    hint: () => 'restauración',
   },
   {
     id: 'account',
@@ -548,6 +567,8 @@ const FILTER_KINDS: Record<PaletteFilter, readonly PaletteKind[] | null> = {
   notes: ['note'],
   expenses: ['expense'],
   management: ['product', 'ticket'],
+  // No searchable data of its own yet: the chip keeps the restaurant commands (see `keeps`).
+  restaurant: [],
   commands: ['command', 'capture'],
 };
 
@@ -557,11 +578,11 @@ export function matchesFilter(kind: PaletteKind, filter: PaletteFilter): boolean
 }
 
 /**
- * Like `matchesFilter`, but an area chip ("Gestión") keeps every result of its area, its commands
- * included, and nothing else.
+ * Like `matchesFilter`, but an area chip ("Gestión", "Restauración") keeps every result of its area,
+ * its commands included, and nothing else.
  */
 function keeps(result: PaletteResult, filter: PaletteFilter): boolean {
-  if (filter === 'management') return result.area === filter;
+  if (filter === 'management' || filter === 'restaurant') return result.area === filter;
   return matchesFilter(result.kind, filter);
 }
 

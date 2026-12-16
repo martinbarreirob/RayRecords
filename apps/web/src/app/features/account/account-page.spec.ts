@@ -15,7 +15,7 @@ const PROFILE: AccountProfile = {
   displayName: 'Ana',
   email: 'ana@ejemplo.es',
   role: 'user',
-  services: ['personal', 'management'],
+  services: ['personal', 'restaurant'],
   createdAt: '2026-11-01T10:00:00.000Z',
   passwordChangedAt: '2026-11-02T10:00:00.000Z',
 };
@@ -26,7 +26,7 @@ const USER: User = {
   theme: 'light',
   contrast: false,
   role: 'user',
-  services: ['personal', 'management'],
+  services: ['personal', 'restaurant'],
   mustChangePassword: false,
   displayName: 'Ana',
   email: 'ana@ejemplo.es',
@@ -98,7 +98,7 @@ describe('AccountPage', () => {
     const text = el(fixture).textContent ?? '';
     expect(text).toContain('Mi cuenta');
     expect(text).toContain('Personal');
-    expect(text).toContain('Gestión');
+    expect(text).toContain('Restauración');
     expect(el(fixture).querySelector<HTMLInputElement>('#account-email')?.value).toBe(
       'ana@ejemplo.es',
     );

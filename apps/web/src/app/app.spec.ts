@@ -72,7 +72,7 @@ describe('App', () => {
         theme: 'system',
         contrast: false,
         role: 'user',
-        services: ['personal', 'management'],
+        services: ['personal', 'management', 'restaurant'],
         mustChangePassword: false,
       });
     const fixture = TestBed.createComponent(App);
@@ -94,6 +94,7 @@ describe('App', () => {
     expect(tabs.map((a) => a.querySelector('.tab-text:not(.short)')?.textContent?.trim())).toEqual([
       'Personal',
       'Gestión',
+      'Restauración',
     ]);
     expect(tabs[0]?.getAttribute('aria-current')).toBe('true');
     expect(tabs[1]?.getAttribute('aria-current')).toBeNull();
@@ -106,7 +107,7 @@ describe('App', () => {
       theme: 'system',
       contrast: false,
       role: 'user',
-      services: ['personal', 'management'],
+      services: ['personal', 'management', 'restaurant'],
       mustChangePassword: false,
     });
     const router = TestBed.inject(Router);
@@ -138,7 +139,7 @@ describe('App', () => {
       theme: 'system',
       contrast: false,
       role: 'user',
-      services: ['personal', 'management'],
+      services: ['personal', 'management', 'restaurant'],
       mustChangePassword: false,
     });
     const router = TestBed.inject(Router);
@@ -151,12 +152,12 @@ describe('App', () => {
     await router.navigateByUrl('/gastos');
     await fixture.whenStable();
     fixture.detectChanges();
-    expect(hrefs()).toEqual(['/gastos', '/gestion/dashboard']);
+    expect(hrefs()).toEqual(['/gastos', '/gestion/dashboard', '/restauracion/reservas']);
 
     await router.navigateByUrl('/gestion/tickets');
     await fixture.whenStable();
     fixture.detectChanges();
-    expect(hrefs()).toEqual(['/gastos', '/gestion/tickets']);
+    expect(hrefs()).toEqual(['/gastos', '/gestion/tickets', '/restauracion/reservas']);
   });
 
   it('with a session includes the logout button and no capture bar', async () => {
@@ -201,7 +202,7 @@ describe('App', () => {
       theme: 'light',
       contrast: false,
       role: 'user',
-      services: ['personal', 'management'],
+      services: ['personal', 'management', 'restaurant'],
       mustChangePassword: false,
     });
     const fixture = TestBed.createComponent(App);
@@ -239,7 +240,7 @@ describe('App', () => {
       theme: 'dark',
       contrast: true,
       role: 'user',
-      services: ['personal', 'management'],
+      services: ['personal', 'management', 'restaurant'],
       mustChangePassword: false,
     });
     await render(false);
@@ -257,7 +258,7 @@ describe('App', () => {
       theme: 'dark',
       contrast: false,
       role: 'user',
-      services: ['personal', 'management'],
+      services: ['personal', 'management', 'restaurant'],
       mustChangePassword: false,
     });
     await render(false);
@@ -299,7 +300,7 @@ describe('App', () => {
       theme: 'system',
       contrast: false,
       role: 'user',
-      services: ['personal', 'management'],
+      services: ['personal', 'management', 'restaurant'],
       mustChangePassword: false,
     });
     const fixture = TestBed.createComponent(App);
@@ -346,7 +347,7 @@ describe('App', () => {
       theme: 'system',
       contrast: false,
       role: 'admin',
-      services: ['personal', 'management'],
+      services: ['personal', 'management', 'restaurant'],
       mustChangePassword: false,
     });
     const fixture = TestBed.createComponent(App);
@@ -399,12 +400,12 @@ describe('App', () => {
       expect(links).toEqual(['Notas', 'Listas', 'Calendario', 'Gastos']);
     });
 
-    it('management is an area of its own service', async () => {
-      const el = await renderAs({ services: ['management'] });
+    it('management and restaurant are separate areas, each of its own service', async () => {
+      const el = await renderAs({ services: ['restaurant'] });
       const tabs = [...el.querySelectorAll('header .areas a .tab-text:not(.short)')].map((a) =>
         a.textContent?.trim(),
       );
-      expect(tabs).toEqual(['Gestión']);
+      expect(tabs).toEqual(['Restauración']);
     });
 
     it('an admin also gets the administration area', async () => {
@@ -413,7 +414,7 @@ describe('App', () => {
       const tabs = [...el.querySelectorAll('header .areas a .tab-text:not(.short)')].map((a) =>
         a.textContent?.trim(),
       );
-      expect(tabs).toEqual(['Personal', 'Gestión', 'Administración']);
+      expect(tabs).toEqual(['Personal', 'Gestión', 'Restauración', 'Administración']);
     });
 
     it('the user menu shows the name and email, «Mi cuenta» and, for admins, «Administración»', async () => {
@@ -439,10 +440,10 @@ describe('App', () => {
       expect(navigate).not.toHaveBeenCalled();
       // An admin took personal away: the interceptor reads the user again, the shell follows.
       TestBed.inject(AuthStore).user.update(
-        (user) => user && { ...user, services: ['management'] },
+        (user) => user && { ...user, services: ['restaurant'] },
       );
       TestBed.tick();
-      expect(navigate).toHaveBeenCalledWith('/gestion/dashboard');
+      expect(navigate).toHaveBeenCalledWith('/restauracion/reservas');
       expect(TestBed.inject(NoticeService).current()?.text).toBe(
         'Ya no tienes acceso a esa sección.',
       );

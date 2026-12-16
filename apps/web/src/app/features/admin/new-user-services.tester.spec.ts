@@ -36,7 +36,8 @@ describe('UsersPage new user services (tester)', () => {
   const dialog = () => document.querySelector<HTMLElement>('.new-user-dialog')!;
   const box = (service: string) =>
     dialog().querySelector<HTMLInputElement>(`#new-user-service-${service}`)!;
-  const checked = () => ['personal', 'management'].filter((service) => box(service).checked);
+  const checked = () =>
+    ['personal', 'management', 'restaurant'].filter((service) => box(service).checked);
   function typeIn(selector: string, text: string, fixture: ComponentFixture<UsersPage>): void {
     const input = dialog().querySelector<HTMLInputElement>(selector)!;
     input.value = text;
@@ -82,21 +83,23 @@ describe('UsersPage new user services (tester)', () => {
   it('keeps the chosen services across admin and back, and sends them', async () => {
     const { fixture, api } = await setup();
     typeIn('#new-user-username', 'rosa', fixture);
-    box('management').click();
+    box('restaurant').click();
     fixture.detectChanges();
-    expect(checked()).toEqual(['personal', 'management']);
+    expect(checked()).toEqual(['personal', 'restaurant']);
 
     role('Administrador', fixture);
-    expect(checked()).toEqual(['personal', 'management']);
-    expect([box('personal'), box('management')].every((b) => b.disabled)).toBe(true);
+    expect(checked()).toEqual(['personal', 'management', 'restaurant']);
+    expect([box('personal'), box('management'), box('restaurant')].every((b) => b.disabled)).toBe(
+      true,
+    );
 
     role('Usuario', fixture);
-    expect(checked()).toEqual(['personal', 'management']);
+    expect(checked()).toEqual(['personal', 'restaurant']);
     expect(box('management').disabled).toBe(false);
 
     await submit(fixture);
     expect(api.createUser).toHaveBeenCalledWith(
-      expect.objectContaining({ role: 'user', services: ['personal', 'management'] }),
+      expect.objectContaining({ role: 'user', services: ['personal', 'restaurant'] }),
     );
   });
 
@@ -110,7 +113,7 @@ describe('UsersPage new user services (tester)', () => {
     expect(api.createUser).toHaveBeenCalledWith(
       expect.objectContaining({
         role: 'admin',
-        services: ['personal', 'management'],
+        services: ['personal', 'management', 'restaurant'],
       }),
     );
   });
@@ -136,7 +139,7 @@ describe('UsersPage new user services (tester)', () => {
 
     it('asks before closing when only the services were changed', async () => {
       const { fixture } = await setup();
-      box('management').click();
+      box('restaurant').click();
       fixture.detectChanges();
       await escape(fixture);
       expect(leaving()?.textContent).toContain('Se perderá');
@@ -145,7 +148,7 @@ describe('UsersPage new user services (tester)', () => {
       // «Seguir aquí» keeps the choice.
       dialog().querySelector<HTMLButtonElement>('.stay')!.click();
       fixture.detectChanges();
-      expect(checked()).toEqual(['personal', 'management']);
+      expect(checked()).toEqual(['personal', 'restaurant']);
     });
 
     it('asks too when Personal was unticked, leaving no service', async () => {

@@ -1,0 +1,360 @@
+@use '../../core/ui/breakpoints' as bp;
+@use '../../core/ui/fit-viewport';
+
+// The editor fills the window under the header: the canvas takes the whole width and the tools,
+// the popover and the sheets float on it; only a sheet's body scrolls.
+.shell {
+  @include fit-viewport.screen(520px, var(--space-4), true);
+}
+
+.picker {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+:host ::ng-deep .plan-select {
+  min-width: 14rem;
+}
+
+// A fixed slot as wide as the longest state («Cambios sin guardar»): the header keeps its layout
+// when the state changes instead of wrapping the plan picker to a new line.
+.save-state {
+  flex: none;
+  inline-size: 10.5rem;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  text-align: end;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+
+  &.dirty {
+    color: var(--warning);
+  }
+}
+
+.editor {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  flex: 1 1 0;
+  min-height: 0;
+
+  &.read-only {
+    grid-template-rows: minmax(0, 1fr) auto;
+    gap: var(--space-3);
+  }
+}
+
+// The canvas fills the stage; the floating pieces are laid over it.
+.stage {
+  position: relative;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.canvas {
+  position: absolute;
+  inset: 0;
+}
+
+// Floating surfaces on the canvas share one look: a card lifted by a medium shadow.
+.toolbar,
+.corner,
+.sheet,
+.popover {
+  position: absolute;
+  z-index: 1;
+}
+
+.toolbar {
+  top: var(--space-3);
+  left: var(--space-3);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: var(--space-1);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  box-shadow: var(--shadow-md);
+
+  .btn.on {
+    background: var(--accent-soft);
+    color: var(--text);
+  }
+}
+
+.sep {
+  height: 1px;
+  margin: 2px 0;
+  background: var(--line);
+}
+
+.tool {
+  position: relative;
+}
+
+.menu {
+  position: absolute;
+  top: 0;
+  left: calc(100% + var(--space-2));
+  display: flex;
+  flex-direction: column;
+  min-width: 13rem;
+  padding: var(--space-1);
+  box-shadow: var(--shadow-md);
+}
+
+.menu-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  min-height: var(--control-height);
+  padding: 0 var(--space-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: var(--text-sm);
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+
+  &:hover,
+  &:focus-visible {
+    background: var(--surface-2);
+  }
+
+  .muted {
+    margin: 0;
+    font-size: var(--text-xs);
+  }
+}
+
+.corner {
+  top: var(--space-3);
+  right: var(--space-3);
+  display: flex;
+  gap: var(--space-1);
+}
+
+.pill {
+  gap: var(--space-1);
+  border-radius: var(--radius-pill);
+  box-shadow: var(--shadow-sm);
+
+  &[aria-expanded='true'] {
+    border-color: var(--line-strong);
+    background: var(--accent-soft);
+  }
+
+  &.warning {
+    border-color: var(--warning);
+    background: var(--warning-soft);
+    color: var(--warning);
+  }
+
+  &.danger {
+    border-color: var(--danger);
+    background: var(--danger-soft);
+    color: var(--danger);
+  }
+
+  .badge {
+    padding: 0 6px;
+  }
+}
+
+// Kept in step with SHEET_WIDTH_PX in plan-page.ts (the popover keeps clear of it).
+.sheet {
+  top: calc(var(--space-3) + 28px + var(--space-2));
+  right: var(--space-3);
+  display: flex;
+  flex-direction: column;
+  width: 22rem;
+  padding: 0;
+  max-height: calc(100% - 2 * var(--space-3) - 28px - var(--space-2));
+  box-shadow: var(--shadow-md);
+}
+
+.sheet-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4);
+  border-bottom: 1px solid var(--line-soft);
+
+  h2 {
+    flex: 1 1 auto;
+    margin: 0;
+    font-size: var(--text-base);
+  }
+}
+
+.sheet-body {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: var(--space-3) var(--space-4) var(--space-4);
+}
+
+// The popover next to the selection; its pointer (a turned square) meets the selection at --caret.
+.popover {
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  width: 18rem;
+  padding: 0;
+  box-shadow: var(--shadow-md);
+  user-select: text;
+
+  &::before {
+    content: '';
+    position: absolute;
+    width: 10px;
+    height: 10px;
+    border: 1px solid var(--line);
+    background: var(--surface);
+    transform: rotate(45deg);
+  }
+
+  // The body scrolls, not the card, so the pointer outside its edge is not clipped.
+  .popover-body {
+    min-height: 0;
+    padding: var(--space-3) var(--space-4) var(--space-4);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  &[data-side='right']::before {
+    top: calc(var(--caret, 24px) - 5px);
+    left: -6px;
+    border-width: 0 0 1px 1px;
+  }
+
+  &[data-side='left']::before {
+    top: calc(var(--caret, 24px) - 5px);
+    right: -6px;
+    border-width: 1px 1px 0 0;
+  }
+
+  &[data-side='below']::before {
+    top: -6px;
+    left: calc(var(--caret, 24px) - 5px);
+    border-width: 1px 0 0 1px;
+  }
+
+  &[data-side='above']::before {
+    bottom: -6px;
+    left: calc(var(--caret, 24px) - 5px);
+    border-width: 0 1px 1px 0;
+  }
+}
+
+.muted {
+  margin: 0 0 var(--space-2);
+  font-size: var(--text-sm);
+}
+
+.hint {
+  margin: var(--space-3) 0 0;
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+
+.issues,
+.combos {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: var(--space-2) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.issue {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  width: 100%;
+  padding: var(--space-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--warning-soft);
+  color: inherit;
+  font: inherit;
+  font-size: var(--text-sm);
+  text-align: left;
+  cursor: pointer;
+
+  app-icon {
+    margin-top: 2px;
+    color: var(--warning);
+  }
+
+  &.error {
+    background: var(--danger-soft);
+
+    app-icon {
+      color: var(--danger);
+    }
+  }
+}
+
+.combos li {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+
+  &.off {
+    opacity: 0.6;
+  }
+}
+
+.combo-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.combo-covers {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-sm);
+
+  .input {
+    width: 4.5rem;
+  }
+}
+
+.phone-note {
+  text-align: center;
+}
+
+@include bp.below(tablet) {
+  .shell {
+    height: auto;
+    min-height: 0;
+  }
+
+  .editor.read-only {
+    grid-template-rows: 60dvh auto;
+  }
+
+  :host ::ng-deep .plan-select {
+    min-width: 0;
+    width: 100%;
+  }
+
+  .picker {
+    flex: 1 1 auto;
+  }
+}

@@ -1,14 +1,15 @@
 import type { ServiceId, User } from '@rayrecords/shared';
 
 /**
- * The app has three areas: the personal one (notes, lists, calendar, expenses; the personal
- * service), the management one (dashboard, stock, sales, tickets...; the management service) and
- * the administration (users and activity, admins only).
+ * The app has four areas: the personal one (notes, lists, calendar, expenses; the personal
+ * service), the management one (dashboard, stock, sales, tickets...; the management service), the
+ * restaurant (reservations, the service, the floor plan; the restaurant service) and the
+ * administration (users and activity, admins only).
  * The top bar shows the areas the user may use and the second bar the sections of the current one.
  * Pure data and functions, with no Angular and no Zod, so the shell can use them without cost.
  */
 
-export type AreaId = 'personal' | 'gestion' | 'admin';
+export type AreaId = 'personal' | 'gestion' | 'restauracion' | 'admin';
 
 /** What opens a section: one of the user's services, or being an admin. */
 export type SectionAccess = ServiceId | 'admin';
@@ -24,7 +25,7 @@ export type NavUser = Pick<User, 'role' | 'services'>;
 export interface Area {
   readonly id: AreaId;
   readonly label: string;
-  /** Shorter tab text for a phone, where the areas must fit next to the search and the avatar. */
+  /** Shorter tab text for a phone, where four areas must fit next to the search and the avatar. */
   readonly shortLabel?: string;
   /** Where the area tab goes the first time (afterwards, to the last section visited there). */
   readonly home: string;
@@ -62,6 +63,19 @@ export const AREAS: readonly Area[] = [
     ],
   },
   {
+    id: 'restauracion',
+    label: 'Restauración',
+    shortLabel: 'Resto',
+    home: '/restauracion/reservas',
+    access: 'restaurant',
+    sections: [
+      { label: 'Reservas', url: '/restauracion/reservas' },
+      { label: 'Servicio', url: '/restauracion/servicio' },
+      { label: 'Plano', url: '/restauracion/plano' },
+      { label: 'Ajustes', url: '/restauracion/ajustes' },
+    ],
+  },
+  {
     id: 'admin',
     label: 'Administración',
     shortLabel: 'Admin',
@@ -86,8 +100,8 @@ function areaAt(url: string): Area | undefined {
 }
 
 /**
- * Area an address belongs to: everything under `/gestion` is management, under `/admin` the
- * administration, and the rest personal (the own account included).
+ * Area an address belongs to: everything under `/gestion` is management, under `/restauracion` the
+ * restaurant, under `/admin` the administration, and the rest personal (the own account included).
  */
 export function areaOf(url: string): AreaId {
   return areaAt(url)?.id ?? 'personal';
@@ -125,7 +139,8 @@ export function accessOf(url: string): SectionAccess | null {
 
 /**
  * Whether `user` may be at `url`. Addresses outside the sections (the root, the own account, the
- * reset page) are open to everyone; `/gestion/...` needs management and `/admin/...` an admin.
+ * reset page) are open to everyone; `/gestion/...` needs management, `/restauracion/...` the
+ * restaurant and `/admin/...` an admin.
  */
 export function canVisit(user: NavUser, url: string): boolean {
   const access = accessOf(url);
@@ -146,6 +161,9 @@ export function areaById(id: AreaId): Area {
 
 /** The sections of the management area, for the places that list them (the command palette). */
 export const MANAGEMENT_SECTIONS: readonly Section[] = areaById('gestion').sections;
+
+/** The sections of the restaurant area (the restaurant service), for the palette. */
+export const RESTAURANT_SECTIONS: readonly Section[] = areaById('restauracion').sections;
 
 /** How a screen enters: from the side it lies on, or just fading in. */
 export type NavDirection = 'forward' | 'back' | 'fade';

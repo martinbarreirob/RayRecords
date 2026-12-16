@@ -1,0 +1,281 @@
+<app-page-header title="Ajustes" eyebrow="Restauración" [hideEyebrowOnMobile]="true">
+  @if (dirty()) {
+    <button type="button" class="btn ghost" (click)="reset()">Descartar</button>
+  }
+  <button
+    type="button"
+    class="btn primary"
+    [disabled]="!dirty() || saving() || problems().length > 0 || invalid().size > 0"
+    (click)="save()"
+  >
+    <app-icon name="device-floppy" />
+    {{ saving() ? 'Guardando…' : 'Guardar' }}
+  </button>
+</app-page-header>
+
+@if (error()) {
+  <p class="alert" role="alert">{{ error() }}</p>
+}
+
+@if (loading()) {
+  <div class="empty" role="status">Cargando ajustes…</div>
+} @else {
+  <div class="body">
+    <nav class="menu" aria-label="Apartados de los ajustes">
+      @for (entry of sections; track entry.id) {
+        <button
+          type="button"
+          [attr.aria-current]="section() === entry.id"
+          (click)="section.set(entry.id)"
+        >
+          <app-icon [name]="entry.icon" />
+          {{ entry.label }}
+        </button>
+      }
+      <p class="hint">
+        Se guarda con «Guardar»{{ dirty() ? ': hay cambios sin guardar' : '' }}. Los servicios se
+        comprueban juntos (no pueden solaparse).
+      </p>
+    </nav>
+
+    <form
+      class="form"
+      novalidate
+      [attr.aria-label]="sectionLabel()"
+      (submit)="$event.preventDefault(); save()"
+    >
+      @if (invalid().size > 0) {
+        <p class="alert" role="alert">
+          Hay campos sin un número válido: se mantiene el valor anterior hasta que los corrijas.
+        </p>
+      }
+      @for (run of [formRun()]; track run) {
+        @switch (section()) {
+          @case ('services') {
+            <p class="hint">
+              Cada servicio admite reservas desde su inicio hasta la última entrada; las mesas se
+              ocupan hasta el fin. El ritmo limita cuántos comensales pueden empezar en cada franja
+              (vacío: sin límite).
+            </p>
+            @for (s of draft().services; track s.id; let i = $index) {
+              <fieldset class="card service">
+                <legend class="sr-only">{{ s.name }}</legend>
+                <div class="grid">
+                  <div class="field">
+                    <label [for]="'svc-name-' + i">Nombre</label>
+                    <input
+                      class="input"
+                      maxlength="40"
+                      [id]="'svc-name-' + i"
+                      [value]="s.name"
+                      (change)="setService(i, { name: $any($event.target).value.trim() || s.name })"
+                    />
+                  </div>
+                  <div class="field">
+                    <label [for]="'svc-start-' + i">Inicio</label>
+                    <app-time-field
+                      [inputId]="'svc-start-' + i"
+                      [value]="s.start"
+                      (valueChange)="setService(i, { start: $event })"
+                    />
+                  </div>
+                  <div class="field">
+                    <label [for]="'svc-last-' + i">Última entrada</label>
+                    <app-time-field
+                      [inputId]="'svc-last-' + i"
+                      [value]="s.lastSeating"
+                      (valueChange)="setService(i, { lastSeating: $event })"
+                    />
+                  </div>
+                  <div class="field">
+                    <label [for]="'svc-end-' + i">Fin</label>
+                    <app-time-field
+                      [inputId]="'svc-end-' + i"
+                      [value]="s.end"
+                      (valueChange)="setService(i, { end: $event })"
+                    />
+                  </div>
+                  <div class="field">
+                    <span [id]="'svc-slot-' + i">Franjas</span>
+                    <div class="segmented" role="group" [attr.aria-labelledby]="'svc-slot-' + i">
+                      <button
+                        type="button"
+                        [attr.aria-pressed]="s.slotMinutes === 15"
+                        (click)="setService(i, { slotMinutes: 15 })"
+                      >
+                        15 min
+                      </button>
+                      <button
+                        type="button"
+                        [attr.aria-pressed]="s.slotMinutes === 30"
+                        (click)="setService(i, { slotMinutes: 30 })"
+                      >
+                        30 min
+                      </button>
+                    </div>
+                  </div>
+                  <div class="field">
+                    <label [for]="'svc-pace-' + i">Comensales por franja</label>
+                    <input
+                      class="input"
+                      type="number"
+                      min="1"
+                      max="2000"
+                      placeholder="Sin límite"
+                      [id]="'svc-pace-' + i"
+                      [value]="s.maxCoversPerSlot ?? ''"
+                      (change)="setMaxCovers(i, $any($event.target).value)"
+                    />
+                  </div>
+                </div>
+                @if (problemFor(i); as problem) {
+                  <p class="alert warning" role="alert">{{ problem }}</p>
+                }
+                @if (draft().services.length > 1) {
+                  <button
+                    type="button"
+                    class="btn ghost sm danger remove"
+                    (click)="removeService(i)"
+                  >
+                    <app-icon name="trash" />
+                    Quitar {{ s.name }}
+                  </button>
+                }
+              </fieldset>
+            }
+            @if (draft().services.length < 6) {
+              <button type="button" class="btn sm add" (click)="addService()">
+                <app-icon name="plus" />
+                Añadir servicio
+              </button>
+            }
+          }
+          @case ('turns') {
+            <p class="hint">
+              Cuánto tiempo ocupa la mesa un grupo según su tamaño (la reserva puede cambiarlo). Se
+              usa la primera regla que cubre al grupo; el margen se añade entre una reserva y la
+              siguiente en la misma mesa.
+            </p>
+            <table class="table turns">
+              <thead>
+                <tr>
+                  <th scope="col">Hasta (personas)</th>
+                  <th scope="col">Minutos</th>
+                  <th scope="col"><span class="sr-only">Quitar</span></th>
+                </tr>
+              </thead>
+              <tbody>
+                @for (t of draft().turnMinutes; track $index; let i = $index) {
+                  <tr>
+                    <td>
+                      <input
+                        class="input"
+                        type="number"
+                        min="1"
+                        [max]="maxParty"
+                        [attr.aria-label]="'Hasta, regla ' + (i + 1)"
+                        [attr.aria-invalid]="invalid().has('turn-maxParty-' + i)"
+                        [value]="t.maxParty"
+                        (change)="setTurn(i, 'maxParty', $any($event.target).value)"
+                      />
+                    </td>
+                    <td>
+                      <input
+                        class="input"
+                        type="number"
+                        min="15"
+                        max="600"
+                        step="15"
+                        [attr.aria-label]="'Minutos, regla ' + (i + 1)"
+                        [attr.aria-invalid]="invalid().has('turn-minutes-' + i)"
+                        [value]="t.minutes"
+                        (change)="setTurn(i, 'minutes', $any($event.target).value)"
+                      />
+                    </td>
+                    <td>
+                      @if (draft().turnMinutes.length > 1) {
+                        <button
+                          type="button"
+                          class="btn ghost sm icon"
+                          [attr.aria-label]="'Quitar la regla ' + (i + 1)"
+                          (click)="removeTurn(i)"
+                        >
+                          <app-icon name="trash" />
+                        </button>
+                      }
+                    </td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+            <button type="button" class="btn sm add" (click)="addTurn()">
+              <app-icon name="plus" /> Añadir regla
+            </button>
+            <div class="field narrow">
+              <label for="buffer">Margen entre reservas (min)</label>
+              <input
+                id="buffer"
+                [attr.aria-invalid]="invalid().has('bufferMinutes')"
+                class="input"
+                type="number"
+                min="0"
+                max="120"
+                step="5"
+                [value]="draft().bufferMinutes"
+                (change)="setNumber('bufferMinutes', $any($event.target).value, 0, 120)"
+              />
+              <span class="hint">Para recoger y montar la mesa antes del siguiente grupo.</span>
+            </div>
+          }
+          @case ('room') {
+            @for (f of roomFields; track f.key) {
+              <div class="field narrow">
+                <label [for]="'room-' + f.key">{{ f.label }} ({{ f.unit }})</label>
+                <input
+                  class="input"
+                  type="number"
+                  [id]="'room-' + f.key"
+                  [attr.aria-invalid]="invalid().has(f.key)"
+                  [min]="f.min"
+                  [max]="f.max"
+                  [step]="f.step"
+                  [value]="draft()[f.key]"
+                  (change)="setNumber(f.key, $any($event.target).value, f.min, f.max)"
+                />
+                <span class="hint">{{ f.help }}</span>
+              </div>
+            }
+          }
+          @case ('planner') {
+            <p class="hint">
+              El planificador busca la asignación de menor coste. Cada peso dice cuánto pesa una
+              cosa frente a las demás: sube el de lo que más te importe evitar.
+            </p>
+            @for (f of weightFields; track f.key) {
+              <div class="field narrow">
+                <label [for]="'w-' + f.key">{{ f.label }}</label>
+                <input
+                  class="input"
+                  type="number"
+                  min="0"
+                  step="1"
+                  [id]="'w-' + f.key"
+                  [attr.aria-invalid]="invalid().has('w-' + f.key)"
+                  [value]="draft().weights[f.key]"
+                  (change)="setWeight(f.key, $any($event.target).value)"
+                />
+                <span class="hint">{{ f.help }}</span>
+              </div>
+            }
+            <button type="button" class="btn sm ghost add" (click)="restoreDefaults()">
+              <app-icon name="refresh" />
+              Volver a los valores de fábrica
+            </button>
+          }
+        }
+      }
+    </form>
+  </div>
+}
+
+<app-toast [notice]="notice() || null" (closed)="notice.set('')">{{ notice() }}</app-toast>

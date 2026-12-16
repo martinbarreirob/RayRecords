@@ -40,13 +40,15 @@ describe('ServiceCards', () => {
     expect(inputs().map((box) => box.id)).toEqual([
       'test-service-personal',
       'test-service-management',
+      'test-service-restaurant',
     ]);
     expect(card('personal').querySelector('.name')?.textContent?.trim()).toBe('Personal');
     expect(card('management').querySelector('.name')?.textContent?.trim()).toBe('Gestión');
+    expect(card('restaurant').querySelector('.name')?.textContent?.trim()).toBe('Restauración');
     expect(card('personal').querySelector('.description')?.textContent?.trim()).toBe(
       'Notas, listas, calendario y gastos',
     );
-    for (const service of ['personal', 'management'] as const) {
+    for (const service of ['personal', 'management', 'restaurant'] as const) {
       expect(card(service).querySelector('app-icon.icon')).not.toBeNull();
       // The description is read with the checkbox.
       expect(input(service).getAttribute('aria-describedby')).toBe(
@@ -66,14 +68,14 @@ describe('ServiceCards', () => {
   });
 
   it('toggles a service with a click on the card, keeping the canonical order', () => {
-    card('management').click();
+    card('restaurant').click();
     fixture.detectChanges();
-    expect(fixture.componentInstance.services()).toEqual(['personal', 'management']);
-    expect(card('management').classList).toContain('checked');
+    expect(fixture.componentInstance.services()).toEqual(['personal', 'restaurant']);
+    expect(card('restaurant').classList).toContain('checked');
 
     card('personal').click();
     fixture.detectChanges();
-    expect(fixture.componentInstance.services()).toEqual(['management']);
+    expect(fixture.componentInstance.services()).toEqual(['restaurant']);
     expect(input('personal').checked).toBe(false);
   });
 
@@ -98,14 +100,14 @@ describe('ServiceCards', () => {
   it('follows the bound list when it changes from outside', () => {
     fixture.componentInstance.services.set(['management']);
     fixture.detectChanges();
-    expect(inputs().map((box) => box.checked)).toEqual([false, true]);
+    expect(inputs().map((box) => box.checked)).toEqual([false, true, false]);
   });
 
   it('for an admin shows every card checked and disabled, with the note', () => {
     fixture.componentInstance.admin.set(true);
     fixture.detectChanges();
     expect(inputs().every((box) => box.checked && box.disabled)).toBe(true);
-    expect(root().querySelectorAll('label.checked.disabled')).toHaveLength(2);
+    expect(root().querySelectorAll('label.checked.disabled')).toHaveLength(3);
     expect(root().querySelector('.admin-note')?.textContent?.trim()).toBe(ADMIN_SERVICES_NOTE);
     expect(ADMIN_SERVICES_NOTE).toBe('Un administrador tiene todos los servicios');
 

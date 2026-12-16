@@ -1,0 +1,482 @@
+<div class="shell" appFitViewport>
+  <app-page-header title="Plano" [eyebrow]="store.current()?.isDefault ? 'Predeterminado' : ''">
+    @if (store.plans().length > 0) {
+      <div class="picker">
+        <label class="sr-only" id="plan-picker">Plano</label>
+        <p-select
+          [options]="planOptions()"
+          optionLabel="label"
+          optionValue="id"
+          [ngModel]="store.currentId()"
+          (ngModelChange)="switchPlan($event)"
+          ariaLabelledBy="plan-picker"
+          appendTo="body"
+          styleClass="plan-select"
+        />
+        @if (!phone()) {
+          <button
+            type="button"
+            class="btn ghost sm icon"
+            title="Nuevo plano"
+            aria-label="Nuevo plano"
+            (click)="openName('new')"
+          >
+            <app-icon name="plus" />
+          </button>
+          <button
+            type="button"
+            class="btn ghost sm icon"
+            title="Duplicar plano"
+            aria-label="Duplicar plano"
+            (click)="openName('duplicate')"
+          >
+            <app-icon name="copy" />
+          </button>
+          <button
+            type="button"
+            class="btn ghost sm icon"
+            title="Renombrar plano"
+            aria-label="Renombrar plano"
+            (click)="openName('rename')"
+          >
+            <app-icon name="pencil" />
+          </button>
+          @if (!store.current()?.isDefault) {
+            <button
+              type="button"
+              class="btn ghost sm icon"
+              title="Hacer predeterminado"
+              aria-label="Hacer predeterminado"
+              (click)="makeDefault()"
+            >
+              <app-icon name="star" />
+            </button>
+          }
+          <button
+            type="button"
+            class="btn ghost sm icon"
+            title="Eliminar plano"
+            aria-label="Eliminar plano"
+            [disabled]="store.plans().length < 2"
+            (click)="confirmDelete()"
+          >
+            <app-icon name="trash" />
+          </button>
+        }
+      </div>
+    }
+    @if (!phone() && store.plan()) {
+      <span class="save-state" [class.dirty]="store.dirty()" aria-live="polite">{{
+        saveLabel()
+      }}</span>
+      <button
+        type="button"
+        class="btn primary"
+        [disabled]="
+          store.saveState() === 'saving' || (!store.dirty() && store.saveState() !== 'error')
+        "
+        (click)="save()"
+      >
+        <app-icon name="device-floppy" />
+        Guardar
+        <span class="kbd">Ctrl S</span>
+      </button>
+    }
+  </app-page-header>
+
+  @if (store.loading()) {
+    <div class="empty" role="status">Cargando el plano…</div>
+  } @else if (store.loadError()) {
+    <p class="alert" role="alert">{{ store.loadError() }}</p>
+  } @else if (!store.plan()) {
+    <div class="empty">
+      <p>Todavía no hay ningún plano de la sala.</p>
+      <button type="button" class="btn primary" (click)="openName('new')">
+        <app-icon name="plus" />
+        Crear plano
+      </button>
+    </div>
+  } @else {
+    @if (store.saveError()) {
+      <p class="alert" role="alert">{{ store.saveError() }}</p>
+    }
+    <div class="editor" [class.read-only]="phone()">
+      <div class="stage">
+        @if (!phone()) {
+          <div
+            class="toolbar"
+            role="toolbar"
+            aria-label="Herramientas del plano"
+            aria-orientation="vertical"
+          >
+            <button
+              type="button"
+              class="btn ghost icon"
+              title="Seleccionar la mesa siguiente (también con Tab sobre el plano)"
+              aria-label="Seleccionar la mesa siguiente"
+              [disabled]="store.plan()!.tables.length === 0"
+              (click)="selectNext()"
+            >
+              <app-icon name="pointer" />
+            </button>
+            <span class="sep" role="separator"></span>
+            @for (tool of tableTools; track tool.shape) {
+              <div class="tool">
+                <button
+                  type="button"
+                  class="btn ghost icon"
+                  [title]="'Añadir ' + tool.label.toLowerCase()"
+                  [attr.aria-label]="'Añadir ' + tool.label.toLowerCase()"
+                  aria-haspopup="menu"
+                  [attr.aria-expanded]="menu() === tool.shape"
+                  [attr.data-menu]="tool.shape"
+                  [class.on]="menu() === tool.shape"
+                  (click)="toggleMenu(tool.shape)"
+                >
+                  <app-icon [name]="tool.icon" />
+                </button>
+                @if (menu() === tool.shape) {
+                  <div
+                    class="menu card"
+                    role="menu"
+                    [attr.aria-label]="tool.label"
+                    (keydown)="onMenuKey($event)"
+                  >
+                    @for (preset of tool.presets; track preset.id) {
+                      <button
+                        type="button"
+                        role="menuitem"
+                        class="menu-item"
+                        (click)="addTable(preset.id)"
+                      >
+                        {{ preset.label }}
+                        <span class="muted">{{ presetSize(preset) }}</span>
+                      </button>
+                    }
+                  </div>
+                }
+              </div>
+            }
+            <span class="sep" role="separator"></span>
+            <div class="tool">
+              <button
+                type="button"
+                class="btn ghost icon"
+                title="Añadir barra, columna, pared, puerta u otro obstáculo"
+                aria-label="Añadir obstáculo"
+                aria-haspopup="menu"
+                [attr.aria-expanded]="menu() === 'obstacle'"
+                data-menu="obstacle"
+                [class.on]="menu() === 'obstacle'"
+                (click)="toggleMenu('obstacle')"
+              >
+                <app-icon name="minus" />
+              </button>
+              @if (menu() === 'obstacle') {
+                <div
+                  class="menu card"
+                  role="menu"
+                  aria-label="Obstáculo"
+                  (keydown)="onMenuKey($event)"
+                >
+                  @for (kind of obstacleKinds; track kind) {
+                    <button
+                      type="button"
+                      role="menuitem"
+                      class="menu-item"
+                      (click)="addObstacle(kind)"
+                    >
+                      {{ obstacleLabels[kind] }}
+                    </button>
+                  }
+                </div>
+              }
+            </div>
+            <button
+              type="button"
+              class="btn ghost icon"
+              title="Añadir zona"
+              aria-label="Añadir zona"
+              (click)="addZone()"
+            >
+              <app-icon name="layout-grid" />
+            </button>
+            <button
+              type="button"
+              class="btn ghost icon"
+              title="Distribuir automáticamente"
+              aria-label="Distribuir automáticamente"
+              (click)="openGenerate()"
+            >
+              <app-icon name="wand" />
+            </button>
+            <span class="sep" role="separator"></span>
+            <button
+              type="button"
+              class="btn ghost icon"
+              title="Deshacer (Ctrl+Z)"
+              aria-label="Deshacer"
+              [disabled]="!store.canUndo()"
+              (click)="store.undo()"
+            >
+              <app-icon name="arrow-back-up" />
+            </button>
+            <button
+              type="button"
+              class="btn ghost icon"
+              title="Rehacer (Ctrl+Y)"
+              aria-label="Rehacer"
+              [disabled]="!store.canRedo()"
+              (click)="store.redo()"
+            >
+              <app-icon name="arrow-forward-up" />
+            </button>
+          </div>
+
+          <div class="corner">
+            <button
+              type="button"
+              class="btn sm pill"
+              aria-controls="plan-sheet"
+              data-sheet="room"
+              [attr.aria-expanded]="sheet() === 'room'"
+              (click)="toggleSheet('room')"
+            >
+              <app-icon name="adjustments-horizontal" />
+              Sala
+            </button>
+            <button
+              type="button"
+              class="btn sm pill"
+              aria-controls="plan-sheet"
+              data-sheet="combos"
+              [attr.aria-expanded]="sheet() === 'combos'"
+              (click)="toggleSheet('combos')"
+            >
+              <app-icon name="link" />
+              Juntas
+              <span class="badge">{{ store.combos().length }}</span>
+            </button>
+            <button
+              type="button"
+              class="btn sm pill"
+              aria-controls="plan-sheet"
+              data-sheet="issues"
+              [class.danger]="store.errors().length > 0"
+              [class.warning]="store.errors().length === 0 && store.issues().length > 0"
+              [attr.aria-expanded]="sheet() === 'issues'"
+              (click)="toggleSheet('issues')"
+            >
+              <app-icon [name]="store.issues().length > 0 ? 'alert-circle' : 'check'" />
+              Avisos
+              <span class="badge">{{ store.issues().length }}</span>
+            </button>
+          </div>
+        }
+
+        <app-plan-canvas
+          class="canvas"
+          [plan]="store.plan()!"
+          [mode]="phone() ? 'view' : 'edit'"
+          [selection]="store.selection()"
+          [lines]="lines()"
+          [joinGapM]="store.settings().joinGapM"
+          [fitKey]="store.currentId()"
+          [toolsAt]="phone() ? 'top' : 'bottom'"
+          (picked)="onPicked($event)"
+          (backgroundPressed)="onBackground()"
+          (gesture)="onGesture($event)"
+        />
+
+        @if (!phone()) {
+          @if (sheet(); as open) {
+            <section id="plan-sheet" class="sheet card" aria-labelledby="plan-sheet-title">
+              <div class="sheet-head">
+                <h2 id="plan-sheet-title">{{ sheetTitles[open] }}</h2>
+                <button
+                  type="button"
+                  class="btn ghost sm icon"
+                  title="Cerrar (Esc)"
+                  aria-label="Cerrar"
+                  (click)="closeSheet(true)"
+                >
+                  <app-icon name="x" />
+                </button>
+              </div>
+              <div class="sheet-body">
+                @switch (open) {
+                  @case ('room') {
+                    <app-plan-properties section="room" />
+                    <p class="hint">
+                      Tab recorre el plano e Intro abre la ficha de lo seleccionado · arrastra para
+                      mover (Alt: sin rejilla) · R gira · Supr elimina · Ctrl+D duplica · flechas
+                      desplazan · espacio + arrastrar mueve la vista · Esc cierra
+                    </p>
+                  }
+                  @case ('issues') {
+                    @if (store.issues().length === 0) {
+                      <p class="muted">
+                        Sin avisos: el plano cumple las separaciones y la capacidad.
+                      </p>
+                    } @else {
+                      <p class="muted">
+                        {{ store.errors().length }} errores (impiden guardar) y {{ warnings() }}
+                        avisos. Pulsa uno para seleccionar lo que afecta.
+                      </p>
+                      <ul class="issues">
+                        @for (issue of store.issues(); track $index) {
+                          <li>
+                            <button
+                              type="button"
+                              class="issue"
+                              [class.error]="issue.severity === 'error'"
+                              (click)="selectIssue(issue.ids)"
+                            >
+                              <app-icon
+                                [name]="issue.severity === 'error' ? 'alert-circle' : 'info-circle'"
+                              />
+                              <span>{{ issue.message }}</span>
+                            </button>
+                          </li>
+                        }
+                      </ul>
+                    }
+                  }
+                  @case ('combos') {
+                    <p class="muted">
+                      Mesas que se juntan para grupos grandes. Las automáticas salen de las mesas
+                      pegadas; puedes desactivarlas, cambiar sus comensales o añadir otras.
+                    </p>
+                    @if (canCombine()) {
+                      <button type="button" class="btn sm" (click)="store.addComboFromSelection()">
+                        <app-icon name="link" />
+                        Juntar las {{ store.selectedTables().length }} mesas seleccionadas
+                      </button>
+                    } @else {
+                      <p class="muted">
+                        Selecciona de 2 a 4 mesas (Mayús + clic) para añadir una junta a mano.
+                      </p>
+                    }
+                    <ul class="combos">
+                      @for (combo of store.combos(); track combo.id) {
+                        <li [class.off]="!combo.enabled">
+                          <label class="combo-head">
+                            <input
+                              type="checkbox"
+                              [checked]="combo.enabled"
+                              (change)="setComboEnabled(combo.id, $any($event.target).checked)"
+                            />
+                            <strong>{{ comboLabel(combo.tableIds) }}</strong>
+                            <span class="badge">{{
+                              combo.source === 'auto'
+                                ? 'Automática'
+                                : combo.source === 'override'
+                                  ? 'Ajustada'
+                                  : 'A mano'
+                            }}</span>
+                          </label>
+                          <div class="combo-covers">
+                            <label [for]="'cmin-' + combo.id">De</label>
+                            <input
+                              class="input"
+                              type="number"
+                              min="1"
+                              max="60"
+                              [id]="'cmin-' + combo.id"
+                              [value]="combo.minCovers"
+                              (change)="
+                                setComboCovers(combo.id, 'minCovers', $any($event.target).value)
+                              "
+                            />
+                            <label [for]="'cmax-' + combo.id">a</label>
+                            <input
+                              class="input"
+                              type="number"
+                              min="1"
+                              max="60"
+                              [id]="'cmax-' + combo.id"
+                              [value]="combo.maxCovers"
+                              (change)="
+                                setComboCovers(combo.id, 'maxCovers', $any($event.target).value)
+                              "
+                            />
+                            <span class="muted">({{ combo.seats }} sillas)</span>
+                            @if (combo.source !== 'auto') {
+                              <button
+                                type="button"
+                                class="btn ghost sm icon"
+                                [attr.aria-label]="
+                                  combo.source === 'manual'
+                                    ? 'Quitar la junta'
+                                    : 'Volver a los valores automáticos'
+                                "
+                                [title]="combo.source === 'manual' ? 'Quitar' : 'Restablecer'"
+                                (click)="store.removeCombo(combo.id)"
+                              >
+                                <app-icon
+                                  [name]="combo.source === 'manual' ? 'trash' : 'refresh'"
+                                />
+                              </button>
+                            }
+                          </div>
+                        </li>
+                      } @empty {
+                        <li class="muted">No hay mesas juntables pegadas.</li>
+                      }
+                    </ul>
+                  }
+                }
+              </div>
+            </section>
+          }
+
+          @if (popover(); as pop) {
+            <section
+              #popover
+              class="popover card"
+              aria-labelledby="plan-pop-title"
+              [attr.data-side]="pop.side"
+              [style.left.px]="pop.left"
+              [style.top.px]="pop.top"
+              [style.max-height.px]="pop.maxHeight"
+              [style.--caret]="pop.caret + 'px'"
+            >
+              <div class="popover-body">
+                <app-plan-properties (closed)="closePopover(true)" />
+              </div>
+            </section>
+          }
+        }
+      </div>
+
+      @if (phone()) {
+        <p class="muted phone-note">Para editar el plano usa un ordenador o una tableta.</p>
+      }
+    </div>
+  }
+</div>
+
+<app-plan-name-dialog
+  [open]="nameAction() !== null"
+  [title]="nameDialog().title"
+  [action]="nameDialog().action"
+  [initial]="nameInitial()"
+  [busy]="nameBusy()"
+  [error]="nameError()"
+  (confirmed)="confirmName($event)"
+  (closed)="nameAction.set(null)"
+/>
+
+<app-plan-generate-dialog
+  [open]="generateOpen()"
+  [initialCounts]="generateCounts()"
+  [chairsInventory]="store.plan()?.chairsInventory ?? 0"
+  [aisle]="store.settings().aisleMinM"
+  [result]="generateResult()"
+  (generate)="distribute($event)"
+  (closed)="generateOpen.set(false)"
+/>
+
+<p-confirmdialog />
+
+<app-toast [notice]="notice() || null" (closed)="notice.set('')">{{ notice() }}</app-toast>

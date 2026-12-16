@@ -1,0 +1,282 @@
+<app-page-header title="Reservas" [eyebrow]="eyebrow()">
+  <app-day-picker [value]="date()" [today]="today" (valueChange)="setDate($event)" />
+  <app-add-button label="Nueva reserva" [iconOnMobile]="true" (pressed)="openNew()" />
+</app-page-header>
+
+<div class="toolbar">
+  @if (!searching() && zoom() > 1 && services().length > 1) {
+    <div class="segmented services" role="group" aria-label="Servicio">
+      @for (s of services(); track s.id) {
+        <button
+          type="button"
+          [attr.aria-pressed]="service()?.id === s.id"
+          (click)="pickService(s.id)"
+        >
+          {{ s.name }}
+        </button>
+      }
+    </div>
+  }
+
+  <label class="search">
+    <app-icon name="search" />
+    <span class="sr-only">Buscar por nombre o teléfono</span>
+    <input
+      class="input"
+      type="search"
+      placeholder="Buscar por nombre o teléfono"
+      autocomplete="off"
+      [value]="query()"
+      (input)="query.set($any($event.target).value)"
+    />
+  </label>
+
+  @if (!searching()) {
+    <button
+      type="button"
+      class="chip"
+      [class.accent]="showCancelled()"
+      [attr.aria-pressed]="showCancelled()"
+      (click)="showCancelled.set(!showCancelled())"
+    >
+      Canceladas
+    </button>
+  }
+</div>
+
+@if (error()) {
+  <p class="alert" role="alert">{{ error() }}</p>
+}
+
+@if (!plan() && !loading()) {
+  <p class="alert info">
+    Sin plano de la sala no se pueden asignar mesas.
+    <a routerLink="/restauracion/plano">Crea el plano</a>.
+  </p>
+}
+
+@if (searching()) {
+  @if (searchGroups().length === 0) {
+    <div class="empty">No hay reservas con «{{ query() }}».</div>
+  } @else {
+    <div class="results">
+      @for (group of searchGroups(); track group.key) {
+        <section class="result-group" [attr.aria-label]="group.title">
+          <h2>{{ group.title }}</h2>
+          <ul class="cards">
+            @for (r of group.items; track r.id) {
+              <li>
+                <app-reservation-card
+                  [reservation]="r"
+                  [tables]="tableText(r)"
+                  [full]="true"
+                  [expanded]="expandedId() === r.id"
+                  [busy]="busyId() === r.id"
+                  (toggled)="toggleCard(r)"
+                  (statusPicked)="setStatus(r, $event)"
+                  (edit)="openEdit(r)"
+                />
+              </li>
+            }
+          </ul>
+        </section>
+      }
+    </div>
+  }
+} @else if (loading() && reservations().length === 0) {
+  <div class="empty" role="status">Cargando reservas…</div>
+} @else {
+  <div
+    class="board-wrap"
+    appFitViewport
+    tabindex="0"
+    role="region"
+    aria-label="Reservas por franja"
+    aria-keyshortcuts="- +"
+    [attr.data-zoom]="zoom()"
+    (keydown)="onBoardKeydown($event)"
+  >
+    <div class="board" [class.phone]="isPhone()">
+      @if (isPhone()) {
+        @if (block(); as b) {
+          <div class="slot-strip" role="group" aria-label="Franja">
+            @for (slot of b.slots; track slot.time) {
+              <button
+                type="button"
+                class="num"
+                [class.empty-slot]="slot.items.length === 0"
+                [attr.aria-pressed]="phoneSlot() === slot.time"
+                (click)="pickPhoneSlot(slot.time)"
+              >
+                {{ slot.time }}
+              </button>
+            }
+          </div>
+          @if (phoneColumn(); as slot) {
+            <section
+              class="col phone-col"
+              [attr.data-slot]="slot.time"
+              [attr.aria-label]="b.name + ' ' + slot.time"
+            >
+              <ul class="cards">
+                @for (r of slot.items; track r.id) {
+                  <li>
+                    <app-reservation-card
+                      [reservation]="r"
+                      [tables]="tableText(r)"
+                      [full]="zoom() === 4"
+                      [showTime]="offSlot(r)"
+                      [expanded]="expandedId() === r.id"
+                      [busy]="busyId() === r.id"
+                      (toggled)="toggleCard(r)"
+                      (statusPicked)="setStatus(r, $event)"
+                      (edit)="openEdit(r)"
+                    />
+                  </li>
+                }
+              </ul>
+              <button
+                type="button"
+                class="add-slot"
+                [attr.aria-label]="'Añadir reserva a las ' + slot.time"
+                (click)="addAt(slot.time)"
+              >
+                <app-icon name="plus" /> Añadir a las {{ slot.time }}
+              </button>
+            </section>
+          }
+        }
+      } @else if (zoom() === 1) {
+        <div class="day-blocks" [style.--blocks]="board().length">
+          @for (b of board(); track b.id) {
+            <section class="day-block" [attr.aria-labelledby]="'block-' + b.id">
+              <h2 [id]="'block-' + b.id">{{ b.name }}</h2>
+              <div class="figures">
+                @for (slot of b.slots; track slot.time) {
+                  <button
+                    type="button"
+                    class="figure"
+                    [class.zero]="slot.stats.reservations === 0"
+                    [attr.aria-label]="statsLabel(b.name, slot.time, slot.stats)"
+                    (click)="openSlot(b.id, slot.time)"
+                  >
+                    <span class="time num">{{ slot.time }}</span>
+                    <strong class="value num">{{ slot.stats.reservations }}</strong>
+                    <span class="sub num"
+                      >{{ slot.stats.covers }} pers. · {{ tablesLabel(slot.stats.tables) }}</span
+                    >
+                  </button>
+                }
+              </div>
+            </section>
+          }
+        </div>
+      } @else if (zoom() === 2) {
+        @if (block(); as b) {
+          <div class="figures wide">
+            @for (slot of b.slots; track slot.time) {
+              <button
+                type="button"
+                class="figure"
+                [class.zero]="slot.stats.reservations === 0"
+                [attr.aria-label]="statsLabel(b.name, slot.time, slot.stats)"
+                (click)="openSlot(b.id, slot.time)"
+              >
+                <span class="time num">{{ slot.time }}</span>
+                <strong class="value num">{{ reservationsLabel(slot.stats.reservations) }}</strong>
+                <span class="sub num">{{ slot.stats.covers }} personas</span>
+                <span class="sub num">{{ tablesLabel(slot.stats.tables) }} en uso</span>
+              </button>
+            }
+          </div>
+        }
+      } @else {
+        @if (block(); as b) {
+          <div class="columns" [class.detail]="zoom() === 4">
+            @for (slot of b.slots; track slot.time) {
+              <section
+                class="col"
+                [attr.data-slot]="slot.time"
+                [attr.aria-labelledby]="'slot-' + b.id + '-' + slot.time"
+              >
+                <h3 class="num" [id]="'slot-' + b.id + '-' + slot.time">{{ slot.time }}</h3>
+                @if (slot.items.length) {
+                  <ul class="cards">
+                    @for (r of slot.items; track r.id) {
+                      <li>
+                        <app-reservation-card
+                          [reservation]="r"
+                          [tables]="tableText(r)"
+                          [full]="zoom() === 4"
+                          [showTime]="offSlot(r)"
+                          [expanded]="expandedId() === r.id"
+                          [busy]="busyId() === r.id"
+                          (toggled)="toggleCard(r)"
+                          (statusPicked)="setStatus(r, $event)"
+                          (edit)="openEdit(r)"
+                        />
+                      </li>
+                    }
+                  </ul>
+                }
+                <button
+                  type="button"
+                  class="add-slot"
+                  [attr.aria-label]="'Añadir reserva a las ' + slot.time"
+                  (click)="addAt(slot.time)"
+                >
+                  <app-icon name="plus" /> Añadir
+                </button>
+              </section>
+            }
+          </div>
+        }
+      }
+    </div>
+
+    <div class="zoom" role="group" aria-label="Zoom">
+      <button
+        type="button"
+        class="btn icon sm"
+        aria-label="Alejar"
+        aria-keyshortcuts="-"
+        title="Alejar (tecla −)"
+        [attr.aria-disabled]="zoom() <= bounds().min"
+        (click)="zoomBy(-1)"
+      >
+        <app-icon name="minus" />
+      </button>
+      <button
+        type="button"
+        class="btn icon sm"
+        aria-label="Acercar"
+        aria-keyshortcuts="+"
+        title="Acercar (tecla +)"
+        [attr.aria-disabled]="zoom() >= bounds().max"
+        (click)="zoomBy(1)"
+      >
+        <app-icon name="plus" />
+      </button>
+      <span class="sr-only" aria-live="polite">Vista: {{ zoomLabels[zoom()] }}</span>
+    </div>
+  </div>
+}
+
+<app-reservation-dialog
+  [open]="dialogOpen()"
+  [reservation]="editing()"
+  [settings]="settings()"
+  [plan]="plan()"
+  [book]="reservations()"
+  [date]="date()"
+  [time]="newTime()"
+  (saved)="onSaved($event)"
+  (deleteRequested)="confirmDelete($event)"
+  (closed)="dialogOpen.set(false)"
+/>
+
+<p-confirmdialog />
+
+<app-toast [notice]="notice() || null" [icon]="noticeIcon()" (closed)="notice.set('')">{{
+  notice()
+}}</app-toast>

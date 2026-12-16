@@ -107,6 +107,9 @@
   --warning: #9a5b00;
   --warning-soft: #fdf1dc;
   --overlay: rgb(20 20 20 / 45%);
+  // The parquet of the restaurant floor plan: a warm light neutral and joints barely darker.
+  --floor: #f4efe8;
+  --floor-joint: #e6ded3;
   --shadow-sm: 0 1px 2px rgb(0 0 0 / 5%);
   --shadow-md: 0 1px 2px rgb(0 0 0 / 5%), 0 8px 24px rgb(0 0 0 / 7%);
   --shadow-lg: 0 24px 64px rgb(0 0 0 / 25%);
@@ -155,6 +158,8 @@
   --warning: #e8b86a;
   --warning-soft: #33280f;
   --overlay: rgb(0 0 0 / 60%);
+  --floor: #211e1b;
+  --floor-joint: #2c2824;
   --shadow-sm: 0 1px 2px rgb(0 0 0 / 40%);
   --shadow-md: 0 1px 2px rgb(0 0 0 / 40%), 0 8px 24px rgb(0 0 0 / 40%);
   --shadow-lg: 0 24px 64px rgb(0 0 0 / 60%);
@@ -197,6 +202,8 @@
   --success-soft: #cfeadb;
   --warning: #6e4100;
   --warning-soft: #fae0b2;
+  --floor: #efe7dc;
+  --floor-joint: #cfc2b0;
   --shadow-sm: 0 1px 2px rgb(0 0 0 / 18%);
   --shadow-md: 0 1px 2px rgb(0 0 0 / 18%), 0 8px 24px rgb(0 0 0 / 16%);
 }
@@ -237,6 +244,8 @@
   --success-soft: #1d3d2b;
   --warning: #f3cd8a;
   --warning-soft: #4a3910;
+  --floor: #1c1a17;
+  --floor-joint: #3b352e;
   --shadow-sm: 0 1px 2px rgb(0 0 0 / 60%);
   --shadow-md:
     0 1px 2px rgb(0 0 0 / 60%), 0 0 0 1px rgb(255 255 255 / 6%), 0 8px 24px rgb(0 0 0 / 60%);

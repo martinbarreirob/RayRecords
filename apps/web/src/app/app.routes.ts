@@ -55,6 +55,11 @@ export const routes: Routes = [
           import('./features/management/management.routes').then((m) => m.MANAGEMENT_ROUTES),
       },
       {
+      {
+        path: 'restauracion',
+        loadChildren: () =>
+          import('./features/restaurant/restaurant.routes').then((m) => m.RESTAURANT_ROUTES),
+      },
         path: 'cuenta',
         loadChildren: () =>
           import('./features/account/account.routes').then((m) => m.ACCOUNT_ROUTES),

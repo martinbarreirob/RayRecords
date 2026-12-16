@@ -9,7 +9,12 @@
             <span class="brand-name">RayRecords</span>
           </a>
           @if (!locked()) {
-            <div class="areas" role="group" aria-label="Espacio">
+            <div
+              class="areas"
+              role="group"
+              aria-label="Espacio"
+              [class.crowded]="areas().length > 3"
+            >
               @for (area of areas(); track area.id) {
                 <a
                   [routerLink]="areaTarget(area.id)"

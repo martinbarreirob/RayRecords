@@ -35,7 +35,7 @@ const USERS = [
     id: '3'.repeat(24),
     username: 'martin',
     role: 'admin',
-    services: ['personal', 'management'],
+    services: ['personal', 'management', 'restaurant'],
     lastLoginAt: '2026-12-09T08:00:00.000Z',
   }),
 ];
@@ -162,12 +162,12 @@ describe('UsersPage', () => {
     select(fixture, '#users-role', '');
     select(fixture, '#users-service', 'personal');
     expect(names(fixture)).toEqual(['martin', 'Ana García']);
-    select(fixture, '#users-service', 'management');
-    expect(names(fixture)).toEqual(['martin', 'luis']);
+    select(fixture, '#users-service', 'restaurant');
+    expect(names(fixture)).toEqual(['martin']);
     const options = [...el(fixture).querySelectorAll('#users-service option')].map((o) =>
       o.textContent?.trim(),
     );
-    expect(options.slice(1)).toEqual(['Personal', 'Gestión']);
+    expect(options.slice(1)).toEqual(['Personal', 'Gestión', 'Restauración']);
   });
 
   it('with no match offers to clear the filters', async () => {
@@ -188,8 +188,9 @@ describe('UsersPage', () => {
     expect(cards.map((input) => input.id)).toEqual([
       'new-user-service-personal',
       'new-user-service-management',
+      'new-user-service-restaurant',
     ]);
-    expect(cards.map((input) => input.checked)).toEqual([true, false]);
+    expect(cards.map((input) => input.checked)).toEqual([true, false, false]);
 
     typeIn(box, '#new-user-username', 'Rosa', fixture);
     typeIn(box, 'input[name="displayName"]', 'Rosa Pérez', fixture);
@@ -242,7 +243,7 @@ describe('UsersPage', () => {
     expect(api.createUser).toHaveBeenCalledWith(
       expect.objectContaining({
         role: 'admin',
-        services: ['personal', 'management'],
+        services: ['personal', 'management', 'restaurant'],
       }),
     );
   });

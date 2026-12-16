@@ -17,7 +17,7 @@ const ME: User = {
   theme: 'light',
   contrast: false,
   role: 'admin',
-  services: ['personal', 'management'],
+  services: ['personal', 'management', 'restaurant'],
   mustChangePassword: false,
 };
 
@@ -26,7 +26,7 @@ function detail(overrides: Partial<AdminUserDetail> = {}): AdminUserDetail {
     id: TARGET_ID,
     username: 'luis',
     role: 'user',
-    services: ['management'],
+    services: ['management', 'restaurant'],
     status: 'active',
     createdAt: '2026-11-01T00:00:00.000Z',
     activeSessions: 0,
@@ -88,9 +88,9 @@ describe('UserPage services (tester)', () => {
   afterEach(() => document.querySelectorAll('.p-dialog-mask').forEach((node) => node.remove()));
 
   it('a refused save without services marks the cards and points them to the message', async () => {
-    const { fixture, api } = await setup(detail({ services: ['management'] }));
+    const { fixture, api } = await setup(detail({ services: ['restaurant'] }));
     await editAccess(fixture);
-    click(fixture, '#user-service-management');
+    click(fixture, '#user-service-restaurant');
     click(fixture, '.save-access');
     expect(api.updateUser).not.toHaveBeenCalled();
     const group = el(fixture).querySelector('app-service-cards [role="group"]')!;
@@ -105,26 +105,26 @@ describe('UserPage services (tester)', () => {
   it('keeps the selection across admin and back; unchanged, there is nothing to save', async () => {
     const { fixture } = await setup();
     await editAccess(fixture);
-    expect(checked(fixture)).toEqual(['management']);
+    expect(checked(fixture)).toEqual(['management', 'restaurant']);
     role(fixture, 'Administrador');
-    expect(checked(fixture)).toEqual(['personal', 'management']);
+    expect(checked(fixture)).toEqual(['personal', 'management', 'restaurant']);
     role(fixture, 'Usuario');
-    expect(checked(fixture)).toEqual(['management']);
+    expect(checked(fixture)).toEqual(['management', 'restaurant']);
     expect(el(fixture).querySelector<HTMLButtonElement>('.save-access')!.disabled).toBe(true);
   });
 
   it('demoting an admin starts from every service and sends the role with the list', async () => {
     const { fixture, api } = await setup(
-      detail({ role: 'admin', services: ['personal', 'management'] }),
+      detail({ role: 'admin', services: ['personal', 'management', 'restaurant'] }),
     );
     await editAccess(fixture);
     role(fixture, 'Usuario');
-    expect(checked(fixture)).toEqual(['personal', 'management']);
+    expect(checked(fixture)).toEqual(['personal', 'management', 'restaurant']);
     click(fixture, '#user-service-personal');
     click(fixture, '.save-access');
     expect(api.updateUser).toHaveBeenCalledWith(TARGET_ID, {
       role: 'user',
-      services: ['management'],
+      services: ['management', 'restaurant'],
     });
   });
 

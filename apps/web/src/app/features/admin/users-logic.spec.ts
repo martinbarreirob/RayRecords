@@ -43,7 +43,7 @@ const ROOT = summary({
   id: '3'.repeat(24),
   username: 'martin',
   role: 'admin',
-  services: ['personal', 'management'],
+  services: ['personal', 'management', 'restaurant'],
 });
 const OFF = summary({
   id: '4'.repeat(24),
@@ -99,6 +99,7 @@ describe('filterUsers', () => {
       'luis',
     ]);
     expect(ids(filterUsers(INDEXED, { ...NO_FILTERS, status: 'locked' }))).toEqual(['luis']);
+    expect(ids(filterUsers(INDEXED, { ...NO_FILTERS, service: 'restaurant' }))).toEqual(['martin']);
     expect(ids(filterUsers(INDEXED, { ...NO_FILTERS, status: 'must-change' }))).toEqual(['baja']);
     expect(ids(filterUsers(INDEXED, { ...NO_FILTERS, status: 'disabled' }))).toEqual(['baja']);
     expect(filterUsers(INDEXED, { ...NO_FILTERS, status: 'active' })).toHaveLength(3);
@@ -168,8 +169,8 @@ describe('protectedReason', () => {
 
 describe('toggleService', () => {
   it('keeps the canonical order', () => {
-    expect(toggleService(['management'], 'personal', true)).toEqual(['personal', 'management']);
-    expect(toggleService(['personal', 'management'], 'personal', false)).toEqual(['management']);
+    expect(toggleService(['restaurant'], 'personal', true)).toEqual(['personal', 'restaurant']);
+    expect(toggleService(['personal', 'restaurant'], 'personal', false)).toEqual(['restaurant']);
     expect(toggleService(['personal'], 'personal', true)).toEqual(['personal']);
   });
 });

@@ -111,7 +111,7 @@ describe('PaletteDialog', () => {
       theme: 'system',
       contrast: false,
       role: 'user',
-      services: ['personal', 'management'],
+      services: ['personal', 'management', 'restaurant'],
       mustChangePassword: false,
     });
     palette = TestBed.inject(PaletteService);

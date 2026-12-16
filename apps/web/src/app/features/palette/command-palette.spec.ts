@@ -30,7 +30,7 @@ describe('CommandPalette (shell)', () => {
       theme: 'system',
       contrast: false,
       role: 'user',
-      services: ['personal', 'management'],
+      services: ['personal', 'management', 'restaurant'],
       mustChangePassword: false,
     });
     router = TestBed.inject(Router);

@@ -29,8 +29,10 @@ describe('audit logic', () => {
       detailLines(event('2', { action: 'user.role', details: { from: 'user', to: 'admin' } })),
     ).toEqual(['Antes: usuario', 'Ahora: administrador']);
     expect(
-      detailLines(event('3', { action: 'user.services', details: { services: ['management'] } })),
-    ).toEqual(['Servicios: Gestión']);
+      detailLines(
+        event('3', { action: 'user.services', details: { services: ['personal', 'restaurant'] } }),
+      ),
+    ).toEqual(['Servicios: Personal, Restauración']);
     // Events from before the services were merged keep their old names.
     expect(
       detailLines(

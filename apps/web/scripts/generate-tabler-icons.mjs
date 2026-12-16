@@ -70,6 +70,23 @@ const UI_ICONS = [
   'shield-lock',
   'device-desktop',
   'history',
+  // Restaurant: floor plan editor, reservations and the service.
+  'zoom-in',
+  'zoom-out',
+  'maximize',
+  'device-floppy',
+  'arrow-back-up',
+  'arrow-forward-up',
+  'rotate-clockwise',
+  'wand',
+  'wheelchair',
+  'star',
+  'circle',
+  'square',
+  'rectangle',
+  'clock',
+  'armchair',
+  'arrows-move',
 ];
 
 const here = dirname(fileURLToPath(import.meta.url));

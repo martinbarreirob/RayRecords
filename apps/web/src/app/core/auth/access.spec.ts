@@ -62,7 +62,7 @@ describe('authChildGuard and the services', () => {
 
   it('sends a user without it to their first section, with a notice', async () => {
     const { notices } = setup({}, user());
-    expect(await outcome(authChildGuard, '/gestion/stock')).toBe('/notas');
+    expect(await outcome(authChildGuard, '/restauracion/reservas')).toBe('/notas');
     expect(notices.current()?.text).toBe('No tienes acceso a ese servicio.');
   });
 
@@ -99,13 +99,13 @@ describe('authChildGuard and the administration', () => {
 
 describe('homeGuard', () => {
   it('goes to the first section the user may open', async () => {
-    setup({}, user({ services: ['management', 'personal'] }));
-    expect(await outcome(homeGuard)).toBe('/notas');
+    setup({}, user({ services: ['restaurant', 'management'] }));
+    expect(await outcome(homeGuard)).toBe('/gestion/dashboard');
   });
 
-  it('a management-only user starts at the dashboard', async () => {
-    setup({}, user({ services: ['management'] }));
-    expect(await outcome(homeGuard)).toBe('/gestion/dashboard');
+  it('a restaurant-only user starts at the reservations', async () => {
+    setup({}, user({ services: ['restaurant'] }));
+    expect(await outcome(homeGuard)).toBe('/restauracion/reservas');
   });
 
   it('a user with nothing goes to their account', async () => {
@@ -166,11 +166,11 @@ describe('authInterceptor on 403', () => {
   });
 
   it('service_forbidden reads the user again, without a notice of its own', () => {
-    // The admin took personal away meanwhile: the fresh user only has management.
-    const me = vi.fn(() => of(user({ services: ['management'] })));
+    // The admin took personal away meanwhile: the fresh user only has the restaurant.
+    const me = vi.fn(() => of(user({ services: ['restaurant'] })));
     const { notices, navigateByUrl, auth } = forbid('service_forbidden', { me }, '/notas');
     expect(me).toHaveBeenCalledOnce();
-    expect(auth.user()?.services).toEqual(['management']);
+    expect(auth.user()?.services).toEqual(['restaurant']);
     expect(notices.current()).toBeNull();
     expect(navigateByUrl).not.toHaveBeenCalled();
   });

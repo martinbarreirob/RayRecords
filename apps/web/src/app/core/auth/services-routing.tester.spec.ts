@@ -9,7 +9,7 @@ import { NoticeService } from '../ui/notice.service';
 import { AuthStore } from './auth.store';
 
 /*
- * The two services against the real route table: deep links of the other services, the landing
+ * The three services against the real route table: deep links of the other services, the landing
  * page of each single-service user and a user with no service at all (no loop, no crash).
  */
 describe('services and routes (tester)', () => {
@@ -50,26 +50,39 @@ describe('services and routes (tester)', () => {
     return router.url.split('?')[0]!;
   }
 
-  it('a personal-only user typing management or admin addresses stays in personal', async () => {
+  it('a personal-only user typing restaurant or management addresses stays in personal', async () => {
     const router = setup(user(['personal']));
-    for (const url of ['/gestion', '/gestion/stock?nuevo=1', '/gestion/caja', '/admin/usuarios']) {
+    for (const url of [
+      '/restauracion',
+      '/restauracion/plano',
+      '/restauracion/reservas?nueva=1',
+      '/gestion',
+      '/gestion/caja',
+      '/admin/usuarios',
+    ]) {
       expect(await land(router, url), url).toBe('/notas');
     }
     expect(TestBed.inject(NoticeService).current()?.text).toBeTruthy();
   });
 
-  it('a management-only user lands on the dashboard, also from personal or admin links', async () => {
+  it('a restaurant-only user lands on the reservations, also from personal or management links', async () => {
+    const router = setup(user(['restaurant']));
+    expect(await land(router, '/')).toBe('/restauracion/reservas');
+    expect(await land(router, '/notas')).toBe('/restauracion/reservas');
+    expect(await land(router, '/gestion/stock')).toBe('/restauracion/reservas');
+    expect(await land(router, '/restauracion/plano')).toBe('/restauracion/plano');
+  });
+
+  it('a management-only user lands on the dashboard and cannot open the restaurant', async () => {
     const router = setup(user(['management']));
     expect(await land(router, '/')).toBe('/gestion/dashboard');
-    expect(await land(router, '/notas')).toBe('/gestion/dashboard');
-    expect(await land(router, '/admin/usuarios')).toBe('/gestion/dashboard');
+    expect(await land(router, '/restauracion/servicio')).toBe('/gestion/dashboard');
     expect(await land(router, '/calendario')).toBe('/gestion/dashboard');
-    expect(await land(router, '/gestion/stock')).toBe('/gestion/stock');
   });
 
   it('a user with no service ends on the account from any address, without looping', async () => {
     const router = setup(user([]));
-    for (const url of ['/', '/notas', '/gestion/caja', '/admin/actividad', '/no-existe']) {
+    for (const url of ['/', '/notas', '/gestion/caja', '/restauracion/plano', '/no-existe']) {
       expect(await land(router, url), url).toBe('/cuenta');
     }
   });
@@ -82,15 +95,17 @@ describe('services and routes (tester)', () => {
       altKey: false,
       metaKey: false,
     });
-    const management = user(['management']);
+    const restaurant = user(['restaurant']);
     for (const key of ['N', 'L', 'C', 'G']) {
-      expect(goShortcutTarget(shift(key), management), key).toBeNull();
+      expect(goShortcutTarget(shift(key), restaurant), key).toBeNull();
       expect(goShortcutTarget(shift(key), user(['personal'])), key).not.toBeNull();
     }
     expect(goShortcutTarget(shift('N'), user([]))).toBeNull();
-    expect(adjacentSection('/gestion/dashboard', 1, management)).toBe('/gestion/stock');
-    expect(adjacentSection('/gestion/proveedores', 1, management)).toBeNull();
+    expect(adjacentSection('/restauracion/reservas', 1, restaurant)).toBe('/restauracion/servicio');
+    expect(adjacentSection('/restauracion/ajustes', 1, restaurant)).toBeNull();
     // The walk never leaves the area, even for a user with every service.
-    expect(adjacentSection('/gestion/proveedores', 1, user(['personal', 'management']))).toBeNull();
+    expect(
+      adjacentSection('/gestion/proveedores', 1, user(['personal', 'management', 'restaurant'])),
+    ).toBeNull();
   });
 });

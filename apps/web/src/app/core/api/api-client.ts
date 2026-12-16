@@ -97,6 +97,23 @@ import type {
   SessionsClosed,
   AdminSessionsClosed,
   UpdateProfile,
+  AssignInput,
+  AssignResponse,
+  Availability,
+  AvailabilityQuery,
+  CreateReservationInput,
+  DuplicatePlanInput,
+  LayoutSuggestionDto,
+  LayoutSuggestionInput,
+  Plan,
+  PlanInput,
+  Reservation,
+  ReservationStatus,
+  ReservationStatusResult,
+  ReservationsQuery,
+  RestaurantSettings,
+  RestaurantSettingsInput,
+  UpdateReservationInput,
 } from '@rayrecords/shared';
 import type { Observable } from 'rxjs';
 
@@ -404,3 +421,33 @@ export abstract class ApiClient {
   /** The audit log, newest first, one page at a time. */
   abstract audit(query?: AuditFilters): Observable<AuditPage>;
 }
+
+  // Restaurant (management service): floor plans, settings, reservations and the planner.
+  /** The plans, the default one first. */
+  abstract restaurantPlans(): Observable<Plan[]>;
+  abstract restaurantPlan(id: string): Observable<Plan>;
+  /** A new plan (the first one becomes the default); hard errors answer 400 `plan_invalid`. */
+  abstract createRestaurantPlan(input: PlanInput): Observable<Plan>;
+  /** Replaces the whole plan. */
+  abstract saveRestaurantPlan(id: string, input: PlanInput): Observable<Plan>;
+  /** Never the last plan (409 `last_plan`). */
+  abstract deleteRestaurantPlan(id: string): Observable<void>;
+  abstract makeDefaultRestaurantPlan(id: string): Observable<Plan>;
+  /** A copy, or with `fromSuggestion` the layout suggested for that service. */
+  abstract duplicateRestaurantPlan(id: string, input: DuplicatePlanInput): Observable<Plan>;
+  abstract restaurantSettings(): Observable<RestaurantSettings>;
+  abstract saveRestaurantSettings(input: RestaurantSettingsInput): Observable<RestaurantSettings>;
+  abstract reservations(query?: ReservationsQuery): Observable<Reservation[]>;
+  abstract createReservation(input: CreateReservationInput): Observable<Reservation>;
+  /** Tables given by hand answer 409 `table_busy` (with `conflict`) or `capacity_mismatch`. */
+  abstract updateReservation(id: string, input: UpdateReservationInput): Observable<Reservation>;
+  /** Only pending or cancelled ones (409 `cannot_delete` otherwise). */
+  abstract deleteReservation(id: string): Observable<void>;
+  /** A status change or `undo`; the result may carry a `warning` (it came back without tables). */
+  abstract setReservationStatus(
+    id: string,
+    status: ReservationStatus | 'undo',
+  ): Observable<ReservationStatusResult>;
+  abstract availability(query: AvailabilityQuery): Observable<Availability>;
+  abstract assignTables(input: AssignInput): Observable<AssignResponse>;
+  abstract layoutSuggestion(input: LayoutSuggestionInput): Observable<LayoutSuggestionDto>;

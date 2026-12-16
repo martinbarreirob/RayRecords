@@ -97,6 +97,23 @@ import type {
   SessionsClosed,
   AdminSessionsClosed,
   UpdateProfile,
+  AssignInput,
+  AssignResponse,
+  Availability,
+  AvailabilityQuery,
+  CreateReservationInput,
+  DuplicatePlanInput,
+  LayoutSuggestionDto,
+  LayoutSuggestionInput,
+  Plan,
+  PlanInput,
+  Reservation,
+  ReservationStatus,
+  ReservationStatusResult,
+  ReservationsQuery,
+  RestaurantSettings,
+  RestaurantSettingsInput,
+  UpdateReservationInput,
 } from '@rayrecords/shared';
 import { map, type Observable } from 'rxjs';
 import {
@@ -640,3 +657,80 @@ export class HttpApiClient extends ApiClient {
     return this.http.get<AuditPage>('/api/admin/audit', { params: toParams(query) });
   }
 }
+
+  override restaurantPlans(): Observable<Plan[]> {
+    return this.http.get<Plan[]>('/api/restaurant/plans');
+  }
+
+  override restaurantPlan(id: string): Observable<Plan> {
+    return this.http.get<Plan>(`/api/restaurant/plans/${id}`);
+  }
+
+  override createRestaurantPlan(input: PlanInput): Observable<Plan> {
+    return this.http.post<Plan>('/api/restaurant/plans', input);
+  }
+
+  override saveRestaurantPlan(id: string, input: PlanInput): Observable<Plan> {
+    return this.http.put<Plan>(`/api/restaurant/plans/${id}`, input);
+  }
+
+  override deleteRestaurantPlan(id: string): Observable<void> {
+    return this.http.delete<null>(`/api/restaurant/plans/${id}`).pipe(map(() => undefined));
+  }
+
+  override makeDefaultRestaurantPlan(id: string): Observable<Plan> {
+    return this.http.post<Plan>(`/api/restaurant/plans/${id}/default`, {});
+  }
+
+  override duplicateRestaurantPlan(id: string, input: DuplicatePlanInput): Observable<Plan> {
+    return this.http.post<Plan>(`/api/restaurant/plans/${id}/duplicate`, input);
+  }
+
+  override restaurantSettings(): Observable<RestaurantSettings> {
+    return this.http.get<RestaurantSettings>('/api/restaurant/settings');
+  }
+
+  override saveRestaurantSettings(input: RestaurantSettingsInput): Observable<RestaurantSettings> {
+    return this.http.put<RestaurantSettings>('/api/restaurant/settings', input);
+  }
+
+  override reservations(query: ReservationsQuery = {}): Observable<Reservation[]> {
+    return this.http.get<Reservation[]>('/api/restaurant/reservations', {
+      params: toParams(query),
+    });
+  }
+
+  override createReservation(input: CreateReservationInput): Observable<Reservation> {
+    return this.http.post<Reservation>('/api/restaurant/reservations', input);
+  }
+
+  override updateReservation(id: string, input: UpdateReservationInput): Observable<Reservation> {
+    return this.http.patch<Reservation>(`/api/restaurant/reservations/${id}`, input);
+  }
+
+  override deleteReservation(id: string): Observable<void> {
+    return this.http.delete<null>(`/api/restaurant/reservations/${id}`).pipe(map(() => undefined));
+  }
+
+  override setReservationStatus(
+    id: string,
+    status: ReservationStatus | 'undo',
+  ): Observable<ReservationStatusResult> {
+    return this.http.post<ReservationStatusResult>(`/api/restaurant/reservations/${id}/status`, {
+      status,
+    });
+  }
+
+  override availability(query: AvailabilityQuery): Observable<Availability> {
+    return this.http.get<Availability>('/api/restaurant/availability', {
+      params: toParams(query),
+    });
+  }
+
+  override assignTables(input: AssignInput): Observable<AssignResponse> {
+    return this.http.post<AssignResponse>('/api/restaurant/assign', input);
+  }
+
+  override layoutSuggestion(input: LayoutSuggestionInput): Observable<LayoutSuggestionDto> {
+    return this.http.post<LayoutSuggestionDto>('/api/restaurant/layout-suggestion', input);
+  }

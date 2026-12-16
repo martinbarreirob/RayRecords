@@ -1,0 +1,445 @@
+<app-page-header
+  title="Servicio"
+  [eyebrow]="dayText() + (service() ? ' · ' + service()!.name : '')"
+>
+  <button type="button" class="btn" [disabled]="!plan() || !!working()" (click)="propose()">
+    <app-icon [name]="working() === 'propose' ? 'loader-2' : 'wand'" />
+    Proponer asignación
+  </button>
+  <button type="button" class="btn" [disabled]="!plan() || !!working()" (click)="suggest()">
+    <app-icon [name]="working() === 'suggest' ? 'loader-2' : 'arrows-move'" />
+    Sugerir distribución
+  </button>
+</app-page-header>
+
+<div class="toolbar">
+  <div class="day" role="group" aria-label="Día">
+    <button
+      type="button"
+      class="btn icon"
+      aria-label="Día anterior"
+      title="Día anterior"
+      (click)="shiftDay(-1)"
+    >
+      <app-icon name="chevron-left" />
+    </button>
+    <app-date-field ariaLabel="Fecha" [value]="date()" (valueChange)="setDate($event)" />
+    <button
+      type="button"
+      class="btn icon"
+      aria-label="Día siguiente"
+      title="Día siguiente"
+      (click)="shiftDay(1)"
+    >
+      <app-icon name="chevron-right" />
+    </button>
+  </div>
+  <div class="segmented" role="group" aria-label="Servicio">
+    @for (s of settings().services; track s.id) {
+      <button
+        type="button"
+        [attr.aria-pressed]="service()?.id === s.id"
+        (click)="pickService(s.id)"
+      >
+        {{ s.name }}
+      </button>
+    }
+  </div>
+  <label class="slider">
+    <span
+      >Hora <strong class="num">{{ time() }}</strong></span
+    >
+    <input
+      type="range"
+      min="0"
+      [max]="times().length - 1"
+      step="1"
+      [value]="timeIndex()"
+      aria-label="Hora del servicio"
+      [attr.aria-valuetext]="time()"
+      (input)="setTimeIndex($any($event.target).value)"
+    />
+  </label>
+  <ul class="legend" aria-label="Leyenda">
+    @for (state of legend; track state) {
+      <li><span class="dot" [class]="'dot ' + state"></span>{{ stateLabels[state] }}</li>
+    }
+  </ul>
+</div>
+
+@if (error()) {
+  <p class="alert" role="alert">{{ error() }}</p>
+}
+
+@if (!plan()) {
+  @if (!loading()) {
+    <div class="empty">
+      <p>Para ver el servicio hace falta el plano de la sala.</p>
+      <a class="btn primary" routerLink="/restauracion/plano">Crear el plano</a>
+    </div>
+  }
+} @else {
+  <div class="layout">
+    <app-plan-canvas
+      class="canvas"
+      [plan]="shownPlan()!"
+      mode="view"
+      [states]="states()"
+      [notes]="notes()"
+      [ghosts]="ghosts()"
+      [selection]="selection()"
+      [droppable]="mode() === 'book'"
+      [joinGapM]="settings().joinGapM"
+      [fitKey]="plan()!.id"
+      ariaLabel="Plano del servicio con el estado de las mesas"
+      (picked)="onPicked($event)"
+      (tableDrop)="onTableDrop($event)"
+    />
+
+    <aside class="panel" aria-live="polite">
+      @if (problem(); as p) {
+        <div class="alert warning problem" role="alert">
+          <strong
+            >No se ha asignado la mesa {{ tablesOf(p.tableIds) }} a
+            {{ p.reservation.name }}.</strong
+          >
+          <span>{{ p.message }}</span>
+          <span class="row-actions">
+            @if (p.forceable) {
+              <button type="button" class="btn sm" (click)="forceProblem()">
+                Asignar igualmente
+              </button>
+            }
+            <button type="button" class="btn sm ghost" (click)="problem.set(null)">Cerrar</button>
+          </span>
+        </div>
+      }
+
+      @switch (mode()) {
+        @case ('proposal') {
+          @if (proposal(); as result) {
+            <header class="panel-head">
+              <h2>Propuesta de asignación</h2>
+              <button
+                type="button"
+                class="btn ghost sm icon"
+                aria-label="Cerrar la propuesta"
+                (click)="closePanel()"
+              >
+                <app-icon name="x" />
+              </button>
+            </header>
+            <p class="muted">
+              {{ result.stats.coversSeated }} de {{ result.stats.coversTotal }} comensales sentados
+              · {{ changes() }} {{ changes() === 1 ? 'cambio' : 'cambios'
+              }}{{ result.optimal ? ' · óptima' : '' }}
+            </p>
+            <ul class="items">
+              @for (row of proposalList(); track row.reservation.id) {
+                <li class="item" [title]="row.reason">
+                  <span class="badge" [class]="'badge ' + proposalBadges[row.change].tone">{{
+                    proposalBadges[row.change].label
+                  }}</span>
+                  <span class="what">
+                    <strong
+                      >{{ row.reservation.time }} {{ row.reservation.name }} ·
+                      {{ row.reservation.partySize }}</strong
+                    >
+                    <span class="muted">
+                      @if (row.change === 'change') {
+                        Mesa {{ tablesOf(row.before) }} → {{ tablesOf(row.after) }}
+                      } @else if (row.change === 'lose') {
+                        Mesa {{ tablesOf(row.before) }} → sin mesa
+                      } @else {
+                        Mesa {{ tablesOf(row.after) }}
+                      }
+                      · {{ row.reason }}
+                    </span>
+                  </span>
+                </li>
+              }
+            </ul>
+            @if (unseatedList().length > 0) {
+              <h3>Sin mesa</h3>
+              <ul class="items">
+                @for (u of unseatedList(); track u.id) {
+                  <li class="item unseated">
+                    <app-icon name="alert-circle" />
+                    <span class="what">
+                      @if (u.reservation; as r) {
+                        <strong>{{ r.time }} {{ r.name }} · {{ r.partySize }}</strong>
+                      }
+                      <span>{{ u.reason }}</span>
+                      @if (u.loses.length > 0) {
+                        <span class="lose">Al aplicar pierde la mesa {{ tablesOf(u.loses) }}</span>
+                      }
+                      @if (u.alternatives.length > 0) {
+                        <span class="muted">Cabría a las {{ u.alternatives.join(', ') }}</span>
+                      }
+                    </span>
+                  </li>
+                }
+              </ul>
+              <p class="muted">Prueba «Sugerir distribución»: moviendo mesas puede que quepan.</p>
+            }
+            @if (result.conflicts.length > 0) {
+              <h3>Conflictos</h3>
+              <ul class="items">
+                @for (c of result.conflicts; track $index) {
+                  <li class="item unseated">
+                    <app-icon name="alert-circle" /><span class="what">{{ c.reason }}</span>
+                  </li>
+                }
+              </ul>
+            }
+            @if (result.joinsToPrepare.length > 0) {
+              <h3>Mesas que juntar</h3>
+              <ul class="items">
+                @for (j of result.joinsToPrepare; track $index) {
+                  <li class="item">
+                    <app-icon name="link" /><span class="what"
+                      >{{ tablesOf(j.tableIds) }} desde las {{ j.from }}</span
+                    >
+                  </li>
+                }
+              </ul>
+            }
+            <div class="panel-foot">
+              <button type="button" class="btn" (click)="closePanel()">Descartar</button>
+              <button
+                type="button"
+                class="btn primary"
+                [disabled]="changes() === 0 || !!working()"
+                (click)="apply()"
+              >
+                Aplicar
+              </button>
+            </div>
+          }
+        }
+        @case ('suggestion') {
+          @if (suggestion(); as s) {
+            <header class="panel-head">
+              <h2>Distribución sugerida</h2>
+              <button
+                type="button"
+                class="btn ghost sm icon"
+                aria-label="Cerrar la sugerencia"
+                (click)="closePanel()"
+              >
+                <app-icon name="x" />
+              </button>
+            </header>
+            @if (s.moves.length === 0) {
+              <p class="muted">
+                La sala ya está bien colocada para este servicio: mover mesas no sienta a más gente.
+              </p>
+            } @else {
+              <ol class="items moves">
+                @for (move of s.moves; track $index) {
+                  <li class="item">
+                    <app-icon name="arrows-move" /><span class="what">{{ move.reason }}</span>
+                  </li>
+                }
+              </ol>
+              <p class="muted">En el plano, el contorno discontinuo es donde está la mesa ahora.</p>
+            }
+            <table class="table stats">
+              <thead>
+                <tr>
+                  <th scope="col"></th>
+                  <th scope="col">Antes</th>
+                  <th scope="col">Después</th>
+                </tr>
+              </thead>
+              <tbody>
+                @for (line of stats(); track line.label) {
+                  <tr>
+                    <th scope="row">{{ line.label }}</th>
+                    <td class="num">{{ line.before }}</td>
+                    <td
+                      class="num"
+                      [class.better]="line.trend === 'better'"
+                      [class.worse]="line.trend === 'worse'"
+                    >
+                      {{ line.after }}
+                    </td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+            <div class="panel-foot">
+              <button type="button" class="btn" (click)="closePanel()">Cerrar</button>
+              <button
+                type="button"
+                class="btn primary"
+                [disabled]="s.moves.length === 0"
+                (click)="saveAsOpen.set(true)"
+              >
+                Guardar como plano
+              </button>
+            </div>
+          }
+        }
+        @default {
+          <header class="panel-head">
+            <h2>
+              @if (selectedTable(); as t) {
+                Mesa {{ tablesOf([t]) }}
+              } @else {
+                Reservas del servicio
+              }
+            </h2>
+            @if (selectedTable()) {
+              <button type="button" class="btn ghost sm" (click)="selectedTable.set(null)">
+                Ver todas
+              </button>
+            }
+          </header>
+          <p class="muted">
+            {{ active().length }} reservas{{
+              unassigned() ? ' · ' + unassigned() + ' sin mesa' : ''
+            }}. Para asignar una mesa a mano usa «Asignar mesa» o arrastra la reserva a una mesa del
+            plano o a su fila.
+          </p>
+          <ul class="items book">
+            @for (r of bookList(); track r.id) {
+              <li class="item draggable" draggable="true" (dragstart)="onDragStart($event, r)">
+                <app-icon name="grip-vertical" class="grip" />
+                <button type="button" class="what link" (click)="openEdit(r)">
+                  <strong>{{ r.time }} {{ r.name }} · {{ r.partySize }}</strong>
+                  <span class="muted">
+                    {{ r.tableIds.length ? 'Mesa ' + tablesOf(r.tableIds) : 'Sin mesa'
+                    }}{{ r.locked ? ' · fijada' : '' }}
+                    @for (need of needs(r.needs); track need) {
+                      · {{ need }}
+                    }
+                  </span>
+                </button>
+                <span class="badge" [class]="'badge ' + statusBadge[r.status]">{{
+                  statusLabels[r.status]
+                }}</span>
+                @if (selectedTable(); as t) {
+                  @if (r.tableIds.length === 0) {
+                    <button
+                      type="button"
+                      class="btn sm"
+                      [attr.aria-label]="'Asignar la mesa ' + tablesOf([t]) + ' a ' + r.name"
+                      [disabled]="!!working()"
+                      (click)="assignByHand(r.id, t)"
+                    >
+                      Asignar aquí
+                    </button>
+                  }
+                }
+                <button
+                  type="button"
+                  class="btn ghost sm icon"
+                  [attr.aria-label]="'Asignar mesa a ' + r.name"
+                  title="Asignar mesa"
+                  [disabled]="!!working()"
+                  (click)="openAssign(r)"
+                >
+                  <app-icon name="armchair" />
+                </button>
+                @if (r.tableIds.length) {
+                  <button
+                    type="button"
+                    class="btn ghost sm icon"
+                    [attr.aria-label]="'Quitar la mesa a ' + r.name"
+                    title="Quitar la mesa"
+                    (click)="setTables(r, [])"
+                  >
+                    <app-icon name="x" />
+                  </button>
+                }
+              </li>
+            } @empty {
+              <li class="muted">No hay reservas activas en este servicio.</li>
+            }
+          </ul>
+        }
+      }
+    </aside>
+  </div>
+
+  <section class="timeline" aria-label="Línea de tiempo por mesa">
+    <div class="tl-head">
+      <span class="tl-label">Mesa</span>
+      <div class="tl-track">
+        @for (tick of ticks(); track tick.label) {
+          <span class="tick" [style.left.%]="tick.left">{{ tick.label }}</span>
+        }
+      </div>
+    </div>
+    <div class="tl-body">
+      @for (row of timeline(); track row.table.id) {
+        <div
+          class="tl-row"
+          [class.selected]="selectedTable() === row.table.id"
+          (dragover)="onRowDragOver($event)"
+          (drop)="onRowDrop($event, row.table.id)"
+        >
+          <button
+            type="button"
+            class="tl-label"
+            (click)="onPicked({ id: row.table.id, kind: 'table' })"
+          >
+            {{ row.table.label }} <span class="muted">({{ row.table.seats }})</span>
+          </button>
+          <div class="tl-track">
+            <span class="now" [style.left.%]="nowLeft()" aria-hidden="true"></span>
+            @for (bar of row.bars; track bar.reservationId) {
+              <span
+                class="bar"
+                [class]="'bar ' + bar.status"
+                [class.joined]="!!bar.joined"
+                [style.left.%]="bar.left"
+                [style.width.%]="bar.width"
+                [title]="bar.label + (bar.joined ? ' · mesas ' + bar.joined : '')"
+                >{{ bar.label }}{{ bar.joined ? ' · ' + bar.joined : '' }}</span
+              >
+            }
+          </div>
+        </div>
+      }
+    </div>
+  </section>
+}
+
+@if (settings(); as s) {
+  <app-reservation-dialog
+    [open]="dialogOpen()"
+    [reservation]="editing()"
+    [settings]="s"
+    [plan]="plan()"
+    [book]="reservations()"
+    [date]="date()"
+    (saved)="onSaved($event)"
+    (closed)="dialogOpen.set(false)"
+  />
+}
+
+<app-assign-table-dialog
+  [open]="!!assigning()"
+  [reservation]="assigning()"
+  [choices]="assignChoices()"
+  (assign)="onAssign($event)"
+  (closed)="assigning.set(null)"
+/>
+
+<app-plan-name-dialog
+  [open]="saveAsOpen()"
+  title="Guardar como plano"
+  action="Guardar"
+  hint="Se crea un plano nuevo con las mesas en su sitio sugerido. El plano actual no cambia."
+  [initial]="suggestedName()"
+  [busy]="saveAsBusy()"
+  [error]="saveAsError()"
+  (confirmed)="saveAsPlan($event)"
+  (closed)="saveAsOpen.set(false)"
+/>
+
+<app-toast [notice]="notice() || null" [icon]="noticeIcon()" (closed)="notice.set('')">{{
+  notice()
+}}</app-toast>

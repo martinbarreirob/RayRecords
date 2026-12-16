@@ -66,21 +66,33 @@ describe('PaletteDialog and services (tester)', () => {
     );
   const offered = (text: string) => labels().some((label) => label.startsWith(text));
 
-  it('a user with personal is offered every personal shortcut', async () => {
+  it('a user with personal is offered every personal shortcut, and nothing of the restaurant', async () => {
     await setup(['personal']);
     expect(offered('Ir a Notas')).toBe(true);
     expect(offered('Ir a Listas')).toBe(true);
     expect(offered('Ir a Gastos')).toBe(true);
+    await type('reserva');
+    expect(offered('Nueva reserva')).toBe(false);
   });
 
-  it('a management user is not offered the personal shortcuts', async () => {
+  it('a management user is not offered the personal shortcuts nor the restaurant', async () => {
     await setup(['management']);
     expect(offered('Ir a Notas')).toBe(false);
     expect(offered('Ir a Gastos')).toBe(false);
+    await type('reserva');
+    expect(offered('Nueva reserva')).toBe(false);
+    expect(offered('Ir a Reservas')).toBe(false);
+  });
+
+  it('a restaurant user is offered its sections and a new reservation', async () => {
+    await setup(['restaurant']);
+    await type('reserva');
+    expect(offered('Nueva reserva')).toBe(true);
+    expect(offered('Ir a Reservas')).toBe(true);
   });
 
   it('a user without management is not offered its sections or the stock', async () => {
-    await setup(['personal']);
+    await setup(['personal', 'restaurant']);
     await type('dashboard');
     expect(offered('Ir a Dashboard')).toBe(false);
     await type('stock');
@@ -89,7 +101,7 @@ describe('PaletteDialog and services (tester)', () => {
   });
 
   it('an admin is offered «Ir a Usuarios» and «Ir a Actividad»', async () => {
-    await setup(['personal', 'management'], 'admin');
+    await setup(['personal', 'management', 'restaurant'], 'admin');
     await type('usuarios');
     expect(offered('Ir a Usuarios')).toBe(true);
     await type('actividad');
@@ -97,7 +109,7 @@ describe('PaletteDialog and services (tester)', () => {
   });
 
   it('a non-admin is never offered the administration commands', async () => {
-    await setup(['personal', 'management']);
+    await setup(['personal', 'management', 'restaurant']);
     await type('usuarios');
     expect(offered('Ir a Usuarios')).toBe(false);
     await type('actividad');
@@ -118,11 +130,19 @@ describe('PaletteDialog and services (tester)', () => {
   };
 
   it('the chips follow the services', async () => {
-    await setup(['personal', 'management']);
-    expect(chips()).toEqual(['Todo', 'Listas', 'Notas', 'Gastos', 'Gestión', 'Comandos']);
+    await setup(['personal', 'management', 'restaurant']);
+    expect(chips()).toEqual([
+      'Todo',
+      'Listas',
+      'Notas',
+      'Gastos',
+      'Gestión',
+      'Restauración',
+      'Comandos',
+    ]);
   });
 
-  it('a personal user gets Listas, Notas and Gastos, but not Gestión', async () => {
+  it('a personal user gets Listas, Notas and Gastos, but neither Gestión nor Restauración', async () => {
     await setup(['personal']);
     expect(chips()).toEqual(['Todo', 'Listas', 'Notas', 'Gastos', 'Comandos']);
   });
@@ -132,16 +152,16 @@ describe('PaletteDialog and services (tester)', () => {
     expect(chips()).toEqual(['Todo', 'Gestión', 'Comandos']);
   });
 
-  it('a management user finds its commands under «Gestión»', async () => {
-    await setup(['management']);
-    expect(chips()).toEqual(['Todo', 'Gestión', 'Comandos']);
+  it('a restaurant user finds its commands under «Restauración», not «Gestión»', async () => {
+    await setup(['restaurant']);
+    expect(chips()).toEqual(['Todo', 'Restauración', 'Comandos']);
 
     // Tab walks only the chips shown.
     await tab();
-    expect(pressed()).toBe('Gestión');
+    expect(pressed()).toBe('Restauración');
     expect(labels().length).toBeGreaterThan(0);
-    expect(offered('Nuevo producto')).toBe(true);
-    expect(offered('Ir a Stock')).toBe(true);
+    expect(offered('Nueva reserva')).toBe(true);
+    expect(offered('Ir a Reservas')).toBe(true);
     expect(offered('Cambiar tema')).toBe(false);
     await tab();
     expect(pressed()).toBe('Comandos');
@@ -151,8 +171,8 @@ describe('PaletteDialog and services (tester)', () => {
     expect(pressed()).toBe('Comandos');
   });
 
-  it('with personal and management, «Gestión» keeps only the management commands', async () => {
-    await setup(['personal', 'management']);
+  it('with management and restaurant, «Gestión» keeps only the management commands', async () => {
+    await setup(['management', 'restaurant']);
     const chip = [
       ...(fixture.nativeElement as HTMLElement).querySelectorAll<HTMLButtonElement>(
         '.filters .chip',
@@ -161,8 +181,8 @@ describe('PaletteDialog and services (tester)', () => {
     chip.click();
     await fixture.whenStable();
     expect(offered('Nuevo producto')).toBe(true);
-    expect(offered('Ir a Notas')).toBe(false);
-    expect(offered('Ir a Listas')).toBe(false);
+    expect(offered('Nueva reserva')).toBe(false);
+    expect(offered('Ir a Reservas')).toBe(false);
   });
 
   it('a user without personal never asks the API for lists (it would answer 403)', async () => {

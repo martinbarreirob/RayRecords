@@ -56,12 +56,12 @@ describe('app routes and access (tester)', () => {
   });
 
   it('a nested management address without management is refused', async () => {
-    const router = setup(user(['personal']));
+    const router = setup(user(['personal', 'restaurant']));
     expect(await land(router, '/gestion/tickets')).toBe('/notas');
   });
 
   it('the administration is refused to a user with every service', async () => {
-    const router = setup(user(['personal', 'management']));
+    const router = setup(user(['personal', 'management', 'restaurant']));
     expect(await land(router, '/admin/actividad')).toBe('/notas');
   });
 

@@ -131,6 +131,7 @@ export class App {
     admin: areaById('admin').home,
   });
   /** While a password change is pending only that screen is reachable: no areas, no palette. */
+    restauracion: areaById('restauracion').home,
   protected readonly locked = computed(() => this.auth.user()?.mustChangePassword ?? false);
   private lastRefresh = 0;
 

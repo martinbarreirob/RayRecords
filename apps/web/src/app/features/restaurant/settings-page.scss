@@ -1,0 +1,117 @@
+@use '../../core/ui/breakpoints' as bp;
+
+.body {
+  display: grid;
+  grid-template-columns: 13rem minmax(0, 1fr);
+  gap: var(--space-5);
+}
+
+.menu {
+  align-self: start;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+
+  button {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    padding: var(--space-2) var(--space-3);
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+
+    &:hover {
+      background: var(--surface-2);
+    }
+
+    &[aria-current='true'] {
+      --icon-stroke: 2.4;
+      background: var(--accent-soft);
+      color: var(--accent);
+      font-weight: 600;
+    }
+  }
+
+  .hint {
+    margin-top: var(--space-3);
+  }
+}
+
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  max-width: 52rem;
+  min-width: 0;
+}
+
+.hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+
+.service {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin: 0;
+  padding: var(--space-3);
+
+  .remove {
+    align-self: flex-start;
+  }
+
+  .alert {
+    margin: 0;
+  }
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-3);
+}
+
+.field {
+  margin: 0;
+}
+
+.narrow {
+  max-width: 26rem;
+}
+
+.add {
+  align-self: flex-start;
+}
+
+.turns {
+  max-width: 26rem;
+
+  .input {
+    width: 7rem;
+  }
+}
+
+@include bp.below(tablet) {
+  .body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .menu {
+    flex-flow: row wrap;
+
+    button {
+      min-height: var(--touch-target);
+    }
+  }
+
+  .grid {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+}

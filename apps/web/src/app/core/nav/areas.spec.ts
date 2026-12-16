@@ -95,15 +95,19 @@ describe('visibleAreas', () => {
   const urls = (areas: ReturnType<typeof visibleAreas>, id: string) =>
     areas.find((area) => area.id === id)?.sections.map((section) => section.url);
 
-  it('an admin sees the three areas with every section', () => {
+  it('an admin sees the four areas with every section', () => {
     const areas = visibleAreas(admin);
-    expect(ids(areas)).toEqual(['personal', 'gestion', 'admin']);
+    expect(ids(areas)).toEqual(['personal', 'gestion', 'restauracion', 'admin']);
     expect(urls(areas, 'personal')).toEqual(['/notas', '/listas', '/calendario', '/gastos']);
     expect(urls(areas, 'admin')).toEqual(['/admin/usuarios', '/admin/actividad']);
   });
 
   it('a user with every service never sees the administration', () => {
-    expect(ids(visibleAreas(user(...SERVICE_IDS)))).toEqual(['personal', 'gestion']);
+    expect(ids(visibleAreas(user(...SERVICE_IDS)))).toEqual([
+      'personal',
+      'gestion',
+      'restauracion',
+    ]);
   });
 
   it('the personal service opens the whole personal area, and only it', () => {
@@ -117,6 +121,7 @@ describe('visibleAreas', () => {
     const areas = visibleAreas(user('management'));
     expect(ids(areas)).toEqual(['gestion']);
     expect(areas[0]?.home).toBe('/gestion/dashboard');
+    expect(ids(visibleAreas(user('restaurant')))).toEqual(['restauracion']);
   });
 
   it('no user or no service: nothing', () => {
@@ -125,7 +130,7 @@ describe('visibleAreas', () => {
   });
 
   it('does not change the full list of areas', () => {
-    visibleAreas(user('management'));
+    visibleAreas(user('restaurant'));
     expect(areaById('personal').sections).toHaveLength(4);
   });
 });
@@ -133,8 +138,9 @@ describe('visibleAreas', () => {
 describe('firstAllowedUrl', () => {
   it('is the first section in bar order', () => {
     expect(firstAllowedUrl(admin)).toBe('/notas');
-    expect(firstAllowedUrl(user('management', 'personal'))).toBe('/notas');
-    expect(firstAllowedUrl(user('management'))).toBe('/gestion/dashboard');
+    expect(firstAllowedUrl(user('restaurant', 'personal'))).toBe('/notas');
+    expect(firstAllowedUrl(user('restaurant', 'management'))).toBe('/gestion/dashboard');
+    expect(firstAllowedUrl(user('restaurant'))).toBe('/restauracion/reservas');
   });
 
   it('without any section, the own account', () => {
@@ -150,13 +156,14 @@ describe('canVisit', () => {
       expect(canVisit(ana, url), url).toBe(true);
     }
     expect(canVisit(ana, '/gestion/stock')).toBe(false);
-    const luis = user('management');
+    expect(canVisit(ana, '/restauracion/reservas')).toBe(false);
+    const luis = user('management', 'restaurant');
     expect(canVisit(luis, '/notas')).toBe(false);
     expect(canVisit(luis, '/gastos/cuentas')).toBe(false);
   });
 
   it('management screens outside the bar need management too', () => {
-    expect(canVisit(user('personal'), '/gestion/tickets/formato')).toBe(false);
+    expect(canVisit(user('personal', 'restaurant'), '/gestion/tickets/formato')).toBe(false);
     expect(canVisit(user('management'), '/gestion/caja/exportar')).toBe(true);
   });
 
@@ -169,5 +176,41 @@ describe('canVisit', () => {
     for (const url of ['/', '/cuenta', '/cuenta/contrasena', '/restablecer?token=x', '/login']) {
       expect(canVisit(user(), url)).toBe(true);
     }
+  });
+});
+
+describe('restaurant area', () => {
+  it('lives under /restauracion with its four sections, Reservas first', () => {
+    const area = areaById('restauracion');
+    expect(area.label).toBe('Restauración');
+    expect(area.shortLabel).toBe('Resto');
+    expect(area.home).toBe('/restauracion/reservas');
+    expect(area.sections.map((s) => s.label)).toEqual(['Reservas', 'Servicio', 'Plano', 'Ajustes']);
+  });
+
+  it('areaOf and sectionOf know its addresses', () => {
+    expect(areaOf('/restauracion/plano?plan=1')).toBe('restauracion');
+    expect(areaOf('/restauracionx')).toBe('personal');
+    expect(sectionOf('/restauracion/servicio')?.label).toBe('Servicio');
+  });
+
+  it('is shown only with the restaurant service, apart from Gestión', () => {
+    expect(visibleAreas(user('personal')).map((a) => a.id)).not.toContain('restauracion');
+    expect(visibleAreas(user('management')).map((a) => a.id)).not.toContain('restauracion');
+    const areas = visibleAreas(user('restaurant'));
+    expect(areas.find((a) => a.id === 'restauracion')?.home).toBe('/restauracion/reservas');
+  });
+
+  it('canVisit needs the restaurant for every restaurant address, unknown sub-pages included', () => {
+    expect(canVisit(user('personal'), '/restauracion/reservas')).toBe(false);
+    expect(canVisit(user('management'), '/restauracion/otra')).toBe(false);
+    expect(canVisit(user('restaurant'), '/restauracion/plano')).toBe(true);
+    expect(canVisit(user('restaurant'), '/restauracion/otra')).toBe(true);
+  });
+
+  it('navDirection follows its tabs', () => {
+    expect(navDirection('/restauracion/reservas', '/restauracion/plano')).toBe('forward');
+    expect(navDirection('/restauracion/ajustes', '/restauracion/servicio')).toBe('back');
+    expect(navDirection('/gestion/stock', '/restauracion/plano')).toBe('fade');
   });
 });

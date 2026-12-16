@@ -1,0 +1,317 @@
+@use '../../core/ui/breakpoints' as bp;
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3) var(--space-4);
+  margin-bottom: var(--space-3);
+}
+
+.day {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+
+  app-date-field {
+    width: 9.5rem;
+  }
+}
+
+.slider {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex: 1 1 14rem;
+  font-size: var(--text-sm);
+
+  input {
+    flex: 1;
+    accent-color: var(--accent);
+  }
+}
+
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--muted);
+  font-size: var(--text-xs);
+
+  li {
+    display: flex;
+    align-items: center;
+    gap: var(--space-1);
+  }
+}
+
+.dot {
+  width: 0.75rem;
+  height: 0.75rem;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+
+  &.reserved {
+    border-color: var(--warning);
+    background: var(--warning-soft);
+  }
+
+  &.seated {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+  }
+
+  &.releasing {
+    border-color: var(--success);
+    background: var(--success-soft);
+  }
+}
+
+.layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 22rem;
+  gap: var(--space-4);
+  height: min(62dvh, 40rem);
+  min-height: 22rem;
+}
+
+.canvas {
+  min-height: 0;
+}
+
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-right: var(--space-1);
+
+  h2 {
+    font-size: var(--text-base);
+  }
+
+  h3 {
+    margin-top: var(--space-2);
+    font-size: var(--text-sm);
+  }
+}
+
+.panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.panel-foot {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  padding-top: var(--space-2);
+  background: var(--bg);
+}
+
+.muted {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  font-weight: 400;
+}
+
+.problem {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+
+  .row-actions {
+    display: flex;
+    gap: var(--space-2);
+  }
+}
+
+.items {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  font-size: var(--text-sm);
+
+  &.unseated app-icon {
+    color: var(--danger);
+  }
+
+  &.draggable {
+    cursor: grab;
+  }
+
+  .grip {
+    color: var(--muted);
+  }
+}
+
+.what {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+
+  &.link {
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .lose {
+    color: var(--danger);
+    font-weight: 600;
+  }
+}
+
+.stats {
+  margin-top: var(--space-2);
+  font-size: var(--text-sm);
+
+  th[scope='row'] {
+    font-weight: 400;
+    text-align: left;
+  }
+
+  .better {
+    color: var(--success);
+    font-weight: 600;
+  }
+
+  .worse {
+    color: var(--danger);
+  }
+}
+
+// The timeline: a label column and a track per table, bars placed in percent of the service.
+.timeline {
+  margin-top: var(--space-4);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+}
+
+.tl-head,
+.tl-row {
+  display: grid;
+  grid-template-columns: 5rem minmax(0, 1fr);
+}
+
+.tl-head {
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+
+.tl-body {
+  max-height: 22rem;
+  overflow-y: auto;
+}
+
+.tl-row + .tl-row {
+  border-top: 1px solid var(--line);
+}
+
+.tl-row.selected {
+  background: var(--accent-soft);
+}
+
+.tl-label {
+  padding: var(--space-1) var(--space-2);
+  border: 0;
+  border-right: 1px solid var(--line);
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: var(--text-sm);
+  text-align: left;
+  cursor: pointer;
+}
+
+.tl-track {
+  position: relative;
+  min-height: 1.9rem;
+}
+
+.tick {
+  position: absolute;
+  top: var(--space-1);
+  translate: -50% 0;
+}
+
+.now {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: var(--danger);
+  pointer-events: none;
+}
+
+.bar {
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  overflow: hidden;
+  padding: 0 var(--space-1);
+  border: 1px solid var(--warning);
+  border-radius: var(--radius-sm);
+  background: var(--warning-soft);
+  font-size: var(--text-xs);
+  line-height: 1.6rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+
+  &.seated {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+  }
+
+  &.finished {
+    border-color: var(--line-strong);
+    background: var(--surface-2);
+    color: var(--muted);
+  }
+
+  &.joined {
+    border-style: dashed;
+  }
+}
+
+@include bp.below(laptop) {
+  .layout {
+    grid-template-columns: minmax(0, 1fr);
+    height: auto;
+
+    .canvas {
+      height: 55dvh;
+    }
+  }
+}

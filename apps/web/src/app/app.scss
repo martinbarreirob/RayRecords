@@ -589,6 +589,28 @@ main {
     padding: 0 var(--space-2);
   }
 
+  // Four areas (an admin with management: Personal, Gestión, Resto, Admin) on a 375 px phone: the
+  // bar inside the 16 px gutters is 343 px; the logo (28), the search and the avatar (44 + 44, no
+  // gap) and two 4 px gaps leave 219 px. The short labels at 13 px measure about 173 px in the
+  // bold weight they reserve, plus 4 px of padding each side (32) and the 2 px gaps (6): 211 px.
+  // Narrower phones still never scroll the page: the strip scrolls sideways inside itself.
+  .start:has(.areas.crowded) {
+    gap: var(--space-1);
+  }
+
+  .topbar-inner:has(.areas.crowded) {
+    gap: var(--space-1);
+
+    .end {
+      gap: 0;
+    }
+  }
+
+  .areas.crowded a {
+    padding: 0 var(--space-1);
+    font-size: var(--text-sm);
+  }
+
   .palette-trigger {
     flex: none;
     justify-content: center;

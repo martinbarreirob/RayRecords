@@ -169,7 +169,7 @@ describe('adjacentSection (Alt+← / Alt+→)', () => {
 
 describe('service-aware shortcuts', () => {
   const ana = { role: 'user' as const, services: ['personal'] as const };
-  const luis = { role: 'user' as const, services: ['management' as const] };
+  const luis = { role: 'user' as const, services: ['management' as const, 'restaurant' as const] };
   const shift = (key: string): ShortcutKeyEvent => ({
     key,
     shiftKey: true,
