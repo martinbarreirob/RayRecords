@@ -45,6 +45,7 @@ really changes.
 | ------------ | --------------- | -------------------------------------- | --------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `personal`   | Personal        | Notas, listas, calendario y gastos     | `/notas`, `/listas`, `/calendario`, `/gastos` | `notes`, `note-cards`, `note-groups`, `lists`, `items`, `calendar`, `events`, `accounts`, `transactions`, `imports`, `rules`, `categories`, `expenses`, `review`, `capture` |
 | `management` | Gestión         | Ventas, caja, stock, tickets y compras | `/gestion/*`                                  | `stock`, `tickets`, `sales`, `vouchers`, `cash`, `cash-closes`, `cash-movements`, `manufacturers`, `purchases`, `dashboard`, writes of `business`                           |
+| `restaurant` | Restauración    | Planos, reservas y servicio de sala    | `/restauracion/*`                             | `restaurant`                                                                                                                                                                |
 | (admin)      | Administración  |                                        | `/admin/usuarios`, `/admin/actividad`         | `admin`                                                                                                                                                                     |
 | (everyone)   |                 |                                        | `/cuenta`, `/cuenta/contrasena`               | `health`, `auth`, `account`, reads of `business` (the shell shows the name and logo)                                                                                        |
 
@@ -57,6 +58,8 @@ Special cases:
 
 - `capture` needs `personal` (a capture lands in a list or a note card, both personal). A user
   without it does not see the capture mode of the palette.
+- The restaurant is a service of its own: a `management` user does not see it unless it also has
+  `restaurant`, and the other way round.
 
 New users start with `personal` (`DEFAULT_NEW_USER_SERVICES`); a `user` needs at least one service.
 
@@ -163,11 +166,55 @@ the API show) is the sha256 of that stored id: opaque, derived, with no extra fi
 close any other session or all of them; the current one is closed by logging out. An admin can
 close all the sessions of a user; disabling a user or setting a temporary password closes them too.
 
+### Viewing the app as another user
+
+An admin can open the app as a user (`POST /admin/users/:id/impersonate`, «Ver como este usuario»
+in the header of the user page) to see exactly what they see and help with a problem, without
+their password. The session stays the admin's: it gets an `impersonation` field (`userId`,
+`allowWrites`, `startedAt`, `expiresAt`) and, while it holds, the guard answers every request as
+the target: their data prefix, their services, their role. `request.impersonation` keeps the admin,
+and the audit log names the admin as the actor of anything done meanwhile.
+
+- **Read-only by default.** Any write answers 403 `impersonation_read_only` unless the admin ticked
+  «Permitir cambios en sus datos» when starting (`allowWrites`).
+- **Never** the administration, nor the user's own account: writes to `/account/*` and `/auth/*`
+  (password, sessions, preferences) answer 403 `impersonation_forbidden`. Reading `/account` is
+  allowed (it is what they see).
+- **Who:** not oneself, another admin or a disabled account (409 `cannot_impersonate_*`; the pure
+  rule is `impersonationProblem` in `account-rules.ts`, shown by the web as the button's reason).
+  A view cannot be started from inside another one, since the administration is out of reach.
+- **Ends** by hand (`DELETE /auth/impersonation`, «Volver a mi cuenta»), after
+  `IMPERSONATION_MINUTES` (60), or as soon as it no longer holds: the admin is no longer an admin,
+  or the target was disabled, made admin or deleted. The guard checks that on every request; when
+  it fails it removes the field and logs the end (`reason: expired | invalid`), and a request meant
+  for the target answers 409 `impersonation_ended` instead of running on the admin's data
+  (`/auth/me`, logout and the end itself answer as the admin).
+- A pending forced password change of the target does not lock the view (`mustChangePassword` is
+  `false` while viewing); it is theirs to make. Logging out closes the admin's session.
+- **Audit:** `impersonation.start` (with `allowWrites` and the minutes), `impersonation.end` (with
+  the reason: `stopped`, `expired` or `invalid`) and one `impersonation.write` per successful change
+  (method, route and status), all with the admin as actor and the user as target. The user does not
+  see these events: there is no activity screen of one's own yet.
+
+In the web the app reloads from scratch when the view starts or ends (`PageReload`), so no store
+keeps the other user's data. While viewing, a strip above the bar (`ImpersonationBar`) says whose app
+it is, the mode and until when, with «Volver a mi cuenta» (also in the user menu, which hides «Mi
+cuenta»); at its end time it ends the view by itself. Theme changes apply for the visit only.
+
+The strip must match the session on every page, also one that did not start or end the view:
+another tab left open, or a page the browser restores from its back/forward cache with the back
+button. Every signed-in API answer carries `x-session-view` (`SESSION_VIEW_HEADER`: the user id,
+plus the admin's while viewing); when it is not the app on screen, `AuthStore` reads `/auth/me`
+again and reloads into the right one (the user's app at `/`, or the admin's at the user's page).
+Starting, ending and logging out also tell the other tabs (`SessionSync`, a `BroadcastChannel`),
+and a `pageshow` from the back/forward cache reads the session again. `/login` opens the app
+instead while a session exists.
+
 ### Audit log
 
 `audit_events` records sign-ins (successful, failed with the reason, locks), logouts, account
 changes (fields, role, services, status), deletions, unlocks, password changes, links and reset
-requests, and closed sessions, with the actor, the target, the IP and the user agent. It never stores passwords, tokens
+requests, closed sessions and views of the app as another user, with the actor, the target, the IP and the user agent. It never stores passwords, tokens
 or hashes; failed sign-ins of unknown usernames are stored without the typed name (people type their
 password there by mistake). Events expire after a year (TTL). The «Actividad» screen filters by user,
 action and dates and loads older pages with a cursor. The `_id` of an event carries its time, so the
@@ -196,7 +243,8 @@ button without loading the other admins.
 
 `/admin/usuarios/:id` (`features/admin/user-page.ts`) opens with a summary header: the initials
 avatar, the name, `@username`, the role and state badges, email · phone · last login, and the
-reset link as the key action on the right (it opens Seguridad and shows the link there). Under it,
+reset link as the key action on the right (it opens Seguridad and shows the link there), next to
+«Ver como este usuario» (see above). Under it,
 four tabs kept in the address as `?tab=perfil|acceso|seguridad|actividad` (no parameter is
 Perfil), so a reload, «back» and a shared link open the same tab. The tabs are a `role="tablist"`:
 the arrows move between them (wrapping), Home and End go to the ends, and only the open one is in
@@ -243,13 +291,14 @@ shows the services as chips.
   not a hierarchy. Staff roles only make sense with shared business data (several people working on
   the same stock and tickets), which needs a different data model (see ROADMAP.md). Adding roles
   before that would be names without behaviour.
-- **Services as a list on the user, not per-route permissions.** Two coarse services match the
+- **Services as a list on the user, not per-route permissions.** Three coarse services match the
   areas of the app and are easy to explain; a permission matrix per endpoint would be unreadable in
   the UI and easy to get wrong.
-- **Two services instead of five (2026-12).** Notes, lists, calendar and expenses were separate
+- **Three services instead of five (2026-12).** Notes, lists, calendar and expenses were separate
   services, but nobody was given one without the others and the split only made the selector long;
-  they are one `personal` service now, next to `management`. Rejected: keeping the five ids and
-  grouping them only in the UI (two models to explain). No stored list needed rewriting:
+  they are one `personal` service now. The restaurant, which rode on `management`, became its own
+  service, because a waiter needs the reservations and not the till. Rejected: keeping the five
+  ids and grouping them only in the UI (two models to explain). No stored list needed rewriting:
   the services were never deployed before the merge, and accounts without a list keep every
   service.
 - **Missing `services` means all.** Existing accounts (the owner, `demo`) keep working with no

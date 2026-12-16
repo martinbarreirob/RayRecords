@@ -16,6 +16,7 @@ Legend: `[x]` done and verified · `[ ]` pending · **(decision)** something to 
 | 5     | Calendar                                                                        | Done                     |
 | 6     | Aesthetics and token system                                                     | Done (license key unset) |
 | —     | User administration: roles, services, account security                          | Done                     |
+| —     | Restaurant: floor plan, reservations, table planner                             | Done (first version)     |
 | 7     | Production rollout and operations                                               | To do                    |
 | —     | Optional (passkeys, public demo, etc.)                                          | No date                  |
 
@@ -196,20 +197,39 @@ A second area next to the personal one, under `/gestion`: dashboard, stock, sale
 - [ ] From the market study, not built (returns and refunds are now rectifying invoices): a ledger of stock movements with a reason (counts, losses), purchase orders before the goods arrive, discounts, and barcode scanning.
 - [ ] Dragging onto the cart uses native drag and drop, which touch screens do not fire: on a phone only the button adds.
 
+## Restaurant area
+
+A third area, «Restauración» (`/restauracion`), for users with the `restaurant` service (part of `management` until 2026-12). Details in [RESTAURANT.md](RESTAURANT.md); planner design in [ARCHITECTURE.md](ARCHITECTURE.md).
+
+- [x] Pure logic in `shared` with tests: geometry and chairs, plan checks, combinations of adjacent tables, automatic distribution, table assignment (constraint search with branch and bound, deterministic by a node budget), availability with alternative times, layout suggestion.
+- [x] API `/api/restaurant/*` with integration tests: plans (one default, never the last), settings, reservations with status transitions and undo, availability, assignment with apply, layout suggestion; `table_busy` is never overridable.
+- [x] Plano: SVG editor in metres (palette, snap, rotate, resize, duplicate, multi-select, undo and redo, properties, live checks with clearance lines, combinations, automatic distribution, several plans, explicit save with an unsaved-changes guard); read-only on a phone.
+- [x] Reservas: the book by day and service, search, status actions with undo, dialog with live availability.
+- [x] Servicio: table states over time, timeline, proposal diff with apply, assignment by drag and drop with conflicts explained, layout suggestion with ghosts, figures before and after and «Guardar como plano».
+- [x] Ajustes: services, durations, clearances and planner weights.
+- [x] Phone top bar fits four areas (short labels, tighter spacing when there are more than three).
+- [x] Tables assigned by hand without dragging: a table picker in the reservation dialog and «Asignar mesa» in Servicio (keyboard and touch).
+- [ ] Pinch zoom on the plan (the phone has zoom buttons, and a drag pans also from a table).
+- [ ] A styled unsaved-changes dialog instead of the browser's.
+- [ ] Live updates between devices during service.
+- [ ] From the concept, not built: menu and recipe costing, allergens, open orders on tables, kitchen output, online booking, reminders and customer history.
+
 ## User administration
 
 Roles, services per user, account security and the administration screens. Details and decisions in [ADMIN.md](ADMIN.md).
 
-- [x] Roles `admin` / `user` and two services (`personal`, `management`) on each user; every API route classified by service (`ROUTE_ACCESS`), with a start-up check that no route is left unclassified.
+- [x] Roles `admin` / `user` and three services (`personal`, `management`, `restaurant`) on each user; every API route classified by service (`ROUTE_ACCESS`), with a start-up check that no route is left unclassified.
 - [x] Contact data (name to show, email, phone, address) and internal notes; usernames unique case-insensitively, email unique.
 - [x] Password rules shared by the API and the live checklist of the web; temporary passwords with a forced change; one-time invitation (7 days) and reset (24 h) links, copied by the admin.
 - [x] Login lockout (5 wrong passwords, 15 min; wrong current passwords count too), per-IP limits behind a trusted proxy only (`TRUST_PROXY`), disabled accounts.
 - [x] Sessions: list and close one or all the others («Mi cuenta»), close all of a user (admin).
 - [x] Audit log (`audit_events`, a year) with the «Actividad» screen.
+- [x] Viewing the app as another user from the user page («Ver como este usuario»): read-only by default, changes only when allowed, 60 minutes at most, never the administration or the user's account, every start, end and change in the audit log.
+- [ ] Let users see that an admin viewed their app (it needs an activity screen of one's own).
 - [x] Web: areas, sections, shortcuts and palette follow the services; guards per section; «Mi cuenta» (Perfil, Seguridad, Sesiones); `/restablecer`; `/admin/usuarios` with filters and the «Nuevo usuario» dialog; the user page (profile, role and services, status, security, notes, activity, deletion); `/admin/actividad`.
-- [x] Seed users `ana` (personal) and `luis` (management); `create-user --services`.
-- [x] More seed users for the administration (`carmen` to edit, `marta` disabled, `jorge` with a temporary password), and two weeks of audit history.
-- [x] **Decided** (2026-12): merge the Personal services (notes, lists, calendar, expenses) into one `personal` service, next to `management`. Nothing in production stored a list before the merge, so no migration is needed; services are chosen with one card per service (see [ADMIN.md](ADMIN.md)).
+- [x] Seed users `ana` (personal) and `luis` (management and restaurant); `create-user --services`.
+- [x] More seed users for the administration (`carmen` to edit, `marta` disabled, `jorge` with a temporary password), two weeks of audit history, the sample restaurant for every seed user with Restauración, and sample reservations that move to the current date when the API starts (`sampleAnchor`).
+- [x] **Decided** (2026-12): merge the Personal services (notes, lists, calendar, expenses) into one `personal` service and split the restaurant out of `management` into a `restaurant` service. Nothing in production stored a list before the merge, so no migration is needed; services are chosen with one card per service (see [ADMIN.md](ADMIN.md)).
 - [ ] Email delivery of invitation and reset links (today the admin copies them). The token design does not change; it needs an SMTP or provider setting and templates.
 - [ ] Two-factor authentication or passkeys (the `credentials` collection is already there; passkeys need HTTPS).
 - [ ] Shared business accounts with staff roles: several people working on the same stock, tickets and cash (a cashier who sells but does not close the till, a manager who sees the dashboard). Needs data shared between accounts instead of one prefix per user, so it is a data-model change, not only roles.
