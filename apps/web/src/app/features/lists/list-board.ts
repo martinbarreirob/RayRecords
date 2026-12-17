@@ -127,6 +127,12 @@ function extras(defs: readonly FieldDef[], extra: Extra): string {
       font-size: var(--text-base);
     }
 
+    /* The only way to add a card to a column: a wide target that shows just the plus. */
+    .col-head .add {
+      width: 56px;
+      padding: 0;
+    }
+
     /* The accent circle of the column. */
 
     .count {
@@ -240,26 +246,6 @@ function extras(defs: readonly FieldDef[], extra: Extra): string {
 
     .overdue {
       color: var(--danger);
-    }
-
-    .add-card {
-      padding: 12px 14px;
-      border: 1.5px dashed var(--line-strong);
-      border-radius: var(--radius-lg);
-      background: none;
-      color: var(--muted);
-      font-size: var(--text-sm);
-      text-align: left;
-      cursor: pointer;
-
-      &:hover {
-        background: var(--surface-2);
-        color: var(--text);
-      }
-    }
-
-    .add-card {
-      width: 100%;
     }
 
     /* While dragging, the card's slot stays open as an empty dashed outline of the same size. */
@@ -406,8 +392,7 @@ function extras(defs: readonly FieldDef[], extra: Extra): string {
       min-height: 0;
     }
 
-    .col-head,
-    .add-card {
+    .col-head {
       flex: none;
     }
 
@@ -449,10 +434,6 @@ function extras(defs: readonly FieldDef[], extra: Extra): string {
         min-height: var(--touch-target);
       }
 
-      .add-card {
-        min-height: var(--touch-target);
-      }
-
       .kcard {
         cursor: default;
       }
@@ -484,7 +465,7 @@ function extras(defs: readonly FieldDef[], extra: Extra): string {
             </h2>
             <button
               type="button"
-              class="btn ghost sm icon"
+              class="btn ghost sm add"
               [attr.aria-label]="'Añadir tarjeta en ' + column.label"
               (click)="create.emit(column.key)"
             >
@@ -575,10 +556,6 @@ function extras(defs: readonly FieldDef[], extra: Extra): string {
               </div>
             }
           </div>
-
-          <button type="button" class="add-card" (click)="create.emit(column.key)">
-            + Añadir tarjeta
-          </button>
         </section>
       }
     </div>

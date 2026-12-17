@@ -486,7 +486,7 @@ export class ListDetailPage {
   protected readonly filtersOpen = signal(false);
   protected readonly phone = injectIsPhone();
   /**
-   * What the side panel of a board shows: the id of a card, or a new card being written (a draft,
+   * What the card editor of a board shows: the id of a card, or a new card being written (a draft,
    * which is not saved until it has a title).
    */
   protected readonly panel = signal<string | Item | null>(null);
@@ -608,7 +608,7 @@ export class ListDetailPage {
   }
 
   /**
-   * Opens the side panel on a new, empty card: in `column`, or in the backlog (else the leftmost
+   * Opens the card editor on a new, empty card: in `column`, or in the backlog (else the leftmost
    * column) when none is given, as Alt N and the button of the header do.
    */
   protected newCard(column?: string): void {
@@ -628,7 +628,7 @@ export class ListDetailPage {
     this.panel.set(id);
   }
 
-  /** The draft was saved: the panel goes on with the card, already in its column. */
+  /** The draft was saved: the editor goes on with the card, already in its column. */
   protected adopt(card: Item): void {
     this.items.update((items) =>
       items && !items.some((item) => item.id === card.id) ? [...items, card] : items,
@@ -667,7 +667,7 @@ export class ListDetailPage {
     });
   }
 
-  /** Moves a card to the end of another column, from the side panel. */
+  /** Moves a card to the end of another column, from the card editor. */
   protected moveCard(card: Item, column: string): void {
     if (card.id === DRAFT_ID) {
       this.panel.set({ ...card, column });

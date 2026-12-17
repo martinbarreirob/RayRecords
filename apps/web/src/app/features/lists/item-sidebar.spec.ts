@@ -70,19 +70,23 @@ describe('ItemSidebar', () => {
     };
   }
 
-  it('is a panel with the title and the description on the left and the properties on the right', () => {
+  it('is a modal with the title and the description on the left and the properties on the right', () => {
     const fixture = setup();
-    const panel = el(fixture).querySelector('aside.panel')!;
-    expect(panel.querySelector('.main input.title')).not.toBeNull();
+    const panel = el(fixture).querySelector('.panel')!;
+    expect(panel.querySelector('.main textarea.title')).not.toBeNull();
     expect(panel.querySelector('.main app-markdown-editor.description')).not.toBeNull();
-    expect(panel.querySelector<HTMLInputElement>('input.title')!.value).toBe('Reserva online');
+    expect(panel.querySelector<HTMLTextAreaElement>('textarea.title')!.value).toBe(
+      'Reserva online',
+    );
     expect(description(fixture).value()).toBe('Probar con el calendario');
     const props = panel.querySelector('.props')!;
     const labels = [...props.querySelectorAll('.label')].map((l) => l.textContent!.trim());
     expect(labels).toEqual(['Properties', 'Etiquetas']);
     // The delete button is the last thing of the properties.
     expect(props.lastElementChild!.textContent!.trim()).toBe('Eliminar');
-    expect(panel.querySelector('button[aria-label="Cerrar"]')).toBeNull();
+    expect(panel.getAttribute('role')).toBe('dialog');
+    expect(panel.getAttribute('aria-modal')).toBe('true');
+    expect(panel.querySelector('button.close[aria-label="Cerrar"]')).not.toBeNull();
   });
 
   it('shows the state and the priority as chips that open a menu with the options', () => {
@@ -126,7 +130,7 @@ describe('ItemSidebar', () => {
   it('a press on empty space of the panel takes the focus out of the text', () => {
     const fixture = setup();
     document.body.append(el(fixture));
-    const title = el(fixture).querySelector<HTMLInputElement>('input.title')!;
+    const title = el(fixture).querySelector<HTMLTextAreaElement>('textarea.title')!;
     title.focus();
     expect(document.activeElement).toBe(title);
     el(fixture)
@@ -155,7 +159,7 @@ describe('ItemSidebar', () => {
 
   it('clears the description with null and keeps the old title when it is left empty', () => {
     const fixture = setup();
-    const title = el(fixture).querySelector<HTMLInputElement>('input.title')!;
+    const title = el(fixture).querySelector<HTMLTextAreaElement>('textarea.title')!;
     title.value = '  ';
     title.dispatchEvent(new Event('input'));
     title.dispatchEvent(new Event('blur'));
@@ -166,6 +170,17 @@ describe('ItemSidebar', () => {
     description(fixture).type('');
     description(fixture).leave();
     expect(updates[0]!.input).toEqual({ title: 'Reserva online', text: null });
+  });
+
+  it('keeps the title on one wrapping line: a pasted line break becomes a space', () => {
+    const fixture = setup();
+    const title = el(fixture).querySelector<HTMLTextAreaElement>('textarea.title')!;
+    expect(title.rows).toBe(1);
+    title.value = 'Reserva\n  online\r\nnueva';
+    title.dispatchEvent(new Event('input'));
+    expect(title.value).toBe('Reserva online nueva');
+    title.dispatchEvent(new Event('blur'));
+    expect(updates[0]!.input.title).toBe('Reserva online nueva');
   });
 
   it('a plus button at the end of the labels shows the field to add one', async () => {
@@ -186,7 +201,7 @@ describe('ItemSidebar', () => {
     it('opens empty, in its column, with no priority, no delete button and the cursor in the title', () => {
       const fixture = setup(draft, true);
       const root = el(fixture);
-      const title = root.querySelector<HTMLInputElement>('input.title')!;
+      const title = root.querySelector<HTMLTextAreaElement>('textarea.title')!;
       expect(title.value).toBe('');
       expect(document.activeElement).toBe(title);
       const chips = root.querySelectorAll<HTMLElement>('app-dropdown .trigger');
@@ -202,7 +217,7 @@ describe('ItemSidebar', () => {
       fixture.componentInstance.draftChange.subscribe((next) => changes.push(next));
       const sidebar = fixture.componentInstance as unknown as { setPriority(v: string): void };
       sidebar.setPriority('high');
-      el(fixture).querySelector('input.title')!.dispatchEvent(new Event('blur'));
+      el(fixture).querySelector('textarea.title')!.dispatchEvent(new Event('blur'));
       expect(creates).toHaveLength(0);
       expect(updates).toHaveLength(0);
       expect(changes).toEqual([{ ...draft, extra: { priority: 'high' } }]);
@@ -212,7 +227,7 @@ describe('ItemSidebar', () => {
       const fixture = setup({ ...draft, tags: ['web'], extra: { priority: 'low' } });
       const created: Item[] = [];
       fixture.componentInstance.created.subscribe((card) => created.push(card));
-      const title = el(fixture).querySelector<HTMLInputElement>('input.title')!;
+      const title = el(fixture).querySelector<HTMLTextAreaElement>('textarea.title')!;
       title.value = ' Nueva tarea ';
       title.dispatchEvent(new Event('input'));
       title.dispatchEvent(new Event('blur'));
@@ -242,23 +257,118 @@ describe('ItemSidebar', () => {
     });
   });
 
-  it('slides out and then closes with Escape or a click outside', async () => {
+  it('fades out and then closes with its X button, Escape or a click outside', async () => {
     for (const close of [
-      (root: HTMLElement) => root.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })),
-      (root: HTMLElement) => root.querySelector<HTMLElement>('.backdrop')!.click(),
+      (root: HTMLElement) => root.querySelector<HTMLElement>('button.close')!.click(),
+      (root: HTMLElement) =>
+        root
+          .querySelector('.panel')!
+          .dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })),
+      // With the focus lost to the page (what had it was removed) Escape still closes it.
+      () =>
+        document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })),
+      (root: HTMLElement) => {
+        const backdrop = root.querySelector<HTMLElement>('.backdrop')!;
+        backdrop.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+        backdrop.click();
+      },
     ]) {
       TestBed.resetTestingModule();
-      const fixture = setup();
+      document.body.replaceChildren();
+      const fixture = setup(item, true);
       let closed = 0;
       fixture.componentInstance.closed.subscribe(() => closed++);
       close(el(fixture));
       fixture.detectChanges();
-      expect(el(fixture).querySelector('aside.panel')!.classList).toContain('leaving');
+      expect(el(fixture).querySelector('.panel')!.classList).toContain('leaving');
+      expect(el(fixture).querySelector('.backdrop')!.classList).toContain('leaving');
       expect(closed).toBe(0);
       await new Promise((resolve) => setTimeout(resolve, 220));
       expect(closed).toBe(1);
     }
+    document.body.replaceChildren();
   });
+
+  it('stays open when a selection dragged out of it ends on the backdrop, or Escape is elsewhere', () => {
+    const fixture = setup(item, true);
+    const outside = document.createElement('input');
+    document.body.append(outside);
+    let closed = 0;
+    fixture.componentInstance.closed.subscribe(() => closed++);
+    el(fixture)
+      .querySelector('textarea.title')!
+      .dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    el(fixture).querySelector<HTMLElement>('.backdrop')!.click();
+    outside.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    fixture.detectChanges();
+    expect(el(fixture).querySelector('.panel')!.classList).not.toContain('leaving');
+    expect(closed).toBe(0);
+    document.body.replaceChildren();
+  });
+
+  it('Tab goes round the modal instead of leaving it', () => {
+    const fixture = setup(item, true);
+    const panel = el(fixture).querySelector<HTMLElement>('.panel')!;
+    const tab = (shiftKey: boolean) => {
+      const event = new KeyboardEvent('keydown', {
+        key: 'Tab',
+        shiftKey,
+        bubbles: true,
+        cancelable: true,
+      });
+      document.activeElement!.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    const stops = [
+      ...panel.querySelectorAll<HTMLElement>('button:not([disabled]), textarea'),
+    ].filter((element) => !element.closest('[hidden]'));
+    const first = stops[0]!;
+    const last = stops[stops.length - 1]!;
+
+    last.focus();
+    expect(tab(false)).toBe(true);
+    expect(document.activeElement).toBe(first);
+    expect(tab(true)).toBe(true);
+    expect(document.activeElement).toBe(last);
+    // In the middle Tab is left to the browser.
+    first.focus();
+    expect(tab(false)).toBe(false);
+    document.body.replaceChildren();
+  });
+
+  it('keeps the cursor after what was pasted when a line break is taken out of the title', () => {
+    const fixture = setup();
+    const title = el(fixture).querySelector<HTMLTextAreaElement>('textarea.title')!;
+    title.value = 'Reserva\nnueva online';
+    title.setSelectionRange(13, 13);
+    title.dispatchEvent(new Event('input'));
+    expect(title.value).toBe('Reserva nueva online');
+    expect(title.selectionStart).toBe(13);
+  });
+  it('takes the focus on opening, keeps it on a press inside and gives it back on closing', () => {
+    const opener = document.createElement('button');
+    document.body.append(opener);
+    opener.focus();
+    const fixture = setup(item, true);
+    const panel = el(fixture).querySelector<HTMLElement>('.panel')!;
+    expect(document.activeElement).toBe(panel);
+
+    // A press on the modal itself is not a press outside.
+    let closed = 0;
+    fixture.componentInstance.closed.subscribe(() => closed++);
+    panel.click();
+    expect(el(fixture).querySelector('.panel')!.classList).not.toContain('leaving');
+    el(fixture)
+      .querySelector('.props .label')!
+      .dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+    expect(document.activeElement).toBe(panel);
+    expect(closed).toBe(0);
+
+    fixture.destroy();
+    expect(document.activeElement).toBe(opener);
+    document.body.replaceChildren();
+  });
+
   it('copies the card as text, with what is being written, once it knows its list', async () => {
     const fixture = setup();
     expect(el(fixture).querySelector('[data-copy]')).toBeNull();

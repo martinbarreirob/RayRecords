@@ -1,7 +1,9 @@
 import {
   Component,
+  computed,
   DestroyRef,
   ElementRef,
+  Injector,
   afterNextRender,
   effect,
   inject,
@@ -13,13 +15,20 @@ import {
 } from '@angular/core';
 import type { Editor } from '@tiptap/core';
 
+/** How the text is shown: formatted, or as its Markdown source to write it. */
+type MarkdownMode = 'view' | 'edit';
+
 /**
- * A text that is written as Markdown and shown formatted while it is typed: «# » starts a heading,
- * «- » or «1. » a list, «> » a quote, and **bold**, *italic* and the code marks turn as soon as they
- * are closed. What goes in and what comes out is the Markdown source, so it is stored as plain text.
+ * A text written as Markdown, with two modes chosen with a switch at its top right («Editar»
+ * first, then «Vista», as in a code editor with its preview): «Editar» shows the Markdown source
+ * in a plain field, every mark as it is typed, and «Vista» shows it formatted (headings, lists,
+ * quotes, bold, code, links). What goes in and what comes out is the Markdown source, so it is
+ * stored as plain text.
  *
- * The editor (TipTap) is heavy and only this component needs it: it is downloaded when the first
- * one is drawn. Until it arrives the text shows as it is stored.
+ * It opens in «Vista» when there is text and in «Editar» when there is none; a double click on the
+ * formatted text goes to «Editar». The formatter (TipTap, read only) is heavy and only this
+ * component needs it: it is downloaded the first time «Vista» is shown, so writing a new text
+ * never waits for it. Until it arrives the text shows as it is stored.
  */
 @Component({
   selector: 'app-markdown-editor',
@@ -32,12 +41,17 @@ import type { Editor } from '@tiptap/core';
       min-width: 0;
       color: var(--text);
       line-height: 1.55;
-      cursor: text;
 
       /* Under 16px iOS zooms the page when the text takes the focus. */
       @include bp.below(tablet) {
         font-size: max(16px, var(--text-base));
       }
+    }
+
+    .bar {
+      display: flex;
+      justify-content: flex-end;
+      margin-bottom: var(--space-2);
     }
 
     .box {
@@ -47,12 +61,35 @@ import type { Editor } from '@tiptap/core';
       flex-direction: column;
     }
 
+    .box[hidden] {
+      display: none;
+    }
+
     .box.blank::before {
       position: absolute;
       inset: 0 0 auto;
       color: var(--muted);
       content: attr(data-placeholder);
       pointer-events: none;
+    }
+
+    .source {
+      display: block;
+      flex: 1 1 auto;
+      width: 100%;
+      margin: 0;
+      padding: 0;
+      border: 0;
+      outline: 0;
+      background: transparent;
+      font: inherit;
+      resize: none;
+      field-sizing: content;
+      overflow-wrap: anywhere;
+
+      &::placeholder {
+        color: var(--muted);
+      }
     }
 
     .plain {
@@ -160,12 +197,38 @@ import type { Editor } from '@tiptap/core';
     }
   `,
   template: `
+    <div class="bar">
+      <div class="segmented sm" role="group" [attr.aria-label]="'Modo de ' + label().toLowerCase()">
+        <button type="button" [attr.aria-pressed]="mode() === 'edit'" (click)="mode.set('edit')">
+          Editar
+        </button>
+        <button type="button" [attr.aria-pressed]="mode() === 'view'" (click)="mode.set('view')">
+          Vista
+        </button>
+      </div>
+    </div>
+
+    @if (mode() === 'edit') {
+      <textarea
+        #source
+        class="source"
+        spellcheck="true"
+        [attr.aria-label]="label()"
+        [placeholder]="placeholder()"
+        [value]="value()"
+        (input)="valueChange.emit(source.value)"
+        (blur)="blurred.emit()"
+      ></textarea>
+    }
+
     <div
       #box
       class="box"
-      [class.blank]="empty()"
+      [hidden]="mode() !== 'view'"
+      [class.blank]="blank()"
       [attr.data-placeholder]="placeholder()"
-      (mousedown)="focusEnd($event)"
+      (dblclick)="focus()"
+      (click)="editIfBlank()"
     >
       @if (!ready()) {
         <p class="plain">{{ value() }}</p>
@@ -184,14 +247,17 @@ export class MarkdownEditor {
   readonly blurred = output<void>();
 
   private readonly box = viewChild.required<ElementRef<HTMLElement>>('box');
+  private readonly source = viewChild<ElementRef<HTMLTextAreaElement>>('source');
+  private readonly injector = inject(Injector);
   protected readonly ready = signal(false);
-  protected readonly empty = signal(true);
+  protected readonly mode = signal<MarkdownMode>('edit');
+  /** The formatted view has nothing to show: it shows the placeholder. */
+  protected readonly blank = computed(() => !this.value().trim());
 
   private editor: Editor | null = null;
-  /** What the editor holds, as Markdown: a `value` equal to it is not written back into it. */
-  private shown = '';
-  /** `focus()` was asked for before the editor arrived. */
-  private focusPending = false;
+  /** The Markdown the formatted view holds: the same text is not parsed again. */
+  private rendered: string | null = null;
+  private loading = false;
   private destroyed = false;
 
   constructor() {
@@ -199,65 +265,80 @@ export class MarkdownEditor {
       this.destroyed = true;
       this.editor?.destroy();
     });
-    afterNextRender(() => void this.mount());
-    // A value that comes from outside (another card) replaces the text; the echo of what was just
-    // typed does not, or the cursor would jump.
+    // A value that comes from outside (another card) opens in the mode that suits it; the echo of
+    // what is being typed in the field leaves the mode as it is.
     effect(() => {
       const value = this.value();
       untracked(() => {
-        if (!this.editor) {
-          this.empty.set(!value);
-          return;
-        }
-        if (value === this.shown) return;
-        this.shown = value;
-        this.editor.commands.setContent(value, { contentType: 'markdown', emitUpdate: false });
-        this.empty.set(this.editor.isEmpty);
+        if (value === this.source()?.nativeElement.value) return;
+        this.mode.set(value.trim() ? 'view' : 'edit');
       });
+    });
+    // The formatter is downloaded the first time the view is shown, and fills it with the text.
+    effect(() => {
+      if (this.mode() !== 'view') return;
+      if (!this.ready()) {
+        untracked(() => void this.mount());
+        return;
+      }
+      const value = this.value();
+      untracked(() => this.render(value));
     });
   }
 
-  /** Puts the cursor at the end of the text (as soon as the editor is there). */
+  /** Goes to «Editar» and puts the cursor at the end of the source. */
   focus(): void {
-    if (this.editor) this.editor.commands.focus('end');
-    else this.focusPending = true;
+    this.mode.set('edit');
+    afterNextRender(
+      () => {
+        const field = this.source()?.nativeElement;
+        if (!field) return;
+        field.focus();
+        field.setSelectionRange(field.value.length, field.value.length);
+      },
+      { injector: this.injector },
+    );
   }
 
-  /** A press on the free space under the text writes at its end. */
-  protected focusEnd(event: MouseEvent): void {
-    if (event.target !== this.box().nativeElement) return;
-    event.preventDefault();
-    this.focus();
+  /** A press on the empty view, which only shows the placeholder, starts writing. */
+  protected editIfBlank(): void {
+    if (this.blank()) this.focus();
+  }
+
+  private render(value: string): void {
+    if (!this.editor || value === this.rendered) return;
+    this.rendered = value;
+    this.editor.commands.setContent(value, { contentType: 'markdown', emitUpdate: false });
   }
 
   private async mount(): Promise<void> {
-    const [{ Editor }, { StarterKit }, { Markdown }] = await Promise.all([
-      import('@tiptap/core'),
-      import('@tiptap/starter-kit'),
-      import('@tiptap/markdown'),
-    ]);
+    if (this.loading) return;
+    this.loading = true;
+    let modules;
+    try {
+      modules = await Promise.all([
+        import('@tiptap/core'),
+        import('@tiptap/starter-kit'),
+        import('@tiptap/markdown'),
+      ]);
+    } catch {
+      // It could not be downloaded (offline, a new deploy): the text stays as it is stored and
+      // the next time «Vista» is shown it tries again.
+      this.loading = false;
+      return;
+    }
+    const [{ Editor }, { StarterKit }, { Markdown }] = modules;
     if (this.destroyed) return;
-    this.shown = this.value();
-    const editor = new Editor({
+    this.editor = new Editor({
       element: this.box().nativeElement,
-      // Underline has no Markdown form: it would be lost on saving.
+      editable: false,
+      // Underline has no Markdown form.
       extensions: [StarterKit.configure({ underline: false }), Markdown],
-      content: this.shown,
       contentType: 'markdown',
       editorProps: {
-        attributes: { role: 'textbox', 'aria-multiline': 'true', 'aria-label': this.label() },
+        attributes: { role: 'document', 'aria-label': this.label() },
       },
-      onUpdate: () => {
-        this.shown = editor.getMarkdown();
-        this.empty.set(editor.isEmpty);
-        this.valueChange.emit(this.shown);
-      },
-      onBlur: () => this.blurred.emit(),
     });
-    this.editor = editor;
-    this.empty.set(editor.isEmpty);
     this.ready.set(true);
-    if (this.focusPending) editor.commands.focus('end');
-    this.focusPending = false;
   }
 }

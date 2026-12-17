@@ -2,6 +2,7 @@ import { NgTemplateOutlet } from '@angular/common';
 import {
   Component,
   DestroyRef,
+  afterNextRender,
   ElementRef,
   computed,
   effect,
@@ -43,20 +44,18 @@ import {
   type Priority,
 } from './priority-logic';
 
-/** Where the section content is on screen: the panel lies over it and never over the header. */
-interface Area {
-  top: number;
-  right: number;
-  width: number;
-}
+/** What Tab stops at inside the modal. */
+const FOCUSABLE =
+  'button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select, a[href], [tabindex]:not([tabindex="-1"])';
 
 /**
  * A card of a board opened for editing, laid out like an issue in Linear: the title and the
  * description on the left, the properties on the right (state, labels, done, more details) and
- * the delete button at the very end. On a desktop it is a panel over the right side of the
- * section content (the header stays free) and a click outside closes it; on a phone it is a
- * sheet that rises from the bottom. The title and the description are saved when they lose the
- * focus and when it closes. The description is Markdown, formatted while it is typed.
+ * the delete button at the very end. On a desktop it is a modal in the middle of the screen,
+ * which closes with its X button, Escape or a click outside; on a phone it is a sheet that rises
+ * from the bottom. The title and the description are saved when they lose the
+ * focus and when it closes. The description is Markdown, with a switch between its source and
+ * the formatted text (see `MarkdownEditor`).
  *
  * It also writes a new card (a draft, see `draftCard`): the panel opens with the cursor in the
  * title, and the card is created as soon as it has one (Enter, leaving the field or closing). Until
@@ -75,40 +74,41 @@ interface Area {
     StatusIcon,
   ],
   host: {
-    '(keydown.escape)': 'close($event)',
-    '(window:resize)': 'measure()',
+    '(document:keydown.escape)': 'escape($event)',
   },
   styles: `
     @use '../../core/ui/breakpoints' as bp;
+    @use '../../core/ui/modal';
 
+    /* The whole screen dims behind the card, which sits in the middle of it. */
     .backdrop {
-      position: fixed;
-      right: 0;
-      bottom: 0;
-      left: 0;
-      z-index: var(--z-popover);
+      @include modal.backdrop(var(--z-overlay));
+      align-items: center;
+      padding: var(--space-6);
+      animation: fade-in 0.18s ease-out;
+
+      &.leaving {
+        animation: fade-out 0.16s ease-in forwards;
+        pointer-events: none;
+      }
     }
 
     .panel {
-      position: fixed;
-      bottom: 0;
-      z-index: var(--z-popover);
-      box-sizing: border-box;
+      @include modal.panel(960px);
+      height: min(760px, 100%);
       overflow: hidden;
-      border-left: 1px solid var(--line);
-      background: var(--surface);
-      box-shadow: var(--shadow-lg);
-      animation: slide-in 0.22s cubic-bezier(0.2, 0, 0, 1);
+      outline: 0;
+      animation: pop-in 0.2s cubic-bezier(0.2, 0, 0, 1);
 
       &.leaving {
-        animation: slide-out 0.16s ease-in forwards;
-        pointer-events: none;
+        animation: pop-out 0.16s ease-in forwards;
       }
 
       /* A long card scrolls in its own column: the properties stay where they are. */
       .content {
+        flex: 1 1 auto;
         grid-template-rows: minmax(0, 1fr);
-        height: 100%;
+        min-height: 0;
       }
 
       .main,
@@ -116,24 +116,47 @@ interface Area {
         overflow-y: auto;
         overscroll-behavior: contain;
       }
+
+      /* The close button heads the properties column. */
+      .props {
+        padding-top: var(--space-3);
+      }
     }
 
-    @keyframes slide-out {
-      to {
-        transform: translateX(24px);
+    .props-head {
+      display: flex;
+      justify-content: flex-end;
+    }
+
+    @keyframes pop-in {
+      from {
+        transform: scale(0.97);
         opacity: 0;
       }
     }
 
-    @keyframes slide-in {
+    @keyframes pop-out {
+      to {
+        transform: scale(0.97);
+        opacity: 0;
+      }
+    }
+
+    @keyframes fade-in {
       from {
-        transform: translateX(24px);
+        opacity: 0;
+      }
+    }
+
+    @keyframes fade-out {
+      to {
         opacity: 0;
       }
     }
 
     @media (prefers-reduced-motion: reduce) {
-      .panel {
+      .panel,
+      .backdrop {
         animation: none;
       }
     }
@@ -157,9 +180,13 @@ interface Area {
       padding: var(--space-5);
     }
 
+    /* A long title wraps and grows down, never sideways. */
     .title {
+      display: block;
+      flex: none;
       width: 100%;
-      padding: var(--space-1) 0;
+      margin: 0;
+      padding: var(--space-2) 0;
       border: 0;
       outline: 0;
       background: transparent;
@@ -167,7 +194,12 @@ interface Area {
       font: inherit;
       font-size: var(--text-xl);
       font-weight: 600;
+      line-height: 1.3;
       letter-spacing: -0.01em;
+      resize: none;
+      overflow: hidden;
+      overflow-wrap: anywhere;
+      field-sizing: content;
     }
 
     .description {
@@ -363,19 +395,19 @@ interface Area {
     <ng-template #content>
       <div class="content" (mousedown)="releaseFocus($event)">
         <div class="main">
-          <input
+          <textarea
             #titleInput
             class="title"
-            type="text"
+            rows="1"
             autocomplete="off"
             [maxLength]="titleMax"
             aria-label="Título"
             [placeholder]="draft() ? 'Título de la tarjeta' : ''"
             [value]="title()"
-            (input)="title.set(titleInput.value)"
+            (input)="typeTitle(titleInput)"
             (keydown.enter)="descriptionInput.focus(); $event.preventDefault()"
             (blur)="commit(); titleInput.value = title()"
-          />
+          ></textarea>
 
           <app-markdown-editor
             #descriptionInput
@@ -393,6 +425,19 @@ interface Area {
         </div>
 
         <div class="props">
+          @if (!phone()) {
+            <div class="props-head">
+              <button
+                type="button"
+                class="btn ghost icon close"
+                aria-label="Cerrar"
+                title="Cerrar (Esc)"
+                (click)="close($event)"
+              >
+                <app-icon name="x" />
+              </button>
+            </div>
+          }
           <div class="group props-list">
             <span class="label">Properties</span>
             <app-dropdown label="Cambiar el estado">
@@ -521,21 +566,24 @@ interface Area {
     } @else {
       <div
         class="backdrop"
-        aria-hidden="true"
         [class.leaving]="leaving()"
-        [style.top.px]="area().top"
-        (click)="close($event)"
-      ></div>
-      <aside
-        class="panel"
-        [class.leaving]="leaving()"
-        [attr.aria-label]="draft() ? 'Nueva tarjeta' : 'Editar tarjeta'"
-        [style.top.px]="area().top"
-        [style.right.px]="area().right"
-        [style.width.px]="area().width"
+        (mousedown)="pressedOutside = $event.target === $event.currentTarget"
+        (click)="pressedOutside && $event.target === $event.currentTarget && close($event)"
       >
-        <ng-container *ngTemplateOutlet="content" />
-      </aside>
+        <div
+          #panel
+          class="panel"
+          role="dialog"
+          aria-modal="true"
+          tabindex="-1"
+          (keydown.tab)="keepTab($event)"
+          (keydown.shift.tab)="keepTab($event)"
+          [class.leaving]="leaving()"
+          [attr.aria-label]="draft() ? 'Nueva tarjeta' : 'Editar tarjeta'"
+        >
+          <ng-container *ngTemplateOutlet="content" />
+        </div>
+      </div>
     }
   `,
 })
@@ -576,7 +624,11 @@ export class ItemSidebar {
   protected readonly leaving = signal(false);
   private leaveTimer: ReturnType<typeof setTimeout> | undefined;
   private readonly tagField = viewChild<ElementRef<HTMLInputElement>>('tagInput');
-  private readonly titleField = viewChild<ElementRef<HTMLInputElement>>('titleInput');
+  private readonly titleField = viewChild<ElementRef<HTMLTextAreaElement>>('titleInput');
+  private readonly panel = viewChild<ElementRef<HTMLElement>>('panel');
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
+  /** The press that ends in a click on the backdrop started on it too (not a selection dragged out). */
+  protected pressedOutside = false;
   protected readonly priority = computed(() => priorityOf(this.item()));
   protected readonly labels = PRIORITY_LABELS;
   protected readonly priorityOptions: { value: Priority | null; label: string }[] = [
@@ -593,7 +645,6 @@ export class ItemSidebar {
       icon: column ? this.iconOf(column, index) : ('todo' as ColumnIcon),
     };
   });
-  protected readonly area = signal<Area>({ top: 0, right: 0, width: 560 });
 
   /** The card the fields were filled from: a change of card saves the previous one first. */
   private current: Item | null = null;
@@ -617,24 +668,18 @@ export class ItemSidebar {
       const field = this.titleField()?.nativeElement;
       if (field && this.draft()) untracked(() => field.focus());
     });
-    this.measure();
+    // The modal takes the focus (a new card gives it to its title instead), so Escape and the
+    // keyboard act on it; on closing it goes back to where it was, usually the card.
+    const opener = typeof document === 'undefined' ? null : document.activeElement;
+    afterNextRender(() => {
+      if (!this.draft()) this.panel()?.nativeElement.focus({ preventScroll: true });
+    });
     inject(DestroyRef).onDestroy(() => {
       clearTimeout(this.leaveTimer);
       this.commit();
       this.destroyed = true;
-    });
-  }
-
-  /** Places the panel over the content of the section (the scrolling area under the header). */
-  protected measure(): void {
-    if (this.phone()) return;
-    const main = typeof document === 'undefined' ? null : document.querySelector('main');
-    if (!main) return;
-    const rect = main.getBoundingClientRect();
-    this.area.set({
-      top: Math.max(0, rect.top),
-      right: Math.max(0, window.innerWidth - rect.right),
-      width: Math.min(720, rect.width),
+      if (opener instanceof HTMLElement && opener.isConnected)
+        opener.focus({ preventScroll: true });
     });
   }
 
@@ -667,6 +712,48 @@ export class ItemSidebar {
     this.patch(this.item().id, { extra: { priority: value, ...legacy } });
   }
 
+  /** The title is one line that wraps: a line break pasted into it becomes a space. */
+  protected typeTitle(field: HTMLTextAreaElement): void {
+    if (/[\r\n]/.test(field.value)) {
+      const oneLine = (text: string) => text.replace(/\s*[\r\n]+\s*/g, ' ');
+      // The cursor stays after what was pasted, not at the end.
+      const caret = oneLine(field.value.slice(0, field.selectionStart)).length;
+      field.value = oneLine(field.value);
+      field.setSelectionRange(caret, caret);
+    }
+    this.title.set(field.value);
+  }
+
+  /**
+   * Escape closes it with the focus in it, or lost to the page when what had it went away (a
+   * removed label); a menu or field inside that uses the key stops it first.
+   */
+  protected escape(event: Event): void {
+    const target = event.target as Node;
+    if (target === document.body || this.host.nativeElement.contains(target)) this.close(event);
+  }
+
+  /** Tab goes round the modal and never reaches the board behind it. */
+  protected keepTab(event: Event): void {
+    const panel = this.panel()?.nativeElement;
+    if (!panel) return;
+    const stops = [...panel.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(
+      (element) => !element.closest('[hidden]'),
+    );
+    const first = stops[0];
+    const last = stops[stops.length - 1];
+    if (!first || !last) return;
+    const back = (event as KeyboardEvent).shiftKey;
+    const active = document.activeElement;
+    if (back && (active === first || active === panel)) {
+      event.preventDefault();
+      last.focus();
+    } else if (!back && active === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  }
+
   /** Copies the card as Markdown, with the title and the description as they are being written. */
   protected copy(): void {
     const list = this.list();
@@ -682,11 +769,19 @@ export class ItemSidebar {
     });
   }
 
-  /** A press on empty space of the panel takes the focus out of the text being edited. */
+  /**
+   * A press on empty space of the editor takes the focus out of the text being edited; on a desktop
+   * it goes to the modal itself, so Escape still closes it.
+   */
   protected releaseFocus(event: MouseEvent): void {
     const target = event.target as HTMLElement;
     if (target.closest('input, textarea, select, button, .p-select, app-markdown-editor')) return;
-    (document.activeElement as HTMLElement | null)?.blur();
+    const panel = this.panel()?.nativeElement;
+    if (panel) {
+      panel.focus();
+    } else {
+      (document.activeElement as HTMLElement | null)?.blur();
+    }
   }
 
   protected addTag(value: string): void {
@@ -780,7 +875,7 @@ export class ItemSidebar {
     this.dismiss();
   }
 
-  /** Slides out (on a desktop, unless motion is reduced) and then says it is closed. */
+  /** Fades out (on a desktop, unless motion is reduced) and then says it is closed. */
   private dismiss(): void {
     if (this.leaving()) return;
     const still =

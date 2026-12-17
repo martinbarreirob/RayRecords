@@ -4,7 +4,8 @@
  * Buttons. Control heights come from --control-height (36px on desktop, one touch target on a
  * phone), shared by .btn, .input/.select, .segmented and .btn.icon, so controls in one row always
  * line up. Reusable helpers: .btn.icon (square, as tall as an .input), .btn.sm (compact; 36px on a
- * phone) and .btn.sm.icon (square compact). Do not set min-height by hand on a control.
+ * phone), .btn.sm.icon (square compact) and .segmented.sm (as tall as a .btn.sm). Do not set
+ * min-height by hand on a control.
  */
 .btn {
   display: inline-flex;
@@ -524,6 +525,19 @@
       font-weight: 500;
       box-shadow: var(--shadow-sm);
     }
+  }
+}
+
+/* Compact switch, as tall as a .btn.sm (36px on a phone). */
+.segmented.sm > button {
+  min-height: 22px;
+  padding: 0 var(--space-2);
+  font-size: var(--text-xs);
+}
+
+@media (width <= 767px) {
+  .segmented.sm > button {
+    min-height: 30px;
   }
 }
 
