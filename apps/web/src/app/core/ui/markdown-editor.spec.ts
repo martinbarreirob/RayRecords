@@ -104,6 +104,16 @@ describe('MarkdownEditor', () => {
     expect(field.selectionStart).toBe(4);
   });
 
+  it('keeps the switch out of the box that scrolls, which holds the text in either mode', () => {
+    const fixture = setup('Algo');
+    const body = root(fixture).querySelector('.body')!;
+    expect(body.classList).toContain('scroll-fade');
+    expect(body.contains(root(fixture).querySelector('.segmented'))).toBe(false);
+    expect(body.contains(root(fixture).querySelector('.box'))).toBe(true);
+    switchTo(fixture, 'Editar');
+    expect(body.contains(source(fixture))).toBe(true);
+  });
+
   it('a text from outside replaces the view and opens in the mode that suits it', async () => {
     const fixture = setup('Primero');
     const changes: string[] = [];

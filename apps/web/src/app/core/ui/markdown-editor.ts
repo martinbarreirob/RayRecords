@@ -14,6 +14,7 @@ import {
   viewChild,
 } from '@angular/core';
 import type { Editor } from '@tiptap/core';
+import { ScrollFade } from './scroll-fade';
 
 /** How the text is shown: formatted, or as its Markdown source to write it. */
 type MarkdownMode = 'view' | 'edit';
@@ -32,6 +33,7 @@ type MarkdownMode = 'view' | 'edit';
  */
 @Component({
   selector: 'app-markdown-editor',
+  imports: [ScrollFade],
   styles: `
     @use './breakpoints' as bp;
 
@@ -50,8 +52,22 @@ type MarkdownMode = 'view' | 'edit';
 
     .bar {
       display: flex;
+      flex: none;
       justify-content: flex-end;
       margin-bottom: var(--space-2);
+    }
+
+    /*
+     * The text under the switch: in a box of limited height it is the only thing that scrolls, so
+     * the switch (and whatever is above the editor) stays in sight.
+     */
+    .body {
+      display: flex;
+      flex: 1 1 auto;
+      flex-direction: column;
+      min-height: 0;
+      overflow-y: auto;
+      overscroll-behavior: contain;
     }
 
     .box {
@@ -73,9 +89,10 @@ type MarkdownMode = 'view' | 'edit';
       pointer-events: none;
     }
 
+    /* It grows with its text (never scrolls itself): the box around it scrolls. */
     .source {
       display: block;
-      flex: 1 1 auto;
+      flex: 1 0 auto;
       width: 100%;
       margin: 0;
       padding: 0;
@@ -208,31 +225,33 @@ type MarkdownMode = 'view' | 'edit';
       </div>
     </div>
 
-    @if (mode() === 'edit') {
-      <textarea
-        #source
-        class="source"
-        spellcheck="true"
-        [attr.aria-label]="label()"
-        [placeholder]="placeholder()"
-        [value]="value()"
-        (input)="valueChange.emit(source.value)"
-        (blur)="blurred.emit()"
-      ></textarea>
-    }
-
-    <div
-      #box
-      class="box"
-      [hidden]="mode() !== 'view'"
-      [class.blank]="blank()"
-      [attr.data-placeholder]="placeholder()"
-      (dblclick)="focus()"
-      (click)="editIfBlank()"
-    >
-      @if (!ready()) {
-        <p class="plain">{{ value() }}</p>
+    <div class="body" appScrollFade>
+      @if (mode() === 'edit') {
+        <textarea
+          #source
+          class="source"
+          spellcheck="true"
+          [attr.aria-label]="label()"
+          [placeholder]="placeholder()"
+          [value]="value()"
+          (input)="valueChange.emit(source.value)"
+          (blur)="blurred.emit()"
+        ></textarea>
       }
+
+      <div
+        #box
+        class="box"
+        [hidden]="mode() !== 'view'"
+        [class.blank]="blank()"
+        [attr.data-placeholder]="placeholder()"
+        (dblclick)="focus()"
+        (click)="editIfBlank()"
+      >
+        @if (!ready()) {
+          <p class="plain">{{ value() }}</p>
+        }
+      </div>
     </div>
   `,
 })

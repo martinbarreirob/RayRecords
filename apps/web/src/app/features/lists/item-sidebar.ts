@@ -104,22 +104,30 @@ const FOCUSABLE =
         animation: pop-out 0.16s ease-in forwards;
       }
 
-      /* A long card scrolls in its own column: the properties stay where they are. */
       .content {
         flex: 1 1 auto;
         grid-template-rows: minmax(0, 1fr);
         min-height: 0;
       }
 
-      .main,
-      .props {
-        overflow-y: auto;
-        overscroll-behavior: contain;
+      /*
+       * The title and the mode switch of the description stay in sight: only the text of the
+       * description scrolls (inside the editor), and the properties in their own column.
+       */
+      .main {
+        overflow: hidden;
+      }
+
+      .description {
+        flex: 1 1 auto;
+        min-height: 0;
       }
 
       /* The close button heads the properties column. */
       .props {
         padding-top: var(--space-3);
+        overflow-y: auto;
+        overscroll-behavior: contain;
       }
     }
 
